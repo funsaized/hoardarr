@@ -707,18 +707,21 @@ enrolled management transport.
 
 ### Live queue board
 
-**Night Shift** opens on Transfers. Choose Downloading, Waiting or Seeding to see transfer progress,
-queue order and peers. Select a title for its episode name, observed condition and next step. On a
-phone, Back returns to the row you opened.
+**Night Shift** opens on Home with pending decisions, incoming transfers and a delivery timeline.
+Downlink shows the download rate and the age of the reading. Choose Downloading, Waiting or Seeding
+in **Transfers** to see transfer progress, queue order and peers. Select a title for its episode
+name, observed condition and next step. On a phone, Back returns to the row you opened.
 
 **Library** searches movie titles, shows, episode names and codes such as `S02E13`. Combine a media
 type with Wanted, Available locally or Archived. Open a show to browse its seasons.
 
-The **Swamp feed** beside Downlink shows recent behavior and workflow runs. Open a run for its steps
-and available log lines. **Activity** has the longer feed and filters. In a title’s **Item
-timeline**, choose **Newest first** for recent changes or **Oldest first** to follow the title
-through delivery. Dates and times are local. A starting byte count gives the downloader a baseline.
-Two comparable readings with the same byte count produce a “No new bytes” entry.
+Open **All deliveries** for a dated history, including earlier copies of a movie. Select a delivery
+to inspect the title. In **Activity**, choose **Operations** to check a command result or **Service
+feed** to inspect behavior runs, workflow steps and available logs. Pausing the feed leaves
+downloader readings active. In a title’s **Item timeline**, choose **Newest first** for recent
+changes or **Oldest first** to follow the title through delivery. Dates and times are local. A
+starting byte count gives the downloader a baseline. Two comparable readings with the same byte
+count produce a “No new bytes” entry.
 
 **Attention** groups failed searches by outcome. Expand a group to see the affected titles. Episode
 reviews group the remaining candidates by season. Hover over an episode action or focus it with the

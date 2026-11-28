@@ -163,6 +163,7 @@ function state() {
   const p = params();
   return {
     view: Object.hasOwn(views, p.get("view")) ? p.get("view") : "home",
+    section: ["operations", "feed"].includes(p.get("section")) ? p.get("section") : "deliveries",
     stage: Object.hasOwn(stages, p.get("stage")) ? p.get("stage") : "downloading",
     id: p.get("item"),
     q: p.get("q") || "",
@@ -280,11 +281,10 @@ function refreshRows() {
     (r.review || ["paused", "missing", "failed", "blocked"].includes(r.state) ||
       r.live && ["stall", "metadata-timeout"].includes(r.health?.decision))
   );
-  delivered = cats.filter((r) => deliveredState(r) && r.delivered).sort((a, b) =>
-    Date.parse(b.delivered) - Date.parse(a.delivered)
-  );
+  delivered = cats.flatMap((r) => (r.deliveries ?? []).map((event) => ({ ...event, item: r })))
+    .sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
   if (snapshot.catalog.observed) {
-    const now = new Set(delivered.map((r) => r.id + "@" + r.delivered));
+    const now = new Set(delivered.map((event) => event.id));
     if (seenCatalog && [...now].some((k) => !verified.has(k))) {
       const mark = document.querySelector(".vault-mark");
       mark.classList.remove("deposit");
@@ -354,6 +354,7 @@ function row(
     action = "item",
     id = r.id,
     metric,
+    key = action + ":" + id,
     progress,
   } = {},
 ) {
@@ -378,7 +379,7 @@ function row(
   ], {
     class: tile ? "tile" : "row",
     "data-id": id,
-    "data-key": action + ":" + id,
+    "data-key": key,
     "aria-pressed": String(chosen),
   });
 }
@@ -390,7 +391,9 @@ function transferRow(r) {
       (r.state === "downloading" && r.speed > 0 && !offline && !snapshot.live.stale
         ? " receiving"
         : ""),
-    sub: [context(r), condition(r), r.rank && "Queue #" + r.rank].filter(Boolean).join(" · "),
+    sub: [context(r) || r.year, condition(r), r.rank && "Queue #" + r.rank].filter(Boolean).join(
+      " · ",
+    ),
     metric: r.progress != null ? Math.round(r.progress) + "%" : null,
     progress: r.state === "downloading" ? r.progress : null,
   });
@@ -468,8 +471,19 @@ function library(s) {
     if (s.kind === "movies") break;
     const eps = group.episodes.filter((r) => matchesStatus(r, s.filter));
     const match = group.name.toLowerCase().includes(q);
-    if (!match || s.kind === "episodes") {
-      for (const r of eps.filter((r) => (context(r) + " " + pretty(r)).toLowerCase().includes(q))) {
+    const matches = eps.filter((r) => (context(r) + " " + pretty(r)).toLowerCase().includes(q));
+    if (s.kind === "shows" && !match) {
+      if (matches.length) {
+        cards.push([group, {
+          tile: true,
+          title: group.name,
+          symbol: "▤",
+          kind: "send",
+          sub: matches.map((r) => [code(r), pretty(r)].join(" ")).join(" · "),
+        }]);
+      }
+    } else if (!match || s.kind === "episodes") {
+      for (const r of matches) {
         cards.push([r, { tile: true, sub: context(r) + " · " + condition(r) }]);
       }
     } else if (eps.length || s.filter === "all") {
@@ -573,23 +587,31 @@ function home() {
   draw("tools", titlebar("Your library", ""));
   const decisions = review.filter((r) => issue(r) === "Needs your decision");
   const arriving = incoming.filter((r) => ["queued", "downloading"].includes(r.state));
-  function shelf(name, entries, none) {
-    return field(
-      name,
-      entries.length
-        ? entries.slice(0, 8).map((r) =>
-          row(r, {
-            sub: [context(r) || r.year, condition(r), nextStep(r)].filter(Boolean).join(" · "),
-          })
-        )
-        : empty(none),
-    );
-  }
+  const limit = mobile.matches ? 2 : 8;
   draw(
     "results",
-    shelf("Needs your decision", decisions, "No decisions waiting."),
-    shelf("Arriving", arriving, "No titles arriving."),
-    shelf("Recently landed", delivered.filter((r) => !r.archived), "No verified deliveries yet."),
+    field(
+      "Needs your decision · " + decisions.length,
+      decisions.length
+        ? decisions.slice(0, limit).map((r) =>
+          row(r, {
+            symbol: "!",
+            kind: "alert",
+            sub: r.reason || nextStep(r),
+          })
+        )
+        : empty("No decisions waiting."),
+      decisions.length > limit &&
+        btn("view", "View all decisions", { "data-id": "attention", class: "small" }),
+    ),
+    mobile.matches && downlink(),
+    mobile.matches && deliveryTimeline(1),
+    field(
+      "Arriving · " + arriving.length,
+      arriving.length ? arriving.slice(0, limit).map(transferRow) : empty("No titles arriving."),
+      arriving.length > limit &&
+        btn("view", "View all transfers", { "data-id": "transfers", class: "small" }),
+    ),
   );
 }
 function attention() {
@@ -651,7 +673,39 @@ function canOperate() {
   return snapshot?.capabilities?.operate === true &&
     !offline;
 }
-function activity() {
+function operationName(run) {
+  return modes[run.mode]?.[0] ??
+    ({
+      resolve: "Item resolution",
+      replace: "Release replacement",
+      confirm: "Series review",
+    }[run.mode] || "Operation");
+}
+function operationSubject(run) {
+  const r = catalogByKey.get(run.subject) || byId.get(run.subject) ||
+    (run.subject && rows.find((r) => r.requestIds?.includes(run.subject)));
+  return r ? [context(r), pretty(r)].filter(Boolean).join(" · ") : run.subjectLabel || run.subject;
+}
+function activity(s) {
+  const tabs = [["deliveries", "Deliveries"], ["operations", "Operations"], [
+    "feed",
+    "Service feed",
+  ]];
+  draw(
+    "tools",
+    titlebar("Activity", ""),
+    tag(
+      "div",
+      "chips",
+      tabs.map(([id, name]) =>
+        btn("activity-section", name, { "data-id": id, "aria-pressed": String(s.section === id) })
+      ),
+    ),
+  );
+  if (s.section !== "operations") {
+    draw("results", s.section === "feed" ? globalFeed(true) : deliveryTimeline());
+    return;
+  }
   const op = snapshot.operation || {}, running = op.status === "Running";
   const plan = snapshot.preview;
   const controls = tag(
@@ -676,10 +730,8 @@ function activity() {
     ),
     el("output", { role: "status" }, message),
   );
-  draw("tools", titlebar("Activity", op.status || "Idle"));
   draw(
     "results",
-    globalFeed(true),
     field("Operations", controls),
     plan &&
       field(
@@ -700,33 +752,20 @@ function activity() {
         ? snapshot.history.map((h) =>
           row(h, {
             action: "run-detail",
-            title: modes[h.mode]?.[0] ||
-              (h.mode === "resolve" ? "Item resolution" : "Series review"),
-            sub: when(h.started),
-            metric: h.status,
+            title: [operationName(h), operationSubject(h)].filter(Boolean).join(" · "),
+            sub: [when(h.started), ...h.status.split(" · ").slice(1)].join(" · "),
+            metric: h.status.split(" · ")[0],
             symbol: "◷",
           })
         )
         : empty("No board operations recorded yet."),
-    ),
-    field(
-      "Recent deliveries",
-      delivered.length
-        ? delivered.slice(0, 60).map((r) =>
-          row(r, {
-            sub: [context(r), when(r.delivered)].filter(Boolean).join(" · "),
-            symbol: "✓",
-            kind: "done",
-          })
-        )
-        : empty("No deliveries recorded."),
     ),
   );
 }
 const feeds = new Map(), pendingFeeds = new Map();
 let feedFilter = "all", feedPaused = false;
 function loadFeed(key, query) {
-  if (pendingFeeds.has(key) || document.hidden || feedPaused) return;
+  if (pendingFeeds.has(key) || document.hidden || (key === "global" && feedPaused)) return;
   const last = feeds.get(key);
   if (last && Date.now() - last.checked < 6500) return;
   const request = fetch("/api/feed" + query, { signal: AbortSignal.timeout(45000) }).then(
@@ -839,7 +878,7 @@ function globalFeed(full = false) {
         "small",
         { class: "feed-light" },
         feedPaused
-          ? "Paused"
+          ? "Feed paused · downloader still updates"
           : data?.stale
           ? "Reconnecting"
           : streaming
@@ -928,15 +967,51 @@ function itemTimeline(r) {
   for (const e of r.health?.events ?? []) {
     add(e.at, "Downloader", label(e.decision), readingMeaning[e.decision]);
   }
-  add(r.delivered, "Delivery", "Delivery verified");
+  for (const receipt of r.deliveries ?? []) {
+    add(receipt.at, "Delivery", "Delivery verified", pretty(r));
+    if (receipt.removedAt && receipt.removedAt !== r.removedAt) {
+      add(receipt.removedAt, "Library", "Copy archived", pretty(r));
+    }
+  }
+  for (const rejection of r.rejections ?? []) {
+    add(
+      rejection.at,
+      "Release",
+      "Release rejected",
+      [
+        rejection.hash?.slice(0, 12),
+        rejection.reason === "provider-id-mismatch"
+          ? "Provider identity mismatch"
+          : "Operator requested replacement",
+      ].filter(Boolean).join(" · "),
+    );
+  }
+  add(r.replacementRequestedAt, "Request", "Replacement requested", pretty(r));
   add(r.cleaned, "Staging", "Staging cleaned");
   for (const d of snapshot.catalog.decisions ?? []) {
     if (
       d.target === r.key || d.target === r.id || d.action === "link" && "e-" + d.match === r.key
-    ) add(d.at, "Resolution", resolutionLabels[d.action]);
+    ) {
+      const target = catalogByKey.get("e-" + d.match);
+      const candidate = r.candidates?.find((c) => c.id === d.candidate);
+      const subject = target
+        ? [context(target), pretty(target)]
+        : candidate
+        ? [candidate.number, candidate.name]
+        : [pretty(r), d.candidate && "Provider record " + d.candidate];
+      add(
+        d.at,
+        "Resolution",
+        resolutionLabels[d.action] || label(d.action),
+        subject.filter(Boolean).join(" · "),
+      );
+    }
   }
   for (const run of snapshot.history ?? []) {
-    if (run.subject && (run.subject === r.key || run.subject === r.id)) {
+    if (
+      run.subject &&
+      (run.subject === r.key || run.subject === r.id || r.requestIds?.includes(run.subject))
+    ) {
       add(run.finished ?? run.started, "Operation", run.status);
     }
   }
@@ -1167,42 +1242,90 @@ $("apply-decision").addEventListener("click", () => {
     void operate(pending.mode, pending.payload);
   }
 });
-function standby() {
-  const speed = incoming.reduce((s, r) => s + (r.speed || 0), 0),
-    live = Boolean(speed && !offline && !snapshot.live.stale);
-  const bars = Array.from({ length: 20 }, (_, i) => el("i", { class: "bar-" + i }));
-  const waiting = incoming.filter((r) => r.state === "queued").sort((a, b) => a.rank - b.rank);
-  return [
-    field(
-      "Downlink",
+function deliveryTimeline(limit) {
+  const groups = new Map();
+  for (const event of limit ? delivered.slice(0, limit) : delivered) {
+    const day = localDay.format(new Date(event.at));
+    if (!groups.has(day)) groups.set(day, []);
+    const r = event.item;
+    const name = isEpisode(r)
+      ? [context(r), pretty(r)].filter(Boolean).join(" · ")
+      : [pretty(r), r.year && "(" + r.year + ")"].filter(Boolean).join(" ");
+    groups.get(day).push(row(r, {
+      title: name,
+      key: "receipt:" + event.id,
+      symbol: "✓",
+      kind: "done",
+      sub: [
+        new Date(event.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }),
+        event.removedAt ? "Copy archived" : "Available locally",
+      ].join(" · "),
+    }));
+  }
+  return field(
+    "Delivery timeline",
+    [...groups].map(([day, items]) =>
+      el("div", { "data-key": day }, tag("h3", "delivery-day", day), items)
+    ),
+    !groups.size &&
+      empty(
+        snapshot.catalog.observed ? "No verified deliveries yet." : "Loading delivery history…",
+      ),
+    limit && btn("deliveries", "All deliveries", { class: "small" }),
+  );
+}
+const speedSamples = [];
+function recordSpeed() {
+  const { observed, stale } = snapshot.live;
+  if (!observed || stale || speedSamples.at(-1)?.at === observed) return;
+  speedSamples.push({ at: observed, speed: incoming.reduce((sum, r) => sum + (r.speed || 0), 0) });
+  if (speedSamples.length > 20) speedSamples.shift();
+}
+function downlink() {
+  const speed = incoming.reduce((sum, r) => sum + (r.speed || 0), 0);
+  const peak = Math.max(1, ...speedSamples.map((p) => p.speed));
+  return field(
+    "Downlink",
+    tag(
+      "div",
+      "signal-wrap",
+      tag("div", "speed", snapshot.live.observed ? bytes(speed) : "—", el("small", {}, " /s")),
       tag(
         "div",
-        "signal-wrap",
-        tag("div", "speed", bytes(speed), el("small", {}, " /s")),
-        el("div", { class: "scope " + (live ? "live" : "idle"), "aria-hidden": true }, bars),
-      ),
-      tag(
-        "small",
-        "",
-        snapshot.live.stale || offline
-          ? "Last known downloader reading"
-          : incoming.filter((r) => r.state === "downloading").length + " downloading · " +
-            incoming.filter((r) => r.state === "seeding").length + " seeding",
+        "samples",
+        speedSamples.map((p) =>
+          el("meter", {
+            min: 0,
+            max: peak,
+            value: p.speed,
+            title: when(p.at) + " · " + bytes(p.speed) + "/s",
+            "aria-label": "Download rate at " + when(p.at),
+            "aria-valuetext": bytes(p.speed) + "/s",
+          })
+        ),
       ),
     ),
-
-    waiting.length > 0 &&
-    field(
+    tag(
+      "small",
+      "",
+      incoming.filter((r) => r.state === "downloading").length + " downloading · " +
+        incoming.filter((r) => r.state === "seeding").length + " seeding",
+    ),
+    el("small", { class: "sample-age" }, ""),
+  );
+}
+function standby() {
+  const waiting = incoming.filter((r) => r.state === "queued").sort((a, b) => a.rank - b.rank);
+  const compactHome = mobile.matches && state().view === "home";
+  return [
+    !compactHome && downlink(),
+    !compactHome && !(state().view === "activity" && state().section === "deliveries") &&
+    deliveryTimeline(5),
+    waiting.length > 0 && field(
       "Up next",
       waiting.slice(0, 5).map((r) =>
         row(r, { action: "up-next", sub: "Queue #" + r.rank, symbol: "◷", kind: "wait" })
       ),
-    ),
-    field(
-      "Latest delivery",
-      delivered[0]
-        ? row(delivered[0], { sub: when(delivered[0].delivered), symbol: "✓", kind: "done" })
-        : empty("No deliveries recorded."),
     ),
   ];
 }
@@ -1316,13 +1439,19 @@ function itemContents(r) {
       "div",
       "detail-part",
       el("h3", {}, "Provider records"),
+      r.candidates.length === 1 && r.candidates[0].note &&
+        tag("p", "review-conflict", r.candidates[0].note),
       [...new Set(r.candidates.map((c) => c.number?.match(/^S\d+/)?.[0] ?? ""))].map((season) => {
         const items = r.candidates.filter((c) => (c.number?.match(/^S\d+/)?.[0] ?? "") === season);
         return season
-          ? tag(
+          ? el(
             "details",
-            "search-group",
-            tag("summary", "", season + " · " + items.length + " episodes"),
+            { class: "search-group", "data-key": "season-review-" + season },
+            tag(
+              "summary",
+              "",
+              season + " · " + items.length + (items.length === 1 ? " episode" : " episodes"),
+            ),
             items.map((c) => candidate(c, r)),
           )
           : items.map((c) => candidate(c, r));
@@ -1432,10 +1561,10 @@ function inspector(s) {
             tag(
               "h2",
               "title",
-              modes[run.mode]?.[0] ||
-                (run.mode === "resolve" ? "Item resolution" : "Series review"),
+              operationName(run),
             ),
             facts([
+              ["Title", operationSubject(run)],
               ["Status", run.status],
               ["Started", when(run.started)],
               ["Finished", when(run.finished)],
@@ -1542,6 +1671,12 @@ function reference(s) {
       placeholder: workflows ? "Find a workflow, step or action" : "Find a command or task",
       "aria-label": "Search reference",
     }),
+    mobile.matches && visible.length > 0 &&
+      el(
+        "select",
+        { id: "ref-jump", "aria-label": "Jump to a group" },
+        opts([["", "Jump to a group"], ...visible.map(([name], i) => [String(i), name])], ""),
+      ),
     mobile.matches &&
       el(
         "details",
@@ -1589,10 +1724,8 @@ function reference(s) {
   );
   draw(
     "inspector",
-    field(
-      mobile.matches
-        ? "Jump to a group"
-        : (workflows ? "Reading the workflow" : "Running commands"),
+    !mobile.matches && field(
+      workflows ? "Reading the workflow" : "Running commands",
       !mobile.matches && guidance,
       visible.length > 0 &&
         tag(
@@ -1621,7 +1754,8 @@ function render() {
     return;
   }
   const stamp = JSON.stringify([s, snapshot.catalog.revision, snapshot.catalog.observed]);
-  if (s.view !== "library" || stamp !== listStamp) {
+  const catalogList = s.view === "library" || (s.view === "activity" && s.section === "deliveries");
+  if (!catalogList || stamp !== listStamp) {
     ({ home, transfers, attention, library, activity }[s.view])(s);
   }
   listStamp = stamp;
@@ -1644,6 +1778,10 @@ function freshness() {
     ? "Partial · stale data"
     : "Connected";
   health.classList.toggle("stale", stale);
+  for (const n of document.querySelectorAll(".sample-age")) {
+    n.textContent = (snapshot.live.stale || offline ? "Stale reading · " : "Sampled · ") +
+      age(snapshot.live.observed);
+  }
   for (const [id, r] of [["torlink", snapshot.live], ["catalog", snapshot.catalog]]) {
     $(id).textContent = (id === "catalog" ? "Catalog" : "Downloader") + " · " +
       (r.stale || offline ? "stale · " : "") + age(r.observed);
@@ -1669,11 +1807,21 @@ async function update() {
       snapshot = board;
       offline = false;
       refreshRows();
+      recordSpeed();
     } catch {
       offline = true;
       if (!snapshot) $("health").textContent = "Board unavailable";
     } finally {
+      const s = state();
+      const anchor = s.view === "activity" && s.section === "deliveries" && scrollY > 0
+        ? Array.from($("results").querySelectorAll("[data-key^='receipt:']")).find((node) => {
+          const rect = node.getBoundingClientRect();
+          return rect.bottom > 0 && rect.top < innerHeight;
+        })
+        : null;
+      const top = anchor?.getBoundingClientRect().top;
       render();
+      if (anchor?.isConnected) scrollBy(0, anchor.getBoundingClientRect().top - top);
       updating = null;
       if (!document.hidden) {
         timer = setTimeout(
@@ -1763,7 +1911,7 @@ document.addEventListener("click", async (event) => {
       break;
     }
     case "all-events":
-      navigate({ view: "activity" }, { reset: true });
+      navigate({ view: "activity", section: "feed" }, { reset: true });
       break;
     case "feed-filter":
       feedFilter = id;
@@ -1786,8 +1934,11 @@ document.addEventListener("click", async (event) => {
     case "wanted":
       navigate({ view: "library", filter: "wanted" }, { reset: true });
       break;
+    case "activity-section":
+      navigate({ view: "activity", section: id }, { reset: true });
+      break;
     case "deliveries":
-      navigate({ view: "activity" }, { reset: true });
+      navigate({ view: "activity", section: "deliveries" }, { reset: true });
       break;
     case "page":
       navigate({ page: id });
@@ -1833,6 +1984,10 @@ document.addEventListener("input", (e) => {
   if (e.target.id === "filter") navigate({ q: e.target.value, page: null }, { replace: true });
 });
 document.addEventListener("change", (e) => {
+  if (e.target.id === "ref-jump" && e.target.value !== "") {
+    $("ref-group-" + e.target.value)?.scrollIntoView({ block: "start" });
+    e.target.value = "";
+  }
   if (e.target.id === "timeline-order") {
     oldestFirst = e.target.value === "oldest";
     try {

@@ -1,10 +1,25 @@
 import {
   cache,
   catalogResponse,
+  deliveryEvents,
   localCommandRequest,
   rejectionSummary,
   transfers,
 } from "../deploy/board/service.ts";
+Deno.test("archiving and replacing a movie retains verified delivery IDs and dates", () => {
+  const first = "2026-11-10T12:00:00Z", second = "2026-11-15T13:00:00Z";
+  const original = deliveryEvents("m-42", { transferredAt: first })[0];
+  const history = [{ at: first, removedAt: second }];
+  const pending = deliveryEvents("m-42", { previousDeliveries: history });
+  const completed = deliveryEvents("m-42", {
+    previousDeliveries: [...history, { at: first }, {}],
+    transferredAt: second,
+  });
+  if (
+    pending.length !== 1 || completed.length !== 2 || completed[0].id !== original.id ||
+    completed[0].removedAt !== second || completed[1].id === original.id
+  ) throw Error("Lost delivery identity");
+});
 Deno.test("queue ranks skip active items and seeds replace completed transfers", () => {
   const item = (id: string, status: string) => ({ id, name: id, status });
   const rows = transfers(

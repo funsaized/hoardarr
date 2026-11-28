@@ -28,6 +28,7 @@ const catalogFields = [
   "year",
   "airDate",
   "localCleanedAt",
+  "replacementRequestedAt",
 ];
 export const catalogProjection =
   'specName == "request" ? {"requestId": attributes.id, "movieId": "catalogId" in attributes.targets[0] ? attributes.targets[0].catalogId : attributes.targets[0].tmdbId} : ' +
@@ -51,6 +52,8 @@ export const catalogProjection =
   '{"tmdbId": show.tmdbId, "name": show.name})} : {' +
   catalogFields.map((field) => `"${field}": "${field}" in attributes ? attributes.${field} : null`)
     .concat(
+      '"previousDeliveries": "previousDeliveries" in attributes && attributes.previousDeliveries != null ? attributes.previousDeliveries.filter(d, "transferredAt" in d && d.transferredAt != null).map(d, {"at": d.transferredAt, "removedAt": "archivedAt" in d ? d.archivedAt : null}) : []',
+      '"rejections": "rejectedReleases" in attributes && attributes.rejectedReleases != null ? attributes.rejectedReleases.map(d, {"at": d.rejectedAt, "hash": d.infoHash, "reason": d.reason}) : []',
       '"error": "error" in attributes && attributes.error != null && attributes.error != ""',
       '"rankedCount": size("rankedReleases" in attributes ? attributes.rankedReleases : [])',
       '"noMatchReason": "noMatchReason" in attributes ? attributes.noMatchReason : null',
@@ -206,11 +209,13 @@ async function catalog() {
       r: { switchKey: string },
     ) => [r.switchKey, r]),
   );
-  const movieRequests = new Map<number, string>(
-    results.filter((r: { requestId?: string }) => r.requestId).map((
-      r: { movieId: number; requestId: string },
-    ) => [r.movieId, r.requestId] as const),
-  );
+  const requestsByMovie = new Map<number, string[]>();
+  for (const r of results) {
+    if (!r.requestId) continue;
+    const ids = requestsByMovie.get(r.movieId) ?? [];
+    ids.push(r.requestId);
+    requestsByMovie.set(r.movieId, ids);
+  }
   const searches = results.find((row: { searchAttempts?: unknown }) => row.searchAttempts);
   const attempts = searches?.searchAttempts ?? {};
   const removals = new Map<string, { archiveKey: string; removedAt: string; files: unknown[] }>(
@@ -262,11 +267,12 @@ async function catalog() {
           r.rankedCount,
         ),
         hash: r.infoHash,
+        requestIds: r.showName ? undefined : requestsByMovie.get(Number(r.catalogId ?? r.tmdbId)),
         replacementRequest: !r.showName && !r.transferredAt &&
             ["selected", "downloading", "seeding", "seed-stopped", "failed"].includes(
               String(r.status),
             )
-          ? movieRequests.get(Number(r.catalogId ?? r.tmdbId))
+          ? requestsByMovie.get(Number(r.catalogId ?? r.tmdbId))?.at(-1)
           : undefined,
         archived: !!r.archivedAt,
         removedAt: r.archivedAt,
@@ -303,6 +309,12 @@ async function catalog() {
           : r.title,
         state: r.status,
         delivered: r.transferredAt,
+        deliveries: deliveryEvents(
+          String((r.showName ? "e-" : "m-") + (r.catalogId ?? r.tmdbEpisodeId ?? r.tmdbId)),
+          r,
+        ),
+        rejections: r.rejections,
+        replacementRequestedAt: r.replacementRequestedAt,
         cleaned: r.localCleanedAt,
         year: r.year,
         reason: r.error
@@ -311,6 +323,19 @@ async function catalog() {
       })),
     ],
   };
+}
+// Keep a delivery's identity when a replacement moves it into the historical list.
+export function deliveryEvents(key: string, r: Record<string, unknown>) {
+  const records = Array.isArray(r.previousDeliveries) ? [...r.previousDeliveries] : [];
+  records.push({ at: r.transferredAt, removedAt: r.archivedAt });
+  const events = new Map<string, { id: string; at: string; removedAt?: string }>();
+  for (const receipt of records) {
+    if (typeof receipt?.at !== "string" || !Number.isFinite(Date.parse(receipt.at))) continue;
+    const at = new Date(receipt.at).toISOString();
+    const id = key + "@" + at;
+    events.set(id, { id, at, removedAt: receipt.removedAt ?? events.get(id)?.removedAt });
+  }
+  return [...events.values()];
 }
 export function cache<T>(load: () => Promise<T>, interval: (value: T) => number) {
   let data: T | undefined,
@@ -396,6 +421,7 @@ if (import.meta.main) {
       ["/operations.json", "operations.json", "application/json"],
       ["/reference.js", "reference.js", "text/javascript"],
       ["/mesh.js", "mesh.js", "text/javascript"],
+      ["/favicon.svg", "favicon.svg", "image/svg+xml"],
       ["/board.css", "board.css", "text/css"],
     ]
   ) {
@@ -409,6 +435,7 @@ if (import.meta.main) {
     finished?: number;
     runId?: string;
     subject?: string;
+    subjectLabel?: string;
   };
   type Plan = { observed: string; acquisitions: string[]; deliveries: string[] };
   const journal = Deno.args[0];
@@ -555,7 +582,19 @@ if (import.meta.main) {
           data.id <= 0 || typeof data.revision !== "string" ||
           !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(data.revision)
         ) return new Response(null, { status: 400, headers });
+        subject = data.review;
         request = JSON.stringify({ review: data.review, id: data.id, revision: data.revision });
+      }
+      let subjectLabel;
+      if (subject) {
+        const reading = await readCatalog(false);
+        if ("rows" in reading.rows) {
+          const item = reading.rows.rows.find((r) =>
+            r.id === subject ||
+            ("key" in r && (r.key === subject || r.requestIds?.includes(subject!)))
+          );
+          if (item) subjectLabel = String(item.title ?? subject);
+        }
       }
       if (operation.status === "Running") return new Response(null, { status: 409, headers });
       operation = {
@@ -564,6 +603,7 @@ if (import.meta.main) {
         status: "Running",
         started: Date.now(),
         subject,
+        subjectLabel,
       };
       history = [operation, ...history].slice(0, 50);
       void operate(operation, request).catch(() => console.error("Board history write failed"));

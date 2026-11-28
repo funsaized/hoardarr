@@ -533,23 +533,28 @@ p {
   letter-spacing: -.07em;
   color: var(--mint);
 }
-.scope {
-  height: 42px;
+.samples {
   display: flex;
-  align-items: center;
-  gap: 3px;
+  align-items: end;
+  gap: 2px;
+  height: 2.4rem;
   flex: 1;
-  overflow: hidden;
+  min-width: 0;
 }
-.scope i {
-  flex: 1;
-  min-width: 2px;
-  background: linear-gradient(var(--pink),#ac78c3);
-  border-radius: 4px;
+.samples meter {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 5px;
+  height: 100%;
 }
-.scope.idle i {
-  height: 2px!important;
+.sample-age { display: block; margin-top: 4px; }
+.delivery-day {
+  color: var(--muted);
+  font: 600 .8rem var(--mono);
+  margin: 1.25rem 0 .4rem;
 }
+.rowtext small { overflow-wrap: anywhere; }
+.review-conflict { line-height: 1.5; }
 .shelf {
   display: flex;
   gap: 8px;
@@ -644,9 +649,6 @@ footer {
 @media (prefers-reduced-motion:no-preference) {
   .road {
     animation: drive 6s linear infinite;
-  }
-  .scope.live i {
-    animation: tune .75s ease-in-out infinite alternate;
   }
   .receiving {
     animation: tune 1.7s ease-in-out infinite alternate;
@@ -772,86 +774,6 @@ footer {
   .stage-grid small {
     font-size: 11px;
   }
-}
-.bar-0 {
-  height: 18%;
-  animation-delay: -0ms!important;
-}
-.bar-1 {
-  height: 32%;
-  animation-delay: -137ms!important;
-}
-.bar-2 {
-  height: 49%;
-  animation-delay: -274ms!important;
-}
-.bar-3 {
-  height: 26%;
-  animation-delay: -411ms!important;
-}
-.bar-4 {
-  height: 58%;
-  animation-delay: -548ms!important;
-}
-.bar-5 {
-  height: 83%;
-  animation-delay: -685ms!important;
-}
-.bar-6 {
-  height: 48%;
-  animation-delay: -822ms!important;
-}
-.bar-7 {
-  height: 77%;
-  animation-delay: -959ms!important;
-}
-.bar-8 {
-  height: 100%;
-  animation-delay: -1096ms!important;
-}
-.bar-9 {
-  height: 64%;
-  animation-delay: -1233ms!important;
-}
-.bar-10 {
-  height: 86%;
-  animation-delay: -1370ms!important;
-}
-.bar-11 {
-  height: 36%;
-  animation-delay: -1507ms!important;
-}
-.bar-12 {
-  height: 66%;
-  animation-delay: -1644ms!important;
-}
-.bar-13 {
-  height: 89%;
-  animation-delay: -1781ms!important;
-}
-.bar-14 {
-  height: 53%;
-  animation-delay: -1918ms!important;
-}
-.bar-15 {
-  height: 77%;
-  animation-delay: -2055ms!important;
-}
-.bar-16 {
-  height: 37%;
-  animation-delay: -2192ms!important;
-}
-.bar-17 {
-  height: 59%;
-  animation-delay: -2329ms!important;
-}
-.bar-18 {
-  height: 29%;
-  animation-delay: -2466ms!important;
-}
-.bar-19 {
-  height: 17%;
-  animation-delay: -2603ms!important;
 }
 @media (prefers-reduced-motion: no-preference) {
   .stars::after {
@@ -1155,7 +1077,7 @@ button.event:focus-visible {
 @media (max-width: 720px) {
   #views {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   #views button {
     justify-content: center;
