@@ -1128,6 +1128,7 @@ function resolutionButton(action, text, r, c) {
       "data-id": action,
       "data-candidate": c?.id,
       "data-hint": hint,
+      "data-hint-anchor": hintAnchor?.getAttribute("aria-describedby") === ref,
       "aria-describedby": ref,
       class: "small",
     }),
@@ -1205,6 +1206,7 @@ function askForDecision(r, c, action) {
 const bubble = $("action-hint");
 let hintAnchor;
 function hideHint() {
+  hintAnchor?.removeAttribute("data-hint-anchor");
   hintAnchor = null;
   bubble.hidden = true;
 }
@@ -1212,14 +1214,13 @@ function showHint(anchor) {
   if (!anchor || anchor === hintAnchor) return;
   hideHint();
   hintAnchor = anchor;
+  anchor.setAttribute("data-hint-anchor", "");
   bubble.textContent = anchor.dataset.hint;
   bubble.hidden = false;
-  const rect = anchor.getBoundingClientRect(), box = bubble.getBoundingClientRect();
-  bubble.style.left =
-    Math.max(8, Math.min(innerWidth - box.width - 8, rect.left + (rect.width - box.width) / 2)) +
-    "px";
-  bubble.style.top = (rect.top >= box.height + 12 ? rect.top - box.height - 7 : rect.bottom + 7) +
-    "px";
+  bubble.classList.toggle(
+    "hint-below",
+    anchor.getBoundingClientRect().top < bubble.getBoundingClientRect().height + 12,
+  );
 }
 document.addEventListener("pointerover", (e) => {
   if (e.pointerType !== "touch") showHint(e.target.closest("[data-hint]"));
@@ -1275,35 +1276,85 @@ function deliveryTimeline(limit) {
   );
 }
 const speedSamples = [];
+const historyWindowMs = 5 * 60 * 1000;
 function recordSpeed() {
   const { observed, stale } = snapshot.live;
-  if (!observed || stale || speedSamples.at(-1)?.at === observed) return;
+  const previous = speedSamples.at(-1);
+  if (!observed || stale || previous?.at === observed) return;
+  // A reconnect or clock change starts a new trace. No interpolation across missing readings.
+  if (previous && (observed < previous.at || observed - previous.at > 90000)) {
+    speedSamples.length = 0;
+  }
+  while (speedSamples.length && observed - speedSamples[0].at > historyWindowMs) {
+    speedSamples.shift();
+  }
   speedSamples.push({ at: observed, speed: incoming.reduce((sum, r) => sum + (r.speed || 0), 0) });
-  if (speedSamples.length > 20) speedSamples.shift();
+}
+function scopeElement(name, attrs, ...children) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
+  node.append(...children);
+  return node;
+}
+function downlinkScope() {
+  const latest = speedSamples.at(-1);
+  const peak = Math.max(0, ...speedSamples.map((p) => p.speed));
+  const spanMinutes = latest ? Math.max(1, Math.ceil((latest.at - speedSamples[0].at) / 60000)) : 1;
+  const coordinates = speedSamples.map(({ at, speed }) => [
+    312 - 304 * (latest.at - at) / (spanMinutes * 60000),
+    52 - 42 * speed / Math.max(1, peak),
+  ]);
+  const last = coordinates.at(-1);
+  const points = coordinates.map(([x, y]) => x.toFixed(2) + "," + y.toFixed(2)).join(" ");
+  const fresh = latest && !offline && !snapshot.live.stale;
+  const mode = !fresh ? "held" : latest.speed > 0 ? "streaming" : "idle";
+  const chart = scopeElement("svg", {
+    class: "downlink-scope",
+    viewBox: "0 0 320 60",
+    preserveAspectRatio: "none",
+    role: "img",
+    "aria-label": latest
+      ? "Download rate history, latest " + bytes(latest.speed) + " per second. Peak " +
+        bytes(peak) + " per second."
+      : "Waiting for the first download rate sample",
+  });
+  if (coordinates.length > 1) {
+    chart.append(
+      scopeElement("polygon", {
+        class: "scope-fill",
+        points: coordinates[0][0] + ",54 " + points + " 312,54",
+      }),
+      scopeElement("polyline", { class: "scope-trace", points }),
+    );
+  }
+  if (last) {
+    chart.append(
+      scopeElement("circle", { class: "scope-echo", cx: last[0], cy: last[1], r: 6 }),
+      scopeElement("circle", { class: "scope-tip", cx: last[0], cy: last[1], r: 2.5 }),
+    );
+  }
+  return el(
+    "figure",
+    { class: "downlink-history" },
+    tag("div", "scope-frame " + mode, chart),
+    latest &&
+      el(
+        "figcaption",
+        {},
+        el("span", {}, "Last " + spanMinutes + " min"),
+        el("span", {}, "Peak " + bytes(peak) + "/s"),
+      ),
+  );
 }
 function downlink() {
   const speed = incoming.reduce((sum, r) => sum + (r.speed || 0), 0);
-  const peak = Math.max(1, ...speedSamples.map((p) => p.speed));
   return field(
     "Downlink",
     tag(
       "div",
       "signal-wrap",
       tag("div", "speed", snapshot.live.observed ? bytes(speed) : "—", el("small", {}, " /s")),
-      tag(
-        "div",
-        "samples",
-        speedSamples.map((p) =>
-          el("meter", {
-            min: 0,
-            max: peak,
-            value: p.speed,
-            title: when(p.at) + " · " + bytes(p.speed) + "/s",
-            "aria-label": "Download rate at " + when(p.at),
-            "aria-valuetext": bytes(p.speed) + "/s",
-          })
-        ),
-      ),
+      downlinkScope(),
     ),
     tag(
       "small",
