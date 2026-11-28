@@ -12,7 +12,7 @@ import {
   rankEligible,
 } from "./policy.ts";
 
-const MODEL_VERSION = "2026.11.27.1";
+const MODEL_VERSION = "2026.11.28.1";
 const SPEC_MOVIE = "movie";
 const SPEC_PLAN = "plan";
 const PLAN_INSTANCE = "plan-current";
@@ -138,9 +138,11 @@ const MovieSchema = z.object({
   digitalReleaseDate: DigitalReleaseDate,
   yearCorrectedAt: z.iso.datetime().optional(),
   replacementRequestedAt: z.iso.datetime().optional(),
+  wrongDeliveryHash: MovieReplacement.shape.hash.optional(),
   rejectedReleases: z.array(z.object({
     infoHash: MovieReplacement.shape.hash,
     name: z.string().nullable(),
+    reason: z.enum(["operator", "provider-id-mismatch"]).optional(),
     rejectedAt: z.iso.datetime(),
   })).optional(),
   infoHash: z.string().nullable(),
@@ -270,11 +272,12 @@ function rejectReasons(
 }
 
 function evaluateRelease(
-  movie: { title: string; year: number | null },
+  movie: { title: string; year: number | null; tmdbId?: number; imdbId?: string },
   release: Release,
   policy: Policy = moviePolicy,
 ): { ok: boolean; reasons: string[] } {
   const reasons: string[] = [];
+  if (conflictingMovieId(movie, release.name)) reasons.push("provider-id-mismatch");
   const releaseNormalized = normalize(release.name);
   const movieNormalized = normalize(movie.title);
   if (movieNormalized.length > 0 && !releaseNormalized.includes(movieNormalized)) {
@@ -285,7 +288,7 @@ function evaluateRelease(
 }
 
 function pickBest(
-  movie: { title: string; year: number | null },
+  movie: { title: string; year: number | null; tmdbId?: number; imdbId?: string },
   releases: ReadonlyArray<Release>,
   policy: Policy = moviePolicy,
 ): { release: Release | null; ranked: Release[]; reasons: string[] } {
@@ -300,7 +303,7 @@ function pickBest(
 }
 
 function summarizeNoMatch(
-  movie: { title: string; year: number | null },
+  movie: { title: string; year: number | null; tmdbId?: number; imdbId?: string },
   releases: ReadonlyArray<Release>,
   policy: Policy = moviePolicy,
 ): string {
@@ -360,6 +363,56 @@ function createMovieFromDiscovery(discovery: DiscoveryRecord): Movie {
     localCleanedAt: null,
     error: null,
   };
+}
+
+function rejectMovieHash(
+  movie: Movie,
+  hash: string,
+  now: string,
+  reason: "operator" | "provider-id-mismatch",
+  name = movie.releaseName,
+): Movie {
+  return {
+    ...movie,
+    replacementRequestedAt: now,
+    rejectedReleases: [...movie.rejectedReleases ?? [], {
+      infoHash: hash,
+      name,
+      rejectedAt: now,
+      reason,
+    }],
+  };
+}
+
+function requeueArchived(movie: Movie, now: string): Movie {
+  const { previousDeliveries = [], rejectedReleases, ...prior } = movie;
+  if (!Array.isArray(previousDeliveries)) throw new Error("Invalid movie delivery history");
+  return {
+    ...createMovieFromDiscovery({
+      ...movie,
+      releaseDate: null,
+      overview: null,
+      discoveredAt: movie.discoveredAt ?? now,
+    }),
+    ...(rejectedReleases ? { rejectedReleases } : {}),
+    ...(movie.replacementRequestedAt ? { replacementRequestedAt: now } : {}),
+    previousDeliveries: [...previousDeliveries, prior],
+  };
+}
+
+// Only bracketed provider IDs assert identity. Release titles, years and untagged numbers
+// are too ambiguous to reject a downloaded payload automatically.
+function conflictingMovieId(movie: { tmdbId?: number; imdbId?: string }, name: string) {
+  for (
+    const match of name.matchAll(
+      /(?:\{tmdb-(\d+)\}|\[tmdbid-(\d+)\]|\{imdb-(tt\d{7,12})\}|\[imdbid-(tt\d{7,12})\])/gi,
+    )
+  ) {
+    const tmdb = match[1] ?? match[2], imdb = match[3] ?? match[4];
+    if (tmdb && movie.tmdbId && Number(tmdb) !== movie.tmdbId) return true;
+    if (imdb && movie.imdbId && imdb.toLowerCase() !== movie.imdbId) return true;
+  }
+  return false;
 }
 
 function mergeDiscovery(existing: Movie, discovery: DiscoveryRecord): Movie {
@@ -530,14 +583,20 @@ function advanceFromSnapshot(
   movie: Movie,
   snapshot: TorrentSnapshot | undefined,
   now: string,
+  policy: Policy = moviePolicy,
+  switching = false,
 ): Movie | null {
   if (TERMINAL_STATUSES.has(movie.status)) return null;
   if (!movie.infoHash) return null;
   if (movie.error === MOVIE_REPLACEMENT_PENDING) {
     if (snapshot) return null;
+    const exhausted = movie.attempts >= policy.maxAttempts &&
+      movie.rejectedReleases?.some((r) =>
+        r.infoHash === movie.infoHash?.toLowerCase() && r.reason === "provider-id-mismatch"
+      );
     return {
       ...movie,
-      status: "wanted",
+      status: exhausted ? "failed" : "wanted",
       infoHash: null,
       acquisitionLocator: null,
       rankedReleases: [],
@@ -545,8 +604,22 @@ function advanceFromSnapshot(
       bytes: null,
       sha256: null,
       completedAt: null,
-      error: null,
+      error: exhausted ? "provider-id-mismatch" : null,
       noMatchReason: null,
+    };
+  }
+  const hash = movie.infoHash.toLowerCase();
+  if (
+    !switching && snapshot?.name &&
+    ["selected", "downloading", "seeding", "seed-stopped"].includes(movie.status) &&
+    !movie.localPath && !movie.remotePath && /^[a-f0-9]{40}$/.test(hash) &&
+    conflictingMovieId(movie, snapshot.name)
+  ) {
+    return {
+      ...rejectMovieHash(movie, hash, now, "provider-id-mismatch", snapshot.name),
+      status: "failed",
+      attempts: movie.status === "selected" ? movie.attempts + 1 : movie.attempts,
+      error: MOVIE_REPLACEMENT_PENDING,
     };
   }
   const current = snapshot?.name !== undefined && snapshot.name !== movie.releaseName
@@ -826,8 +899,9 @@ async function executeReconcile(
   for (const movie of allMovies) {
     if (!movie.infoHash) continue;
     const snapshot = byHash.get(movie.infoHash.toLowerCase());
-    if (!snapshot && args.pendingSwitches?.includes(movie.infoHash.toLowerCase())) continue;
-    const next = advanceFromSnapshot(movie, snapshot, now);
+    const switching = args.pendingSwitches?.includes(movie.infoHash.toLowerCase());
+    if (switching && !snapshot) continue;
+    const next = advanceFromSnapshot(movie, snapshot, now, context.globalArgs?.policy, switching);
     if (!next) continue;
     handles.push(await writeMovie(context, next));
   }
@@ -914,8 +988,12 @@ export const definition = {
     description: "Keep separate regional digital and original movie release dates",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }, {
-    toVersion: MODEL_VERSION,
+    toVersion: "2026.11.27.1",
     description: "Preserve existing movies and support durable release exclusions",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: MODEL_VERSION,
+    description: "Preserve release exclusions and support replacing archived deliveries",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: z.object({
@@ -1004,29 +1082,8 @@ export const definition = {
           !movie || movie.status !== "transferred" || !movie.archivedAt ||
           !movie.transferredAt || movie.transferredAt >= args.acceptedAt
         ) return { dataHandles: [] };
-        const { previousDeliveries = [], rejectedReleases, ...prior } = movie;
-        if (!Array.isArray(previousDeliveries)) throw new Error("Invalid movie delivery history");
-        const fresh = createMovieFromDiscovery({
-          tmdbId: movie.tmdbId,
-          catalogId: movie.catalogId,
-          localId: movie.localId,
-          imdbId: movie.imdbId,
-          title: movie.title,
-          year: movie.year,
-          originalReleaseDate: movie.originalReleaseDate,
-          digitalReleaseDate: movie.digitalReleaseDate,
-          overview: null,
-          releaseDate: null,
-          discoveredAt: movie.discoveredAt ?? args.acceptedAt,
-        });
         return {
-          dataHandles: [
-            await writeMovie(context, {
-              ...fresh,
-              ...(rejectedReleases ? { rejectedReleases } : {}),
-              previousDeliveries: [...previousDeliveries, prior],
-            }),
-          ],
+          dataHandles: [await writeMovie(context, requeueArchived(movie, args.acceptedAt))],
         };
       },
     },
@@ -1036,32 +1093,42 @@ export const definition = {
       execute: async ({ id, hash }: { id: number; hash: string }, context: Context) => {
         const movie = await loadMovie(context, id);
         if (!movie) throw new Error("Unknown movie");
-        if (movie.rejectedReleases?.some((release) => release.infoHash === hash)) {
-          return { dataHandles: [] };
+        const alreadyRejected = movie.rejectedReleases?.some((r) => r.infoHash === hash);
+        if (alreadyRejected && movie.infoHash?.toLowerCase() !== hash) return { dataHandles: [] };
+        if (movie.infoHash?.toLowerCase() !== hash) {
+          throw new Error("Movie release changed; refresh request status");
         }
+        const now = new Date().toISOString();
+        if (movie.status === "transferred" && movie.transferredAt) {
+          const reported = alreadyRejected ? movie : rejectMovieHash(movie, hash, now, "operator");
+          if (movie.archivedAt) {
+            return {
+              dataHandles: [
+                await writeMovie(
+                  context,
+                  requeueArchived({ ...reported, wrongDeliveryHash: hash }, now),
+                ),
+              ],
+            };
+          }
+          if (movie.wrongDeliveryHash === hash) return { dataHandles: [] };
+          return {
+            dataHandles: [await writeMovie(context, { ...reported, wrongDeliveryHash: hash })],
+          };
+        }
+        if (alreadyRejected) return { dataHandles: [] };
         if (
-          movie.infoHash?.toLowerCase() !== hash ||
           !["selected", "downloading", "seeding", "seed-stopped", "failed"].includes(
             movie.status,
           ) ||
           movie.localPath || movie.remotePath || movie.transferredAt || movie.archivedAt
-        ) {
-          throw new Error(
-            "Movie release changed or is already in delivery; refresh request status",
-          );
-        }
-        const rejectedAt = new Date().toISOString();
+        ) throw new Error("Movie delivery is in progress; retry after staging cleanup");
         return {
           dataHandles: [
             await writeMovie(context, {
-              ...movie,
+              ...rejectMovieHash(movie, hash, now, "operator"),
               status: "failed",
               error: MOVIE_REPLACEMENT_PENDING,
-              replacementRequestedAt: rejectedAt,
-              rejectedReleases: [
-                ...movie.rejectedReleases ?? [],
-                { infoHash: hash, name: movie.releaseName, rejectedAt },
-              ],
             }),
           ],
         };

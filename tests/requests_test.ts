@@ -5,6 +5,7 @@ import { model as fixture } from "../extensions/models/fixture_provider.ts";
 import { model as movies } from "../extensions/models/movie_catalog.ts";
 import { model as episodes } from "../extensions/models/episode_catalog.ts";
 import { model as pipeline } from "../extensions/models/pipeline.ts";
+import { model as archives } from "../extensions/models/archives.ts";
 import { model as coordinator } from "../extensions/models/coordinator.ts";
 import {
   fingerprint,
@@ -23,7 +24,7 @@ import {
   resolveTitle,
   tmdbReader,
 } from "../extensions/models/_lib/request_metadata.ts";
-import { assert, rejects, temporary } from "./helpers.ts";
+import { assert, payload, rejects, temporary } from "./helpers.ts";
 import { inhibitAdmissions } from "../src/maintenance.ts";
 import { withOperatorGate } from "../extensions/models/_lib/runtime.ts";
 
@@ -40,9 +41,10 @@ type Engine = {
     }
   >;
 };
-function harness(root: string) {
+function harness(root: string, libraryRoot?: string) {
   const engines = {
     requests,
+    archives,
     "request-metadata": fixture,
     "movie-catalog": movies,
     "episode-catalog": episodes,
@@ -64,7 +66,9 @@ function harness(root: string) {
       signal: new AbortController().signal,
       globalArgs: engine.globalArguments.parse(
         name === "pipeline"
-          ? { requestModel: "requests", movieEnabled: false }
+          ? { requestModel: "requests", movieEnabled: false, libraryRoot }
+          : name === "archives"
+          ? { libraryRoot }
           : name === "request-metadata"
           ? { stagingRoot: root }
           : name === "episode-catalog"
@@ -507,6 +511,78 @@ Deno.test("a fresh archived movie request preserves earlier fulfillment and need
       }], []).status === "fulfilled",
     );
   }));
+
+for (const archiveFirst of [true, false]) {
+  Deno.test(
+    "wrong movie recovery with archive " + (archiveFirst ? "before" : "after") + " report",
+    () =>
+      temporary(async (root) => {
+        const library = root + "/library", wrong = "a".repeat(40), alternate = "b".repeat(40);
+        const h = harness(root, library);
+        await h.run("coordinator", "acquire", { owner: h.owner });
+        await h.submit("wrong-copy");
+        await h.expand();
+        await h.run("coordinator", "release", { owner: h.owner });
+        const dir = library + "/Movie";
+        const file = await payload(root);
+        await Deno.mkdir(dir, { recursive: true });
+        await Deno.copyFile(file.stagingDir + "/movie.mkv", dir + "/movie.mkv");
+        h.store("media-files").set("manifest-3", { spec: "manifest", attributes: { ...file } });
+        const current = () => h.store("movie-catalog").get("catalog-movie-3")!.attributes;
+        const progress = () => requestProgress(h.request("wrong-copy"), [current()], []);
+        Object.assign(current(), {
+          status: "transferred",
+          transferredAt: "2025-03-01T00:00:00.000Z",
+          localCleanedAt: "2025-03-01T01:00:00.000Z",
+          remotePath: dir,
+          infoHash: wrong,
+          sha256: file.aggregateSha256,
+        });
+        const report = (hash: string) =>
+          h.run("pipeline", "replaceMovieRelease", {
+            requestId: requestId("wrong-copy"),
+            hash,
+          });
+        await rejects(() => report(alternate));
+        assert(progress().status === "fulfilled");
+        if (!archiveFirst) {
+          await report(wrong);
+          await report(wrong);
+          assert(progress().items[0].state === "awaiting-archive" && progress().delivered === 0);
+          assert((await Deno.stat(dir + "/movie.mkv")).isFile);
+        }
+        const id = crypto.randomUUID();
+        await h.run("archives", "submit", { owner: id, movieIds: [3] });
+        await h.run("pipeline", "runArchive", { owner: crypto.randomUUID(), id });
+        if (archiveFirst) await report(wrong);
+        assert(current().status === "wanted" && progress().status === "queued");
+        assert((current().previousDeliveries as Row[])[0].archivedAt);
+        await h.run("movie-catalog", "select", {
+          items: [{
+            tmdbId: 3,
+            releases: [wrong, alternate].map((infoHash, i) => ({
+              infoHash,
+              name: current().title + " " + current().year + " 1080p WEB-DL",
+              sizeBytes: 2 ** 30,
+              seeders: 100 - i,
+            })),
+          }],
+        });
+        assert(current().infoHash === alternate);
+        await report(wrong);
+        assert(
+          current().infoHash === alternate && (current().previousDeliveries as Row[]).length === 1,
+        );
+        Object.assign(current(), {
+          status: "transferred",
+          remotePath: dir,
+          sha256: "c".repeat(64),
+          transferredAt: new Date().toISOString(),
+        });
+        assert(progress().status === "fulfilled");
+      }),
+  );
+}
 
 Deno.test("explicit title and year create a frozen local movie request without TMDB", () =>
   temporary(async (root) => {

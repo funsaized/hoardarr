@@ -5,6 +5,7 @@ import {
   ArchiveItem,
   FrozenDelivery,
   removeFrozen,
+  resumeReportedMovie,
 } from "./archive.ts";
 import { assertLease, invoke, ownershipDirectory, readLease } from "./runtime.ts";
 
@@ -71,6 +72,7 @@ export async function processArchives(
         outcomes.push(result);
         removalStarted = false;
       }
+      for (const outcome of outcomes) await resumeReportedMovie(ctx, data, outcome);
       await invoke(ctx, "archives", "finish", { id: request.id, owner: args.owner, outcomes });
       removalStarted = false;
     }

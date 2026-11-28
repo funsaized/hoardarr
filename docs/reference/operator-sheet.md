@@ -52,7 +52,16 @@ To replace a release on a movie request, read its current `items[].infoHash` wit
 Hoardarr excludes that hash for the movie, detaches it from the downloader while keeping its staged
 files, and searches under the configured release policy. The result reports the alternate hash when
 Hoardarr selects one. `downloaderConfirmed` indicates that the downloader accepted or observed it.
-If Hoardarr queues the run, check the same request ID for progress.
+If the wrong movie has already arrived, use the same replacement command. A copy still in the
+library shows `awaiting-archive`. Export any files you want to keep, then archive that movie by
+catalog ID. Once the archive finishes, the next media run searches for another release. For a copy
+you already archived, replacement starts the search immediately when the installation is free. Check
+progress with the original request ID. [Archive a movie](../how-to/archive-library.md)
+
+During selection and download, Hoardarr checks explicit TMDB and IMDb tags such as `{tmdb-123}` and
+`[imdbid-tt1234567]` against known catalog IDs. A conflicting tag can trigger a retry within the
+movie attempt limit. If the release label matches but the video shows another movie, report its hash
+with `request replace`.
 
 `plan` writes workflow history and reports. Use `status` and saved Swamp queries for read-only
 inspection. `plan --refresh` can contact discovery services and update the catalog. `run` does real

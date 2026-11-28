@@ -190,11 +190,13 @@ export function requestProgress(
       (!target.airDate || target.airDate > now.toISOString().slice(0, 10));
     const history = Array.isArray(row?.previousDeliveries) ? row.previousDeliveries as Row[] : [];
     const delivery = [row, ...history].find((entry) =>
-      verifiedDelivery(entry) &&
+      verifiedDelivery(entry) && !entry?.wrongDeliveryHash &&
       (!request.intent.selection.downloadAgain ||
         String(entry?.transferredAt) >= request.acceptedAt)
     );
-    const delivered = !!delivery;
+    const awaitingArchive = target.mediaKind === "movie" && !!row?.wrongDeliveryHash &&
+      !row.archivedAt;
+    const delivered = !!delivery && !awaitingArchive;
     const blocked = row?.status === "ignored" || row?.status === "failed" &&
         Number(row.attempts) >= maxAttempts[target.mediaKind];
     return {
@@ -202,7 +204,9 @@ export function requestProgress(
       infoHash: typeof row?.infoHash === "string" ? row.infoHash : null,
       releaseState: typeof row?.status === "string" ? row.status : null,
       archivedAt: delivery?.archivedAt ?? null,
-      state: delivered
+      state: awaitingArchive
+        ? "awaiting-archive"
+        : delivered
         ? "delivered"
         : future
         ? "awaiting-air-date"

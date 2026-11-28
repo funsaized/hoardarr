@@ -41,8 +41,11 @@ the listed files. Untracked files and neighboring episodes stay in place.
 
 The catalog keeps the original path, delivery status and archive time. The board shows how many
 deliveries are available locally and how many you archived. Future episodes remain eligible for
-acquisition. To request another copy of an archived movie, use the movie request option
-`--download-again`.
+acquisition. To restore a copy you want to keep, use the movie request option `--download-again`.
+For a wrong movie, use `request replace` with the original request ID and release hash. You can
+report it before or after archiving. Hoardarr keeps the old delivery receipt and excludes the
+reported hash when it searches for a replacement.
+[Movie request commands](../reference/operator-sheet.md)
 
 An interrupted removal keeps its saved file list. Inspect the Swamp method report, follow the
 [owner recovery procedure](backup-and-recovery.md#recover-an-interrupted-run), then run the same

@@ -48,6 +48,56 @@ Deno.test("movie replacement waits for fresh detachment and excludes only the re
   assertEquals(read().attempts, 1, "recorded download attempts are preserved");
 });
 
+Deno.test("conflicting provider IDs fence a download, retain its evidence and respect the attempt limit", async () => {
+  const hash = "c".repeat(40);
+  const movie = {
+    ...baseMovie({ status: "downloading", infoHash: hash, attempts: 3 }),
+    imdbId: "tt1234567",
+  };
+  const { context, store } = makeContext({ "catalog-movie-1": movie });
+  const current = () => testing.schemas.movie.parse(store.resources.get("catalog-movie-1"));
+  const observe = (name: string) =>
+    testing.executeReconcile({
+      snapshots: [{ infoHash: hash, kind: "download", status: "downloading", name }],
+    }, context);
+  await observe("A different title without IDs");
+  await observe("Translated title {tmdb-1} [imdbid-tt1234567]");
+  assertEquals(current().status, "downloading", "titles and matching identifiers are allowed");
+  await observe("Translated title {imdb-tt1234568}");
+  assertEquals(current().status, "failed", "fence the incorrect payload");
+  await observe("Translated title {imdb-tt1234568}");
+  assertEquals(current().rejectedReleases?.length, 1, "repeated snapshots preserve one rejection");
+  assertEquals(current().rejectedReleases?.[0].reason, "provider-id-mismatch", "reason persisted");
+  await testing.executeReconcile({ snapshots: [] }, context);
+  assertEquals(
+    current().error,
+    "provider-id-mismatch",
+    "explain exhausted budget after detachment",
+  );
+  assert(!testing.isSelectable(current()), "automatic recovery respects the retry budget");
+  const eligible = {
+    infoHash: hash,
+    name: "Example Movie 2026 1080p WEB-DL [tmdbid-2]",
+    seeders: 10,
+    sizeBytes: 2 ** 30,
+  };
+  assert(
+    !testing.evaluateRelease(movie, eligible).ok,
+    "exclude an explicitly mismatched search result",
+  );
+  const retry = testing.advanceFromSnapshot({ ...movie, attempts: 1 }, {
+    infoHash: hash,
+    kind: "download",
+    status: "completed",
+    name: "{tmdb-2}",
+  }, new Date().toISOString())!;
+  assertEquals(
+    testing.advanceFromSnapshot(retry, undefined, new Date().toISOString())?.status,
+    "wanted",
+    "retry after fresh detachment",
+  );
+});
+
 type CatalogContext = Parameters<typeof testing.executeIngest>[1];
 type Movie = ReturnType<typeof testing.schemas.movie.parse>;
 type MovieStatus = ReturnType<typeof testing.schemas.status.parse>;
@@ -1434,7 +1484,7 @@ Deno.test("malformed catalog records block planning instead of becoming empty wo
 
 Deno.test("model declaration matches the documented shape", () => {
   assertEquals(model.type, "hoardarr/movie-catalog", "model type");
-  assertEquals(model.version, "2026.11.27.1", "model version");
+  assertEquals(model.version, "2026.11.28.1", "model version");
   assertEquals(publicModel.version, model.version, "public and local versions agree");
   assertEquals(publicModel.upgrades.at(-1)?.toVersion, publicModel.version, "public upgrade chain");
   assert("movie" in model.resources, "movie spec");

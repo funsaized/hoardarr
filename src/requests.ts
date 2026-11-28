@@ -258,8 +258,12 @@ export async function requestCommand(
       repo,
       JSON.stringify({ requestId: id, hash }),
     );
-    const execution = await kick(repo, id);
-    const status = await requestStatus(repo, config, id);
+    const before = await requestStatus(repo, config, id);
+    const awaitingArchive = before.requests[0]?.items[0]?.state === "awaiting-archive";
+    const execution = awaitingArchive
+      ? { started: false, reason: "Archive the reported library copy to resume replacement" }
+      : await kick(repo, id);
+    const status = awaitingArchive ? before : await requestStatus(repo, config, id);
     const item = status.requests[0]?.items[0];
     const alternate = item?.infoHash && item.infoHash !== hash ? item.infoHash : null;
     const downloaderConfirmed = !!alternate && [
@@ -274,7 +278,9 @@ export async function requestCommand(
       excludedHash: hash,
       alternateHash: alternate,
       downloaderConfirmed,
-      replacementStatus: downloaderConfirmed
+      replacementStatus: awaitingArchive
+        ? "awaiting-archive"
+        : downloaderConfirmed
         ? "downloader-confirmed"
         : alternate && item?.releaseState === "failed"
         ? "alternate-failed"

@@ -812,7 +812,7 @@ async function ingestDiscoveries(
 }
 export const model = {
   type: "@funsaized/hoardarr/pipeline",
-  version: "2026.11.27.2",
+  version: "2026.11.28.1",
   upgrades: [{
     toVersion: "2026.11.11.1",
     description: "Preserve existing arguments; new native settings are optional or defaulted",
@@ -881,6 +881,10 @@ export const model = {
   }, {
     toVersion: "2026.11.27.2",
     description: "Preserve installed settings and existing archive requests",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: "2026.11.28.1",
+    description: "Resume reported movie replacements after library archival",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: Globals,
@@ -1443,6 +1447,7 @@ export const model = {
           const movies = await rows(ctx, "movie");
           const movie = movies.find((row) => movieCatalogId(row) === id);
           if (
+            movie?.status !== "transferred" && String(movie?.infoHash).toLowerCase() === hash &&
             [...movies, ...await rows(ctx, "episode")].some((row) =>
               row !== movie && String(row.infoHash).toLowerCase() === hash
             )

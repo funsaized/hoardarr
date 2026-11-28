@@ -47,7 +47,7 @@
         "requests": "request progress[]",
         "downloader": "snapshot metadata"
       },
-      "effects": "Excludes this hash, retains staged files and attempts an alternate under the configured policy.",
+      "effects": "Excludes this hash, retains staged files and searches for an alternate. A delivered local copy waits for archive. An archived copy can be replaced immediately.",
       "replay": "Read the current hash from request status. Replay with the same hash.",
       "parameters": [
         {

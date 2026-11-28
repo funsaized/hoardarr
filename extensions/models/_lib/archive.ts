@@ -456,6 +456,20 @@ export async function removeFrozen(
     throw error;
   }
 }
+/** Run after removal and its receipt are durable. Replaying the same hash is idempotent. */
+export async function resumeReportedMovie(ctx: ArchiveContext, data: Data, item: Item) {
+  if (!item.key.startsWith("m-") || !["archived", "already-archived"].includes(item.outcome)) {
+    return;
+  }
+  const id = Number(item.key.slice(2));
+  const row = data.movies.find((r) => movieCatalogId(r) === id);
+  if (
+    row?.status !== "transferred" || typeof row.wrongDeliveryHash !== "string" ||
+    row.wrongDeliveryHash !== String(row.infoHash).toLowerCase()
+  ) return;
+  await invoke(ctx, ctx.globalArgs.movies, "replaceRelease", { id, hash: row.wrongDeliveryHash });
+}
+
 /** Compatibility entry point for direct Swamp callers. */
 export async function archive(args: Args, ctx: ArchiveContext, hash = fileHash) {
   const handles: { name: string }[] = [];
@@ -470,21 +484,21 @@ export async function archive(args: Args, ctx: ArchiveContext, hash = fileHash) 
       const data = await archiveData(ctx, true);
       for (const item of select(data, args)) {
         await assertLease(ctx.repoDir, args.owner);
-        items.push(
-          await removeItem(
-            data,
-            item,
-            ctx,
-            args.owner,
-            () => {
-              started = true;
-            },
-            hash,
-            undefined,
-            undefined,
-            handles,
-          ),
+        const result = await removeItem(
+          data,
+          item,
+          ctx,
+          args.owner,
+          () => {
+            started = true;
+          },
+          hash,
+          undefined,
+          undefined,
+          handles,
         );
+        items.push(result);
+        await resumeReportedMovie(ctx, data, result);
       }
     }
     const summary = await ctx.writeResource("archiveSummary", "archive-summary", {
