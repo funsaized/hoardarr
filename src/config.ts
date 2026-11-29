@@ -58,6 +58,7 @@ export const ConfigSchema = z.object({
         imdbId: z.string().regex(/^tt\d{7,12}$/).optional(),
         year: z.number().int().min(1900).max(2200).optional(),
         name: z.string().min(1),
+        animeSearchTitle: z.string().trim().min(1).max(200).optional(),
         category: z.enum(["tv", "anime"]).default("tv"),
       }).strict(),
     ).max(100).default([]),

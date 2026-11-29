@@ -22,6 +22,7 @@ const Decision = z.enum([
 ]);
 export const TransferObservation = z.object({
   sample: TransferSample,
+  alternateSearch: z.boolean().optional(),
   decision: Decision,
   lastProgressAt: z.number().optional(),
   metadataMs: z.number().nonnegative().optional(),

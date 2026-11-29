@@ -1,3 +1,4 @@
+import { cooledHashes } from "./metadata_retry.ts";
 import { catalogEpisodeRevision } from "./episode_revision.ts";
 import { IdentityLink } from "./identity_resolution.ts";
 import { SwitchCandidate } from "./switch_release.ts";
@@ -14,7 +15,7 @@ import {
   rankEligible,
 } from "./policy.ts";
 
-const MODEL_VERSION = "2026.11.26.1";
+const MODEL_VERSION = "2026.11.29.1";
 const SPEC_EPISODE = "episode";
 const SPEC_PLAN = "plan";
 const PLAN_INSTANCE = "plan-current";
@@ -833,6 +834,7 @@ async function executeSelect(
       continue;
     }
     const rejected = new Set(existing.rejectedReleases.map((r) => r.infoHash.toLowerCase()));
+    for (const hash of cooledHashes(existing.stalledReleases)) rejected.add(hash);
     const candidates = item.releases.filter((r) => !rejected.has(r.infoHash.toLowerCase()));
     const result = pickBest(existing, candidates, context.globalArgs?.policy ?? episodePolicy);
     const selectedAt = new Date().toISOString();
@@ -1024,6 +1026,10 @@ export const definition = {
     toVersion: "2026.11.26.1",
     description: "Retain verified catalog links and source numbering",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: MODEL_VERSION,
+    description: "Preserve release history when parking empty metadata transfers",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: GlobalArgumentsSchema,
   resources: {
@@ -1165,6 +1171,39 @@ export const definition = {
       },
     },
     relocate: catalogRelocationMethod("episode-catalog", "episode", "tmdbEpisodeId", EpisodeSchema),
+    parkMetadata: {
+      description:
+        "Return a confirmed detached zero-byte release to the search backlog with a hash cooldown.",
+      arguments: z.object({
+        id: z.number().int().positive(),
+        hash: z.string().regex(/^[a-f0-9]{40}$/),
+        until: z.iso.datetime(),
+      }),
+      execute: async (args: { id: number; hash: string; until: string }, context: Context) => {
+        const row = await loadEpisode(context, args.id);
+        const stalled = z.record(z.string(), z.iso.datetime()).parse(row?.stalledReleases ?? {});
+        if (stalled[args.hash] === args.until) return { dataHandles: [] };
+        if (
+          !row || row.infoHash !== args.hash || row.status !== "downloading" || row.transferredAt
+        ) throw Error("Metadata retry lost catalog ownership");
+        return {
+          dataHandles: [
+            await writeEpisode(context, {
+              ...row,
+              status: "wanted",
+              infoHash: null,
+              releaseName: null,
+              acquisitionLocator: null,
+              bytes: null,
+              rankedReleases: [],
+              error: null,
+              noMatchReason: "metadata-timeout",
+              stalledReleases: { ...stalled, [args.hash]: args.until },
+            }),
+          ],
+        };
+      },
+    },
     commitAlternate: {
       description:
         "Record a confirmed alternate without resetting release ownership or delivery history.",

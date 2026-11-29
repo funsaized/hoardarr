@@ -43,7 +43,7 @@ export const catalogProjection =
   'specName == "searchState" ? {"searchAttempts": attributes.attempts, "issues": "issues" in attributes ? attributes.issues : {}, "sourceSuccess": "sourceSuccess" in attributes ? attributes.sourceSuccess : {}} : ' +
   'specName == "catalogIdentity" ? {"catalogKey": attributes.catalogKey, "localId": attributes.id} : ' +
   'specName == "transferObservation" ? {' +
-  '"observationKey": name, "hash": attributes.sample.hash, "decision": attributes.decision, "events": "events" in attributes ? attributes.events : [], ' +
+  '"observationKey": name, "hash": attributes.sample.hash, "decision": attributes.decision, "alternateSearch": "alternateSearch" in attributes && attributes.alternateSearch, "events": "events" in attributes ? attributes.events : [], ' +
   '"observedAt": attributes.sample.observedAt, "idleMs": attributes.idleMs, ' +
   '"lastProgressAt": "lastProgressAt" in attributes ? attributes.lastProgressAt : null, ' +
   '"etaSeconds": "etaSeconds" in attributes ? attributes.etaSeconds : null, ' +
@@ -53,7 +53,7 @@ export const catalogProjection =
   catalogFields.map((field) => `"${field}": "${field}" in attributes ? attributes.${field} : null`)
     .concat(
       '"previousDeliveries": "previousDeliveries" in attributes && attributes.previousDeliveries != null ? attributes.previousDeliveries.filter(d, "transferredAt" in d && d.transferredAt != null).map(d, {"at": d.transferredAt, "removedAt": "archivedAt" in d ? d.archivedAt : null}) : []',
-      '"rejections": "rejectedReleases" in attributes && attributes.rejectedReleases != null ? attributes.rejectedReleases.map(d, {"at": d.rejectedAt, "hash": d.infoHash, "reason": d.reason}) : []',
+      '"rejections": "rejectedReleases" in attributes && attributes.rejectedReleases != null ? attributes.rejectedReleases.map(d, {"at": d.rejectedAt, "hash": d.infoHash, "reason": "reason" in d ? d.reason : null}) : []',
       '"error": "error" in attributes && attributes.error != null && attributes.error != ""',
       '"rankedCount": size("rankedReleases" in attributes ? attributes.rankedReleases : [])',
       '"noMatchReason": "noMatchReason" in attributes ? attributes.noMatchReason : null',
@@ -148,7 +148,17 @@ function matchingObservation(
   if (!health || health.hash !== row.infoHash) return undefined;
   const { decision, observedAt, idleMs, byteRate, metadataMs, lastProgressAt, etaSeconds, events } =
     health;
-  return { decision, observedAt, idleMs, byteRate, metadataMs, lastProgressAt, etaSeconds, events };
+  return {
+    alternateSearch: health.alternateSearch,
+    decision,
+    observedAt,
+    idleMs,
+    byteRate,
+    metadataMs,
+    lastProgressAt,
+    etaSeconds,
+    events,
+  };
 }
 const rejectionCodes = new Set([
   "no-releases",
@@ -185,12 +195,24 @@ function searchDetails(attempt: Record<string, unknown> | undefined, rankedCount
 }
 async function catalog() {
   const result = await new Deno.Command("/usr/local/bin/swamp", {
-    args: ["data", "query", catalogPredicate, "--select", catalogProjection, "--json"],
+    args: [
+      "data",
+      "query",
+      catalogPredicate,
+      "--limit",
+      "50000",
+      "--select",
+      catalogProjection,
+      "--json",
+    ],
     signal: AbortSignal.timeout(600000),
     stderr: "null",
   }).output();
   if (!result.success) throw new Error("Catalog unavailable");
-  const { results } = JSON.parse(new TextDecoder().decode(result.stdout));
+  const { results, limited } = JSON.parse(new TextDecoder().decode(result.stdout));
+  if (limited || results.some((r: Record<string, unknown>) => !Object.keys(r).length)) {
+    throw Error("Incomplete catalog projection");
+  }
   const identities = new Map<string, string>();
   for (const row of results) {
     if (row.catalogKey) identities.set(row.catalogKey, row.localId);

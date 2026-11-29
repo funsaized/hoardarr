@@ -28,6 +28,7 @@ const Detach = z.object({
   id: z.string().regex(/^[a-f0-9]{40}$/),
   name: z.string(),
   session: z.uuid(),
+  metadataMissing: z.literal(true).optional(),
   downloadedBytes: z.number().int().nonnegative(),
   interface: z.string(),
 });

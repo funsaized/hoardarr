@@ -23,7 +23,7 @@ const modes = {
   ],
 };
 const words = {
-  wanted: "Wanted",
+  wanted: "Waiting for a matching release",
   selected: "Release selected",
   blocked: "Needs review",
   paused: "Paused",
@@ -36,8 +36,8 @@ const words = {
   "seed-stopped": "Seeding complete",
   "metadata-timeout": "Waiting for release metadata",
   metadata: "Collecting release metadata",
-  stall: "No recent growth",
-  progress: "Receiving data",
+  stall: "Stalled",
+  progress: "Moving",
   inactive: "Inactive",
   baseline: "Starting byte count recorded",
   idle: "No new bytes since the last check",
@@ -305,8 +305,11 @@ function condition(r) {
   if (r.archived) return "Removed from this library";
   if (r.review) return r.reviewKind === "provider" ? "Provider unavailable" : "Review needed";
   if (
+    r.state === "downloading" && r.health?.decision === "stall" && (r.bytes > 0 || r.progress > 0)
+  ) return "Stalled with partial data";
+  if (
     r.state === "downloading" && r.health?.decision &&
-    ["stall", "metadata", "metadata-timeout", "idle"].includes(r.health.decision)
+    ["stall", "metadata", "metadata-timeout", "idle", "progress"].includes(r.health.decision)
   ) return label(r.health.decision);
   if (!r.live && ["seeding", "downloading"].includes(r.state)) return "Awaiting downloader update";
   return label(r.state);
@@ -332,7 +335,13 @@ function nextStep(r) {
     return "Resume the saved release change.";
   }
   if (r.health?.decision === "stall") {
-    return "The pipeline can check for an eligible alternate release.";
+    if (!r.health.alternateSearch) return "Keep the partial download and wait for peers.";
+    return r.search?.nextSearchAt && r.search.outcome !== "selected"
+      ? "Eligible for another release search " + when(r.search.nextSearchAt) + "."
+      : "Check for an alternate at the next acquisition run.";
+  }
+  if (r.health?.decision === "metadata-timeout" && r.health.alternateSearch) {
+    return "Search for a replacement, then park the empty release on a successful search.";
   }
   if (["metadata", "metadata-timeout"].includes(r.health?.decision)) {
     return "Waiting for peers to supply the release metadata.";
@@ -391,7 +400,13 @@ function transferRow(r) {
       (r.state === "downloading" && r.speed > 0 && !offline && !snapshot.live.stale
         ? " receiving"
         : ""),
-    sub: [context(r) || r.year, condition(r), r.rank && "Queue #" + r.rank].filter(Boolean).join(
+    sub: [
+      context(r) || r.year,
+      condition(r),
+      r.health?.lastProgressAt && "Last growth " + when(r.health.lastProgressAt),
+      r.health && nextStep(r),
+      r.rank && "Queue #" + r.rank,
+    ].filter(Boolean).join(
       " · ",
     ),
     metric: r.progress != null ? Math.round(r.progress) + "%" : null,
@@ -542,7 +557,7 @@ function library(s) {
       "chips",
       Object.entries({
         all: "All titles",
-        wanted: "Wanted",
+        wanted: "Waiting for a matching release",
         available: "Available locally",
         archived: "Archived",
       }).map(([id, n]) =>

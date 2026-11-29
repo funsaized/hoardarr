@@ -168,6 +168,18 @@ accepts 1080p WEB, WEB-DL and `WEBRip` labels, with the existing title, episode,
 checks. The series title before the episode token must match; a title appearing inside another
 series or episode name does not qualify. Season packs remain excluded.
 
+For a series that uses TV season and episode numbers, you can search Nyaa and SubsPlease by adding
+`animeSearchTitle` to its entry under `interests.shows`. Set it to the series name those sources
+use. Hoardarr searches that name and episode number, then checks each result against the catalog
+title, season, episode and release policy.
+
+When a transfer spends the metadata grace period online with zero bytes, the next eligible
+acquisition run can search for another release. After the sources answer, Torlink checks the
+transfer again. If it still has no metadata or payload and the staging path is empty, Hoardarr
+detaches it and excludes its hash for `switching.cooldownHours`. An eligible alternative can enter
+the queue in the same run. Otherwise, the board shows when the title can search again. Transfers
+with partial files keep their separate release-switching policy.
+
 Reconciliation checks downloader names again before delivery. It blocks a mismatched torrent,
 removes its local payload on a later reconciliation, and records the hash so that episode cannot
 select it again. Retry starts only after a fresh snapshot confirms removal. A hash shared with

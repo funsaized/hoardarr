@@ -1,3 +1,5 @@
+import { magnetIdentity } from "./_lib/torrent_identity.ts";
+import { detachEmptyMetadata, finishMetadataRetry, MetadataRetry } from "./_lib/metadata_retry.ts";
 import { episodeCoverage } from "./_lib/episode_identity.ts";
 import {
   decisionName,
@@ -61,7 +63,9 @@ const Globals = z.object({
   switchPolicy: SwitchPolicy.prefault({}),
   stagingRoot: z.string().optional(),
   minFreeBytes: z.number().int().nonnegative().default(20 * 1024 ** 3),
-  trackedShows: z.array(TrackedSeries).optional(),
+  trackedShows: z.array(
+    TrackedSeries.extend({ animeSearchTitle: z.string().min(1).max(200).optional() }),
+  ).optional(),
   reviewedTmdbAliases: z.record(z.uuid(), z.number().int().positive()).default({}),
   requestModel: z.string().optional(),
   libraryRoot: z.string().optional(),
@@ -209,7 +213,18 @@ async function recordTransferHealth(ctx: Context, fallback?: Row, only?: string)
         maxGapMs,
       });
       if (observation !== saved) {
-        observations.push(await ctx.writeResource("transferObservation", key, observation));
+        const itemKey = (kind === "movie" ? "m-" : "e-") + catalogNumber(row, kind);
+        const alternateSearch = Boolean(
+          ctx.globalArgs.expectedInterface && ctx.globalArgs.stagingRoot && (
+            observation.decision === "metadata-timeout" && sample.data.bytes === 0 &&
+              observation.lastProgressAt === undefined ||
+            observation.decision === "stall" && ctx.globalArgs.switchPolicy?.enabled &&
+              ctx.globalArgs.switchPolicy.titles.includes(itemKey)
+          ),
+        );
+        observations.push(
+          await ctx.writeResource("transferObservation", key, { ...observation, alternateSearch }),
+        );
       }
     }
   }
@@ -812,7 +827,7 @@ async function ingestDiscoveries(
 }
 export const model = {
   type: "@funsaized/hoardarr/pipeline",
-  version: "2026.11.28.1",
+  version: "2026.11.29.1",
   upgrades: [{
     toVersion: "2026.11.11.1",
     description: "Preserve existing arguments; new native settings are optional or defaulted",
@@ -886,9 +901,19 @@ export const model = {
     toVersion: "2026.11.28.1",
     description: "Resume reported movie replacements after library archival",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: "2026.11.29.1",
+    description: "Recover zero-byte metadata waits and preserve search routing",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: Globals,
   resources: {
+    metadataRetry: {
+      schema: MetadataRetry,
+      description: "Pending conditional detachment of an empty transfer",
+      lifetime: "infinite",
+      garbageCollection: 2,
+    },
     releaseSwitch: {
       schema: ReleaseSwitch,
       description: "Crash-recoverable release switch journal",
@@ -1236,12 +1261,17 @@ export const model = {
                 (!attempt || attempt.searchedAt <= pending.candidate.selectedAt ||
                   attempt.nextSearchAt <= now);
             }
-            if (
-              !ctx.globalArgs.switchPolicy.enabled ||
-              !ctx.globalArgs.switchPolicy.titles.includes(r.key)
-            ) return false;
             const observation = health.get("transfer-health-" + r.mediaKind + "-" + r.id);
-            return observation?.decision === "stall" && observation.sample.hash === r.infoHash &&
+            const empty = observation?.decision === "metadata-timeout" &&
+              observation.sample.bytes === 0 && observation.lastProgressAt === undefined;
+            if (
+              !empty && (
+                !ctx.globalArgs.switchPolicy.enabled ||
+                !ctx.globalArgs.switchPolicy.titles.includes(r.key)
+              )
+            ) return false;
+            return (empty || observation?.decision === "stall") &&
+              observation.sample.hash === r.infoHash &&
               (!attempt ||
                 attempt.outcome === "selected" || attempt.nextSearchAt <= now);
           }).sort((a, b) => {
@@ -1320,11 +1350,22 @@ export const model = {
             }
           }
         }
-        const queries = searchable.map((r) => ({
-          key: r.key,
-          query: r.query,
-          category: r.category,
-        }));
+        const episodesById = new Map(episodeRows.map((row) => [episodeCatalogId(row), row]));
+        const queries = searchable.map((r) => {
+          const episode = r.mediaKind === "episode" ? episodesById.get(r.id) : undefined;
+          const route = episode &&
+            ctx.globalArgs.trackedShows?.find((show) =>
+              show.animeSearchTitle &&
+              (show.tmdbId
+                ? show.tmdbId === episode.showTmdbId
+                : show.name === episode.showName && (!show.year || show.year === episode.showYear))
+            );
+          return {
+            key: r.key,
+            query: route ? route.animeSearchTitle + " " + episode!.episodeNumber : r.query,
+            category: route ? "anime" : r.category,
+          };
+        });
         if (acquisition && !args.requestId && ctx.globalArgs.expectedInterface) {
           const issues =
             searchState?.issues as Record<string, { nextProbeAt?: string; affected: string[] }> ??
@@ -1599,6 +1640,59 @@ export const model = {
               ).map((r) => r.key)
             : [],
         );
+        if (ctx.globalArgs.expectedInterface && ctx.globalArgs.stagingRoot && args.searchOk) {
+          const observations = await ctx.readModelData("pipeline", "transferObservation");
+          const owners = [...await rows(ctx, "movie"), ...await rows(ctx, "episode")];
+          const maxAge = ctx.globalArgs.transferSampleMaxGapMinutes * 60000;
+          for (const query of queries) {
+            if (
+              !query.ok || !Object.values(query.sources ?? {}).length ||
+              Object.values(query.sources ?? {}).some((s) => !s.ok)
+            ) continue;
+            if (!/^[me]-[1-9][0-9]*$/.test(query.key)) continue;
+            const kind = query.key.startsWith("m-") ? "movie" : "episode",
+              id = Number(query.key.slice(2));
+            const health = TransferObservation.safeParse(
+              observations.find((r) => r.name === "transfer-health-" + kind + "-" + id)?.attributes,
+            ).data;
+            if (
+              health?.decision !== "metadata-timeout" || health.sample.bytes !== 0 ||
+              health.lastProgressAt !== undefined ||
+              Date.now() - health.sample.observedAt > maxAge ||
+              Date.now() < health.sample.observedAt
+            ) {
+              continue;
+            }
+            const claimed = owners.filter((r) => r.infoHash === health.sample.hash);
+            if (
+              claimed.length !== 1 || claimed[0].status !== "downloading" ||
+              catalogNumber(claimed[0], kind) !== id
+            ) continue;
+            const occupied = await detachEmptyMetadata(ctx, args.owner, ctx.globalArgs, {
+              kind,
+              id,
+              hash: health.sample.hash,
+              until: new Date(Date.now() + ctx.globalArgs.switchPolicy.cooldownHours * 3600000)
+                .toISOString(),
+              pending: true,
+            }, health.sample.session);
+            if (occupied) {
+              for (const row of owners) {
+                if (typeof row.infoHash === "string") occupied.add(row.infoHash.toLowerCase());
+              }
+              query.results = query.results.filter((r) => {
+                const hash = String(r.infoHash).toLowerCase();
+                if (!/^[a-f0-9]{40}$/.test(hash) || occupied.has(hash)) return false;
+                try {
+                  return !r.magnet || magnetIdentity(String(r.magnet)) === hash;
+                } catch {
+                  return false;
+                }
+              });
+            }
+            break;
+          }
+        }
         for (const kind of ["movie", "episode"]) {
           const prefix = kind === "movie" ? "m-" : "e-";
           const items = queries.filter((q) =>
@@ -1897,6 +1991,12 @@ export const model = {
           ...(r.name ? { name: r.name } : {}),
           progress: r.progress ?? null,
         }));
+        if (ctx.globalArgs.expectedInterface && ctx.globalArgs.stagingRoot) {
+          const retry = MetadataRetry.safeParse(
+            (await ctx.readModelData("pipeline", "metadataRetry"))[0]?.attributes,
+          ).data;
+          if (retry?.pending) await finishMetadataRetry(ctx, args.owner, ctx.globalArgs, retry);
+        }
         const present = new Set(snapshots.map((torrent) => torrent.infoHash));
         const pendingSwitches = ctx.globalArgs.stagingRoot
           ? (await ctx.readModelData("pipeline", "releaseSwitch")).map((r) =>

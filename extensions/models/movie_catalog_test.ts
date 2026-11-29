@@ -1484,7 +1484,7 @@ Deno.test("malformed catalog records block planning instead of becoming empty wo
 
 Deno.test("model declaration matches the documented shape", () => {
   assertEquals(model.type, "hoardarr/movie-catalog", "model type");
-  assertEquals(model.version, "2026.11.28.1", "model version");
+  assertEquals(model.version, "2026.11.29.1", "model version");
   assertEquals(publicModel.version, model.version, "public and local versions agree");
   assertEquals(publicModel.upgrades.at(-1)?.toVersion, publicModel.version, "public upgrade chain");
   assert("movie" in model.resources, "movie spec");

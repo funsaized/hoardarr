@@ -511,13 +511,16 @@ diff --git i/src/download/engine.ts w/src/download/engine.ts
 index d3db5e4..da9c012 100644
 --- i/src/download/engine.ts
 +++ w/src/download/engine.ts
-@@ -459,6 +459,22 @@ export class TorrentEngine {
+@@ -459,6 +459,25 @@ export class TorrentEngine {
      return (this.torrents.get(id)?.files ?? []).map((file) => file.path);
    }
  
 +  transferReading(id: string) {
 +    const torrent = this.torrents.get(id);
 +    try {
++      if (torrent && !torrent.destroyed && !torrent.ready && !torrent.metadata) {
++        return { metadataReady: false, downloadedBytes: 0 };
++      }
 +      if (!torrent?.ready) return { metadataReady: false };
 +      const downloadedBytes = torrent.downloaded;
 +      const totalBytes = torrent.length;
@@ -552,7 +555,7 @@ index 047f594..8ebb465 100644
 diff --git a/src/daemon/serve.ts b/src/daemon/serve.ts
 --- a/src/daemon/serve.ts
 +++ b/src/daemon/serve.ts
-@@ -328,6 +328,30 @@
+@@ -328,6 +328,34 @@
      const outcome = await addInput(runtime, magnet, addOptions);
      if (outcome === "invalid") return { status: 400, body: { error: "invalid magnet or info hash" } };
      return { status: 200, body: { ok: true, outcome } };
@@ -568,10 +571,14 @@ diff --git a/src/daemon/serve.ts b/src/daemon/serve.ts
 +    const item = q.getItems().find(it => it.id === claim.id);
 +    const net = q.networkStatus();
 +    const reading = q.transferReading(claim.id);
++    const unchanged = claim.metadataMissing === true
++      ? !reading.metadataReady && reading.downloadedBytes === 0 && claim.downloadedBytes === 0 &&
++        item?.progress === 0 && item.downloadedBytes === 0 && item.totalBytes === 0
++      : reading.metadataReady && reading.downloadedBytes === claim.downloadedBytes &&
++        reading.totalBytes !== undefined && reading.downloadedBytes! < reading.totalBytes;
 +    if (claim.session !== telemetrySession || net.interface !== claim.interface || !net.online || !net.address ||
 +        item?.status !== "downloading" || item.name !== claim.name || item.dir !== runtime.downloadDir ||
-+        !reading.metadataReady || reading.downloadedBytes !== claim.downloadedBytes ||
-+        reading.totalBytes === undefined || reading.downloadedBytes! >= reading.totalBytes ||
++        !unchanged ||
 +        q.getSeed(claim.id) || q.getHistory().some(it => it.id === claim.id)) {
 +      return { status: 409, body: { detached: false } };
 +    }
@@ -586,7 +593,7 @@ diff --git a/src/daemon/serve.ts b/src/daemon/serve.ts
 diff --git a/src/daemon/serve.test.ts b/src/daemon/serve.test.ts
 --- a/src/daemon/serve.test.ts
 +++ b/src/daemon/serve.test.ts
-@@ -109,6 +109,27 @@
+@@ -109,6 +109,34 @@
      const res = await handleApi(runtime, null, "GET", "/downloads", undefined, "");
      expect(res.status).toBe(200);
      expect(res.body).toMatchObject({ downloads: [], seeds: [] });
@@ -611,6 +618,13 @@ diff --git a/src/daemon/serve.test.ts b/src/daemon/serve.test.ts
 +    expect((await detach(claim)).status).toBe(200);
 +    expect(remove).toHaveBeenCalledWith(HASH,{deleteFiles:false});
 +    expect(persistSync).toHaveBeenCalledTimes(1);
++    const empty = {...claim, downloadedBytes:0, metadataMissing:true};
++    expect((await detach(empty)).status).toBe(409);
++    Object.assign(item,{downloadedBytes:0,totalBytes:0,progress:0});
++    Object.assign(runtime.queue,{transferReading:()=>({metadataReady:false})});
++    expect((await detach(empty)).status).toBe(409);
++    Object.assign(runtime.queue,{transferReading:()=>({metadataReady:false,downloadedBytes:0})});
++    expect((await detach(empty)).status).toBe(200);
    });
  
    it("404s an unknown route", async () => {

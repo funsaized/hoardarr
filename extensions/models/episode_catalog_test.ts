@@ -940,3 +940,32 @@ Deno.test("episode bare WEB eligibility retains resolution, source and pack rest
     assertEquals(result.ok, expected, suffix);
   }
 });
+
+Deno.test("parking an empty release survives replay and excludes only the cooled hash", async () => {
+  const hash = "a".repeat(40), alternate = "b".repeat(40);
+  const until = new Date(Date.now() + 3600000).toISOString();
+  const { context, store } = makeContext({
+    "catalog-episode-1": baseEpisode({ status: "downloading", infoHash: hash, attempts: 1 }),
+  });
+  const park = () => model.methods.parkMetadata.execute({ id: 1, hash, until }, context);
+  await park();
+  await park();
+  const release = { name: "Example Show S01E05 1080p WEB", seeders: 10, sizeBytes: 1000 };
+  const select = (hashes: string[]) =>
+    testing.executeSelect({
+      items: [{ tmdbEpisodeId: 1, releases: hashes.map((infoHash) => ({ ...release, infoHash })) }],
+    }, context);
+  await select([hash]);
+  assertEquals(
+    store.resources.get("catalog-episode-1")?.status,
+    "wanted",
+    "empty release immediately reselected",
+  );
+  await select([hash, alternate]);
+  await park();
+  assertEquals(
+    store.resources.get("catalog-episode-1")?.infoHash,
+    alternate,
+    "replay lost replacement",
+  );
+});
