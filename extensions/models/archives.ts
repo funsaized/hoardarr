@@ -1,6 +1,7 @@
 /** Persist short archive intake and state transitions independently of library I/O. */
 import { z } from "npm:zod@4.5.1";
 import {
+  Approval,
   ArchiveItem,
   archiveTotals,
   previewArchive,
@@ -65,7 +66,7 @@ async function writable<T>(ctx: Context, action: () => Promise<T>, requireIdle =
 }
 export const model = {
   type: "@funsaized/hoardarr/archives",
-  version: "2026.11.30.2",
+  version: "2026.11.30.3",
   upgrades: [{
     toVersion: "2026.11.27.2",
     description: "Preserve installed settings and existing archive requests",
@@ -73,6 +74,10 @@ export const model = {
   }, {
     toVersion: "2026.11.30.2",
     description: "Support verified file approvals while retaining queued archive requests",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: "2026.11.30.3",
+    description: "Preserve installed settings while adding saved archive previews",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: Globals,
@@ -83,9 +88,16 @@ export const model = {
       lifetime: "infinite",
       garbageCollection: 5,
     },
+    verifiedSelection: {
+      schema: z.object({ files: z.array(VerifiedFile).min(1), expiresAt: z.iso.datetime() }),
+      description: "Exact deliveries awaiting operator confirmation",
+      lifetime: "1d",
+      garbageCollection: 1,
+    },
     preview: {
       schema: z.object({
         dryRun: z.boolean(),
+        previewId: z.uuid().optional(),
         files: z.array(VerifiedFile).optional(),
         items: z.array(ArchiveItem),
         fileCount: z.number(),
@@ -122,10 +134,26 @@ export const model = {
         }
         const { items, targets, files } = await previewArchive(ctx, args);
         if (args.dryRun) {
+          // The confirmation ID belongs to this snapshot even when a caller reuses --id.
+          const previewId = args.verify && files.length && items.every((i) =>
+              i.outcome === "would-archive"
+            )
+            ? crypto.randomUUID()
+            : undefined;
+          const handles = previewId
+            ? [
+              await ctx.writeResource("verifiedSelection", "archive-selection-" + previewId, {
+                files,
+                expiresAt: new Date(Date.now() + 86400000).toISOString(),
+              }),
+            ]
+            : [];
           return {
             dataHandles: [
+              ...handles,
               await ctx.writeResource("preview", "archive-preview-" + id, {
                 dryRun: true,
+                ...(previewId ? { previewId } : {}),
                 ...(args.verify ? { files } : {}),
                 items,
                 ...archiveTotals(items),
@@ -147,6 +175,43 @@ export const model = {
               ? "needs-review"
               : "completed",
           }), !!args.approval);
+      },
+    },
+    confirm: {
+      arguments: Id,
+      description: "Submit the verified preview whose exports the operator confirmed.",
+      execute: async ({ id }: z.infer<typeof Id>, ctx: Context) => {
+        const selection = "preview:" + id;
+        const existing = await ctx.readResource("archive-request-" + id);
+        if (existing) {
+          if (ArchiveRequest.parse(existing).selection !== selection) {
+            throw new Error("Request ID collision");
+          }
+          return { dataHandles: [] };
+        }
+        const saved = await ctx.readResource("archive-selection-" + id);
+        if (!saved || !(Date.parse(String(saved.expiresAt)) > Date.now())) {
+          throw new Error("Verified preview missing or expired; preview the files again");
+        }
+        const approval = Approval.parse({ exportConfirmed: true, files: saved.files });
+        const { items, targets } = await previewArchive(
+          ctx,
+          SubmitArgs.parse({ owner: id, approval }),
+        );
+        return await writable(
+          ctx,
+          () =>
+            save(ctx, {
+              id,
+              selection,
+              approved: true,
+              acceptedAt: new Date().toISOString(),
+              status: "queued",
+              items,
+              targets,
+            }),
+          true,
+        );
       },
     },
     cancel: {

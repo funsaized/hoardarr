@@ -97,24 +97,16 @@ alternate media workflows, schedules, databases or background agent loops.
 
 ## Archive exported media
 
-Resolve each requested title to its numeric catalog movie or series ID through Swamp. Use
-`sudo hoardarr-operator archive --movies ID --dry-run --json` (or `--shows`) for previews.
-Report the titles, eligible files, bytes and count of unfinished items. Finish a preview-only
-request there. Each title retains its own requested action even in a mixed request.
+Use the installed archive command to collect file evidence. For an exact archive, run
+`sudo hoardarr-operator archive preview --movies IDS --episodes SERIES:S03E01-S03E08 --json`.
+Include only the selectors the user requested. Read the titles, files and byte count from the result.
+A complete preview returns a `previewId` for the verified files. Report missing or ambiguous
+episodes and stop if the full requested selection cannot be verified. Finish a preview-only request
+after reporting it.
 
-For export verification add `--verify` to the JSON dry run. Return its file rows to the export operator.
-When the user requires exact approval, submit only their export-confirmed JSON via `--approved-stdin`
-and a saved request UUID. See the installed archive guide. Finish preview-only requests before
-checking active work. Use installed operator help for command discovery.
-
-A clear catalog-based archive instruction authorizes submission. Use the same selection with a fresh
-`--id UUID`, and reuse that ID on command retries. Use `--defer` when asked to queue it.
-Hoardarr pins the eligible deliveries, attempts ordinary submissions immediately and keeps busy
-requests for the media workflow. Report the request ID, state, actual waiting owner when present,
-and bytes removed. Use `archive status --id UUID` or `archive cancel --id UUID` for follow-ups.
-
-Use the built-in manifest preview and receipt verification. Read the media bytes separately only
-for an explicitly requested independent checksum. The user handles export. Active downloads and
-skipped imports alone give no evidence of lock contention. If ownership needs investigation, use
-active Swamp runs and the saved lease, and identify an unconfirmed holder as such. Inspect the
-method report after failure. Follow the documented recovery procedure for an interrupted owner.
+When the user confirms the exports and authorizes archiving this scope, run
+`sudo hoardarr-operator archive confirm --id PREVIEW_UUID --json`. A confirmation already given in
+the conversation applies to the same scope. Hoardarr keeps the file evidence internally. Accept
+plain-language confirmation. If the user explicitly requires a separate verifier, honor that
+condition. Report the request status and bytes removed. On interruption, inspect the same UUID and
+the Swamp report before retrying. A changed or expired preview requires review.

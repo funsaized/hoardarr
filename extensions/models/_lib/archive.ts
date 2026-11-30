@@ -38,9 +38,17 @@ export const Approval = z.strictObject({
 export const SubmitArgs = Selector.extend({
   verify: z.boolean().optional(),
   approval: Approval.optional(),
+  episodeRange: z.object({
+    series: z.number().int().positive(),
+    season: z.number().int().nonnegative(),
+    first: z.number().int().positive(),
+    last: z.number().int().positive(),
+  }).refine((r) => r.last >= r.first).optional(),
 }).refine(
   (a) =>
-    a.approval
+    a.episodeRange
+      ? !!a.verify && a.dryRun && !a.all && !a.showIds.length && !a.approval
+      : a.approval
       ? !a.all && !a.movieIds.length && !a.showIds.length && !a.dryRun && !a.verify
       : ArchiveArgs.safeParse(a).success && (!a.verify || a.dryRun),
   "Choose catalog selectors or an exact approval. Verification requires preview.",
@@ -123,6 +131,23 @@ function select(data: Data, args: z.infer<typeof SubmitArgs>) {
     if (!episodes.some((r) => seriesCatalogId(r) === id)) throw new Error(`Unknown show ID: ${id}`);
   }
   const keys = new Set(args.approval?.files.map((f) => f.key));
+  if (args.episodeRange) {
+    const { series, season, first, last } = args.episodeRange;
+    const numbers = new Set<number>();
+    for (const row of episodes) {
+      const n = row.episodeNumber;
+      if (
+        seriesCatalogId(row) !== series || row.seasonNumber !== season ||
+        typeof n !== "number" || n < first || n > last
+      ) continue;
+      if (numbers.has(n)) throw new Error("Ambiguous episode number: " + n);
+      numbers.add(n);
+      keys.add("e-" + episodeCatalogId(row));
+    }
+    if (numbers.size !== last - first + 1) {
+      throw new Error("Episode range is incomplete in the catalog");
+    }
+  }
   return [
     ...movies.filter((r) =>
       keys.has(`m-${movieCatalogId(r)}`) || args.all === "movies" || args.all === "both" ||

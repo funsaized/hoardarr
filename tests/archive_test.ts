@@ -615,3 +615,55 @@ Deno.test("approved intake rejects busy owners and worker stops the batch on dri
         !b.row.archivedAt,
     );
   }));
+
+Deno.test("saved previews bind exact episodes and confirmation retries to one request", () =>
+  temporary(async (root) => {
+    const f = await fixture(root), { queue, ctx, requests } = await archiveQueue(root, f);
+    const movie = await f.add(99);
+    for (const n of [1, 2, 3]) {
+      const e = await f.add(n, 50);
+      Object.assign(e.row, { seasonNumber: 3, episodeNumber: n });
+    }
+    const saved = new Map<string, Row>();
+    const context = {
+      ...ctx,
+      readResource: async (name: string) => saved.get(name) ?? await ctx.readResource(name),
+      writeResource: async (spec: string, name: string, value: Row) => {
+        if (spec !== "request") saved.set(name, structuredClone(value));
+        return await ctx.writeResource(spec, name, value);
+      },
+    };
+    const args = archiveArguments([
+      "archive",
+      "--verify",
+      "--dry-run",
+      "--episodes",
+      "50:S03E01-S03E02",
+      "--movies",
+      "99",
+    ]);
+    await queue.methods.submit.execute(args, context);
+    const id = String(saved.get("archive-preview-" + args.owner)?.previewId);
+    const confirm = () => queue.methods.confirm.execute({ id }, context);
+    await rejects(() =>
+      queue.methods.submit.execute({
+        ...args,
+        episodeRange: { series: 50, season: 3, first: 2, last: 4 },
+      }, context)
+    );
+    const selection = saved.get("archive-selection-" + id)!;
+    const expiry = selection.expiresAt;
+    selection.expiresAt = new Date(0).toISOString();
+    await rejects(confirm);
+    selection.expiresAt = expiry;
+    const changedAt = movie.row.transferredAt;
+    movie.row.transferredAt = new Date().toISOString();
+    await rejects(confirm);
+    movie.row.transferredAt = changedAt;
+    await confirm();
+    saved.clear();
+    await confirm();
+    assert(requests.size === 1);
+    const targets = requests.get("archive-request-" + id)!.targets as Row[];
+    deepStrictEqual(targets.map((t) => t.key).sort(), ["e-1", "e-2", "m-99"]);
+  }));

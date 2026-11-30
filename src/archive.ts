@@ -11,6 +11,8 @@ import {
 import { command, jsonCommand } from "./swamp.ts";
 export const ARCHIVE_HELP = `Usage: hoardarr archive [--movies ID[,ID...]] [--shows ID[,ID...]]
                         [--all movies|tv|both] [--dry-run | --defer] [--id UUID] [--json]
+       hoardarr archive preview [--movies IDS] [--episodes SERIES:S03E01-S03E08] [--json]
+       hoardarr archive confirm --id PREVIEW_UUID [--json]
        hoardarr archive list | status --id UUID | cancel --id UUID | run --id UUID
 
 Archive removes completed local library files and retains catalog history.
@@ -37,6 +39,7 @@ export function archiveArguments(
   };
   const ids = (name: string) => value(name)?.split(",").map(Number) ?? [];
   const allowed = new Set([
+    "--episodes",
     "--verify",
     "--approved-stdin",
     "--movies",
@@ -63,7 +66,20 @@ export function archiveArguments(
   if (argv.includes("--approved-stdin") && argv.includes("--defer")) {
     throw new Error("Approved archives require immediate submission");
   }
+  const range = value("--episodes");
+  const match = range?.match(/^(\d+):S(\d+)E(\d+)(?:-S(\d+)E(\d+))?$/i);
+  if (range && (!match || match[4] && Number(match[4]) !== Number(match[2]))) {
+    throw new Error("Use SERIES:S03E01 or SERIES:S03E01-S03E08 within one season");
+  }
   return SubmitArgs.parse({
+    episodeRange: match
+      ? {
+        series: Number(match[1]),
+        season: Number(match[2]),
+        first: Number(match[3]),
+        last: Number(match[5] ?? match[3]),
+      }
+      : undefined,
     approval: argv.includes("--approved-stdin") ? Approval.parse(approval) : undefined,
     verify: argv.includes("--verify"),
     owner: value("--id") ?? owner,
@@ -166,10 +182,13 @@ function display(
 export async function archiveCommand(argv: string[], repo: string) {
   if (argv.some((a) => ["help", "--help", "-h"].includes(a))) return ARCHIVE_HELP;
   const json = argv.includes("--json");
+  if (argv[1] === "preview") argv = [argv[0], "--dry-run", "--verify", ...argv.slice(2)];
   const action = argv[1];
   let id: string;
   if (action && !action.startsWith("--")) {
-    if (!["run", "list", "status", "cancel"].includes(action)) throw new Error(ARCHIVE_HELP);
+    if (!["run", "list", "status", "cancel", "confirm"].includes(action)) {
+      throw new Error(ARCHIVE_HELP);
+    }
     const flags = new Map<string, string>();
     for (let i = 2; i < argv.length; i++) {
       const flag = argv[i];
@@ -186,6 +205,7 @@ export async function archiveCommand(argv: string[], repo: string) {
       return json ? { requests } : requests.map(display).join("\n\n") || "No archive requests.";
     }
     id = z.uuid().parse(flags.get("--id"));
+    if (action === "confirm") await method(repo, "archives", "confirm", { id });
     if (action === "cancel") await method(repo, "archives", "cancel", { id });
   } else {
     const approval = argv.includes("--approved-stdin")
@@ -202,6 +222,12 @@ export async function archiveCommand(argv: string[], repo: string) {
       const items = z.object({ items: z.array(ArchiveItem) }).parse(preview).items;
       const { fileCount, bytes } = archiveTotals(items);
       return [
+        ...(args.verify
+          ? [
+            z.object({ previewId: z.uuid().optional() }).parse(preview).previewId ??
+              "Incomplete preview; review the selected deliveries",
+          ]
+          : []),
         `Preview · ${fileCount} files · ${bytes.toLocaleString("en-US")} bytes`,
         ...items.filter((i) => i.outcome === "needs-review").map((i) => i.title + " · " + i.reason),
         ...items.filter((i) => i.files).flatMap((i) => [
@@ -217,7 +243,7 @@ export async function archiveCommand(argv: string[], repo: string) {
   let [result] = await status(repo, id);
   let waiting = result.status === "queued" ? await waitingFor(repo) : null;
   if (
-    (action === "run" || !action || action.startsWith("--")) &&
+    (action === "run" || action === "confirm" || !action || action.startsWith("--")) &&
     ["queued", "running"].includes(result.status) && !argv.includes("--defer") && !waiting
   ) {
     await command(["behavior", "get", "pipeline", "--json"], repo);

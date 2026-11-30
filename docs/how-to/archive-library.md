@@ -18,29 +18,27 @@ Closing the preview leaves the queue empty. Remove `--dry-run` to submit a reque
 
 ## Archive an exact export
 
-For a content-verified preview, run this in the guest:
+Preview the movies and episodes you exported. You can combine movie IDs with a single episode or a
+range within one season. This example selects two movies and eight episodes:
 
 ```sh
-sudo hoardarr-operator archive --movies 123 --dry-run --verify --json > preview.json
+sudo hoardarr-operator archive preview --movies 123,456 --episodes 789:S03E01-S03E08 --json
 ```
 
-The `files` array lists the absolute path, size, current and recorded SHA-256, manifest digest,
-transfer time, delivery key and catalog ID for each eligible file. Check `items` for skips and
-verification failures. The preview reads the selected media and leaves the queue empty.
+Hoardarr hashes the files, checks their delivery manifests and saves the exact selection for one
+day. Review the titles, file count and bytes. A complete selection returns a `previewId`. An
+unavailable delivery or ambiguous episode prevents confirmation of the batch.
 
-After checking the exported copies, the export operator returns a JSON object with `exportConfirmed`
-set to `true` and a `files` array containing the approved rows. Include every manifest file for each
-approved delivery. You can select one episode from a series preview. Save the returned object as
-`approved.json`. For an authorized removal, keep the request UUID:
+Once you have confirmed the exports, submit that preview:
 
 ```sh
-request_id=$(uuidgen)
-sudo hoardarr-operator archive --approved-stdin --id "$request_id" --json < approved.json
+sudo hoardarr-operator archive confirm --id PREVIEW_UUID --json
 ```
 
-Hoardarr rejects a busy installation at intake. The worker checks the approved batch under library
-ownership before removal. If a file has changed, inspect the request status. After an interruption,
-check the original UUID and its method report before retrying.
+The preview UUID also identifies the archive request. After an interruption, check
+`archive status --id PREVIEW_UUID` and the Swamp report. A retry uses the same UUID. The worker
+rechecks the files under library ownership before removal. Applications that supply their own file
+allowlist can still use `--approved-stdin`.
 
 ## Submit by catalog ID
 
