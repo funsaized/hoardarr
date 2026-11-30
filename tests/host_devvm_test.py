@@ -16,6 +16,27 @@ host_devvm = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(host_devvm)
 
 
+class LauncherGuard(unittest.TestCase):
+    def test_hidden_processes_and_missing_management_records(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            proc = root / 'proc'
+            (proc / '1').mkdir(parents=True)
+            init = proc / '1/comm'
+            init.write_text('codex')
+            config = {'limaHome': str(root), 'vm': 'production'}
+            with self.assertRaisesRegex(RuntimeError, 'PID namespace'):
+                host_devvm.guard_lima_inventory(config, proc)
+            init.write_text('systemd')
+            host_devvm.guard_lima_inventory(config, proc)
+            (proc / '123').mkdir()
+            pidfile = root / 'production/qemu.pid'
+            (proc / '123/cmdline').write_bytes(b'qemu-system-x86_64\0-pidfile\0' +
+                                               str(pidfile).encode() + b'\0')
+            with self.assertRaisesRegex(RuntimeError, 'QEMU is running'):
+                host_devvm.guard_lima_inventory(config, proc)
+
+
 @unittest.skipUnless(subprocess.check_output(["stat", "-f", "-c", "%T", str(REPO)], text=True).strip() == "btrfs", "Device rebinding integration requires a Btrfs workspace")
 class HostDeviceBinding(unittest.TestCase):
     def fixture(self, directory):

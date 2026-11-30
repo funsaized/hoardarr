@@ -72,12 +72,40 @@ def checked_folder(config):
     return project, current, record_path, record
 
 
+def guard_lima_inventory(config, proc_root=Path('/proc')):
+    # Lima checks host PIDs and can unlink their records when they appear dead.
+    if (proc_root / '1/comm').read_text().strip() != 'systemd':
+        raise RuntimeError('Run the enrolled DevVM launcher on the systemd host with its host PID namespace')
+    instance = Path(config['limaHome']).resolve() / config['vm']
+    pidfile = instance / 'qemu.pid'
+    for proc in proc_root.iterdir():
+        if not proc.name.isdecimal():
+            continue
+        try:
+            if proc.stat().st_uid != os.getuid():
+                continue
+            args = (proc / 'cmdline').read_bytes().split(b'\0')
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+        if (not args or not os.path.basename(args[0]).startswith(b'qemu-system-') or
+                not any(flag == b'-pidfile' and value == os.fsencode(pidfile)
+                        for flag, value in zip(args, args[1:]))):
+            continue
+        if (not pidfile.is_file() or pidfile.read_text().strip() != proc.name or
+                not (instance / 'ha.pid').is_file() or not (instance / 'ha.sock').is_socket()):
+            raise RuntimeError('The production QEMU is running with incomplete Lima management records. '
+                               'Recover the existing guest before launching DevVM.')
+        break
+
+
 def main(argv=None, deployment=None):
     argv = sys.argv[1:] if argv is None else argv
     deployment = Path.home() / '.hoardarr-host/production-deployment.json' if deployment is None else Path(deployment)
     config = private_json(deployment)
     if config.get('limaHome'):
+        guard_lima_inventory(config)
         os.environ['DEVVM_LIMA_HOME'] = config['limaHome']
+        os.environ['PATH'] = str(Path(config['devvm']).parent) + os.pathsep + os.environ.get('PATH', os.defpath)
     real = Path(config['devvmExecutable'])
     with real.open('rb') as file:
         if hashlib.file_digest(file, 'sha256').hexdigest() != config['devvmExecutableSha256']:
