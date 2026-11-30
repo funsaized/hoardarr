@@ -456,7 +456,6 @@ export function workflowDefinitions(config: Config, ids: Record<string, string>)
       ),
       method("delivery-plan", "pipeline", "planDeliveries", {
         owner,
-        parallel: config.providers.destination === "local",
         preview: expr("inputs.dryRun"),
         reorganize: expr("inputs.reorganize"),
       }, "observe"),
@@ -464,8 +463,8 @@ export function workflowDefinitions(config: Config, ids: Record<string, string>)
     name: "initial",
     dependsOn: [{ job: "ownership", condition: { type: "succeeded" } }],
   };
-  const deliveryJob = (lane: "first" | "second") => ({
-    name: lane === "first" ? "delivery" : "delivery-second",
+  const deliveryJob = {
+    name: "delivery",
     concurrency: 1,
     weight: 0,
     dependsOn: [{ job: "initial", condition: { type: "succeeded" } }],
@@ -481,13 +480,12 @@ export function workflowDefinitions(config: Config, ids: Record<string, string>)
       forEach: {
         item: "item",
         in: expr(
-          "data.query(\"modelName == 'pipeline' && name == 'deliveryPlan-current' && workflowRunId == '\" + run.id + \"' && stepName == 'delivery-plan'\")[0].attributes." +
-            lane,
+          "data.query(\"modelName == 'pipeline' && name == 'deliveryPlan-current' && workflowRunId == '\" + run.id + \"' && stepName == 'delivery-plan'\")[0].attributes.first",
         ),
       },
       concurrency: 1,
     }],
-  });
+  };
   const noOnline = "!inputs.acquire || (inputs.dryRun && !inputs.refresh)";
   const online = {
     ...job([
@@ -526,7 +524,7 @@ export function workflowDefinitions(config: Config, ids: Record<string, string>)
     steps: [method("final-plan", "pipeline", "plan", { owner, phase: "summary" })],
     dependsOn: [
       { job: "ownership", condition: { type: "succeeded" } },
-      ...["initial", "delivery", "delivery-second", "online"].map((name) => ({
+      ...["initial", "delivery", "online"].map((name) => ({
         job: name,
         condition: terminal,
       })),
@@ -559,8 +557,7 @@ export function workflowDefinitions(config: Config, ids: Record<string, string>)
         weight: 0,
       },
       initial,
-      deliveryJob("first"),
-      deliveryJob("second"),
+      deliveryJob,
       online,
       finalJob,
       recoverJob,
@@ -601,7 +598,7 @@ export function workflowDefinitions(config: Config, ids: Record<string, string>)
         : []),
     ],
     mainInputs,
-    3,
+    2,
   );
   if (config.schedule.enabled) {
     root.trigger = {

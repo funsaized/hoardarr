@@ -37,13 +37,18 @@ Deno.test("all deployment modes reconcile in-flight work without waiting or swit
       steps(root).find((s) => s.name === "readiness")?.task.inputs?.operation === "assertReady",
     );
     const jobs = root.jobs as { name: string; dependsOn: { job: string }[] }[];
-    assert(root.concurrency === 3);
-    for (const name of ["delivery", "delivery-second", "online"]) {
+    assert(root.concurrency === 2);
+    const deliveries = steps(root).filter((s) => s.name.startsWith("deliver-"));
+    assert(
+      deliveries.length === 1 &&
+        (deliveries[0] as Step & { concurrency: number }).concurrency === 1,
+    );
+    for (const name of ["delivery", "online"]) {
       deepStrictEqual(jobs.find((j) => j.name === name)?.dependsOn.map((d) => d.job), ["initial"]);
     }
     deepStrictEqual(
       jobs.find((j) => j.name === "final-plan")?.dependsOn.map((d) => d.job),
-      ["ownership", "initial", "delivery", "delivery-second", "online"],
+      ["ownership", "initial", "delivery", "online"],
     );
     assert(
       !work.some((s) => s.name === "capacity") || work.find((s) => s.name === "capacity")?.guard,

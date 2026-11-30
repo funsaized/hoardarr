@@ -520,7 +520,7 @@ Deno.test("an expired detached switch gets a bounded search while new switches a
     deepStrictEqual(queries, []);
   }));
 
-Deno.test("delivery plan isolates overlapping source, hash and library claims and serializes cleanup", () =>
+Deno.test("delivery plan keeps independent titles, shared paths and cleanup in one ordered job", () =>
   temporary(async (root) => {
     const owner = crypto.randomUUID();
     const movies = Array.from(
@@ -567,9 +567,8 @@ Deno.test("delivery plan isolates overlapping source, hash and library claims an
       };
     }
     const batch = await plan();
-    assert(batch.second.length > 0);
-    for (const id of [2, 3, 5]) assert(batch.first.some((item) => item.id === id));
-    deepStrictEqual([...batch.first, ...batch.second].map((item) => item.id).sort(), [
+    deepStrictEqual(batch.second, []);
+    deepStrictEqual(batch.first.map((item) => item.id), [
       1,
       2,
       3,

@@ -200,7 +200,7 @@ export const commandGroups = [
 ];
 
 export const workflowDescriptions = {
-  media: "Coordinates each media run, including optional online work and parallel deliveries.",
+  media: "Coordinates each media run, including online searches and sequential library deliveries.",
   "hoardarr-observation":
     "Compares the catalog with downloader state and prepares completed transfers for delivery.",
   "hoardarr-discovery": "Finds requested and tracked titles and records their provider identities.",
@@ -218,8 +218,7 @@ export const stepDescriptions = {
   "coordinator.release": "Release ownership for the next run.",
   "coordinator.assert": "Verify that the interrupted run still owns the installation.",
   "pipeline.plan": "Calculate eligible work for this phase from the saved catalog.",
-  "pipeline.planDeliveries":
-    "Identify titles ready for delivery and divide the work between available lanes.",
+  "pipeline.planDeliveries": "List the titles to file in the library, in delivery order.",
   "pipeline.drainArchives": "Process queued archive requests under the current owner.",
   "pipeline.sampleTransfers":
     "Compare downloader byte counts with previous readings and record changes.",

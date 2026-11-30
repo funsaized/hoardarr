@@ -344,20 +344,6 @@ async function layoutFor(
   );
 }
 
-/** Shared paths and torrent identities must stay in the same serial job. */
-function deliveryLanes(entries: { item: Item; claims: string[] }[]) {
-  const uses = new Map<string, number>();
-  for (const { claims } of entries) {
-    for (const claim of new Set(claims)) uses.set(claim, (uses.get(claim) ?? 0) + 1);
-  }
-  const first: Item[] = [], second: Item[] = [];
-  for (const { item, claims } of entries) {
-    const shared = claims.some((claim) => uses.get(claim)! > 1);
-    (shared || first.length <= second.length ? first : second).push(item);
-  }
-  return { first, second };
-}
-
 function preparedResult(base: z.infer<typeof PreparedSchema>, records: RecordData[]) {
   const key = base.key.replace(/^m-/, "");
   const problem = records.find((r) => r.name === `problem-${key}`);
@@ -827,7 +813,7 @@ async function ingestDiscoveries(
 }
 export const model = {
   type: "@funsaized/hoardarr/pipeline",
-  version: "2026.11.29.1",
+  version: "2026.11.30.1",
   upgrades: [{
     toVersion: "2026.11.11.1",
     description: "Preserve existing arguments; new native settings are optional or defaulted",
@@ -904,6 +890,10 @@ export const model = {
   }, {
     toVersion: "2026.11.29.1",
     description: "Recover zero-byte metadata waits and preserve search routing",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: "2026.11.30.1",
+    description: "File completed titles in one delivery job",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: Globals,
@@ -1026,7 +1016,7 @@ export const model = {
     },
     deliveryPlan: resource(
       z.object({ first: z.array(WorkItem), second: z.array(WorkItem) }),
-      "Disjoint delivery jobs for the current owner",
+      "Ordered deliveries for the current owner",
     ),
     prepared: resource(PreparedSchema, "Prepared import or a per-item problem"),
     import: resource(
@@ -2030,18 +2020,18 @@ export const model = {
       },
     },
     planDeliveries: {
-      description: "Assign local imports to disjoint serial jobs under the installation lease.",
+      description: "List imports in the order the delivery job should process them.",
       arguments: Owned.extend({
         reorganize: z.boolean(),
-        parallel: z.boolean(),
+        parallel: z.boolean().optional(), // Accepted for workflows from earlier installations.
         preview: z.boolean(),
       }),
       execute: async (
-        args: { owner: string; reorganize: boolean; parallel: boolean; preview: boolean },
+        args: { owner: string; reorganize: boolean; parallel?: boolean; preview: boolean },
         ctx: Context,
       ) => {
         await assertLease(ctx.repoDir, args.owner);
-        const entries: { item: Item; claims: string[] }[] = [];
+        const items: Item[] = [];
         if (!args.preview || args.reorganize) {
           const known = await layouts(ctx);
           for (const kind of ["movie", "episode"] as const) {
@@ -2056,28 +2046,12 @@ export const model = {
               if (
                 relocate && row.layoutVersion === 1 && row.libraryRelativeDir === names?.directory
               ) continue;
-              const item = workItem(row, kind);
-              const staging = kind === "movie" ? String(item.id) : item.key;
-              const source = item.releaseName ?? String(item.id);
-              const claims = [
-                "stage:" + staging,
-                "stage:" + source,
-                "library:" + names?.directory,
-                ...(item.infoHash ? ["hash:" + item.infoHash] : []),
-              ]
-                .map((path) => path.normalize("NFC").toLowerCase());
-              entries.push({ item, claims });
+              items.push(workItem(row, kind));
             }
           }
         }
-        // Historic manifests can refer to a previous library tree during cleanup or relocation.
-        const parallel = args.parallel && !args.reorganize &&
-          entries.every(({ item }) => item.status === "transfer-ready");
-        return write(
-          ctx,
-          "deliveryPlan",
-          parallel ? deliveryLanes(entries) : { first: entries.map((e) => e.item), second: [] },
-        );
+        // Older workflow definitions read both arrays. Keep their second job empty.
+        return write(ctx, "deliveryPlan", { first: items, second: [] });
       },
     },
     collectPreparation: {
