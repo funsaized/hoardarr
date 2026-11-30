@@ -12,6 +12,7 @@ import { assertLease, invoke, ownershipDirectory, readLease } from "./runtime.ts
 export const ArchiveRequest = z.object({
   id: z.uuid(),
   selection: z.string(),
+  approved: z.boolean().optional(),
   acceptedAt: z.iso.datetime(),
   status: z.enum(["queued", "running", "completed", "needs-review", "cancelled"]),
   targets: z.array(FrozenDelivery),
@@ -50,6 +51,25 @@ export async function processArchives(
       const request = ArchiveRequest.parse(claimed[0].attributes);
       if (request.status !== "running") continue;
       const data = await archiveData(ctx, true);
+      if (request.approved) {
+        const checks = [];
+        for (const target of request.targets) {
+          await assertLease(ctx.repoDir, args.owner);
+          const done = request.items.find((i) => i.key === target.key && i.outcome === "archived");
+          checks.push(
+            done ?? await removeFrozen(data, target, ctx, args.owner, request.id, () => {}, true),
+          );
+        }
+        if (checks.some((i) => i.outcome !== "archived" && i.outcome !== "would-archive")) {
+          const outcomes = checks.map((i) =>
+            i.outcome === "archived" || i.outcome === "needs-review"
+              ? i
+              : { ...i, outcome: "needs-review", reason: "Approved batch changed before removal" }
+          );
+          await invoke(ctx, "archives", "finish", { id: request.id, owner: args.owner, outcomes });
+          continue;
+        }
+      }
       const outcomes = [];
       for (const target of request.targets) {
         await assertLease(ctx.repoDir, args.owner);

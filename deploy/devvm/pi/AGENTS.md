@@ -102,7 +102,12 @@ Resolve each requested title to its numeric catalog movie or series ID through S
 Report the titles, eligible files, bytes and count of unfinished items. Finish a preview-only
 request there. Each title retains its own requested action even in a mixed request.
 
-A clear archive instruction authorizes submission. Use the same selection with a fresh
+For export verification add `--verify` to the JSON dry run. Return its file rows to the export operator.
+When the user requires exact approval, submit only their export-confirmed JSON via `--approved-stdin`
+and a saved request UUID. See the installed archive guide. Finish preview-only requests before
+checking active work. Use installed operator help for command discovery.
+
+A clear catalog-based archive instruction authorizes submission. Use the same selection with a fresh
 `--id UUID`, and reuse that ID on command retries. Use `--defer` when asked to queue it.
 Hoardarr pins the eligible deliveries, attempts ordinary submissions immediately and keeps busy
 requests for the media workflow. Report the request ID, state, actual waiting owner when present,

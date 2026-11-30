@@ -553,3 +553,65 @@ for (const boundary of ["before-link", "after-link", "before-unlink", "after-unl
       }),
   );
 }
+
+Deno.test("verified approval pins episode files and detects equal-size changes", () =>
+  temporary(async (root) => {
+    const { previewArchive, SubmitArgs } = await import("../extensions/models/_lib/archive.ts");
+    const f = await fixture(root), a = await f.add(1, 10), b = await f.add(2, 10);
+    const args = { owner: crypto.randomUUID(), showIds: [10], dryRun: true, verify: true };
+    const preview = () => previewArchive(f.ctx, SubmitArgs.parse(args));
+    const { files } = await preview();
+    const selected = files.filter((file) => file.path === a.path);
+    const apply = (files: typeof selected) =>
+      previewArchive(
+        f.ctx,
+        SubmitArgs.parse({ owner: args.owner, approval: { exportConfirmed: true, files } }),
+      );
+    deepStrictEqual((await apply(selected)).targets.map((t) => t.key), ["e-1"]);
+    await rejects(() => apply([...selected, ...selected]));
+    await rejects(() => apply([{ ...selected[0], currentSha256: "0".repeat(64) }]));
+    await f.add(3, 10);
+    deepStrictEqual((await apply(selected)).targets.map((t) => t.key), ["e-1"]);
+    a.row.transferredAt = new Date().toISOString();
+    await rejects(() => apply(selected));
+    await Deno.writeTextFile(b.path, "Changed");
+    assert((await preview()).items.find((i) => i.key === "e-2")?.outcome === "needs-review");
+  }));
+
+Deno.test("approved intake rejects busy owners and worker stops the batch on drift", () =>
+  temporary(async (root) => {
+    const f = await fixture(root), { queue, requests, ctx } = await archiveQueue(root, f);
+    const a = await f.add(1, 20), b = await f.add(2, 20);
+    const { previewArchive } = await import("../extensions/models/_lib/archive.ts");
+    const { files } = await previewArchive(
+      ctx,
+      archiveArguments(["archive", "--shows", "20", "--dry-run", "--verify"]),
+    );
+    const submit = (rows: typeof files, id: string) =>
+      queue.methods.submit.execute(
+        archiveArguments(["archive", "--approved-stdin"], id, {
+          exportConfirmed: true,
+          files: rows,
+        }),
+        ctx,
+      );
+    const owner = crypto.randomUUID(), id = crypto.randomUUID();
+    await coordinator.methods.acquire.execute({ owner }, f.ctx);
+    await rejects(() => submit(files, id));
+    assert(requests.size === 0);
+    await coordinator.methods.release.execute({ owner }, f.ctx);
+    await submit(files, id);
+    await Deno.writeTextFile(b.path, "Changed");
+    await model.methods.runArchive.execute({ owner, id }, f.ctx);
+    assert(
+      requests.get("archive-request-" + id)?.status === "needs-review" &&
+        (await Deno.stat(a.path)).isFile,
+    );
+    const single = crypto.randomUUID();
+    await submit(files.filter((f) => f.key === "e-1"), single);
+    await model.methods.runArchive.execute({ owner, id: single }, f.ctx);
+    assert(
+      requests.get("archive-request-" + single)?.status === "completed" && a.row.archivedAt &&
+        !b.row.archivedAt,
+    );
+  }));

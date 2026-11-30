@@ -1,6 +1,12 @@
 /** Persist short archive intake and state transitions independently of library I/O. */
 import { z } from "npm:zod@4.5.1";
-import { ArchiveArgs, ArchiveItem, archiveTotals, previewArchive } from "./_lib/archive.ts";
+import {
+  ArchiveItem,
+  archiveTotals,
+  previewArchive,
+  SubmitArgs,
+  VerifiedFile,
+} from "./_lib/archive.ts";
 import { ArchiveRequest, type Request } from "./_lib/archive_queue.ts";
 import {
   assertAdmission,
@@ -36,7 +42,7 @@ async function save(ctx: Context, request: Request) {
     dataHandles: [await ctx.writeResource("request", "archive-request-" + request.id, request)],
   };
 }
-async function writable<T>(ctx: Context, action: () => Promise<T>) {
+async function writable<T>(ctx: Context, action: () => Promise<T>, requireIdle = false) {
   return await withOperatorGate(
     ctx.repoDir,
     false,
@@ -49,6 +55,7 @@ async function writable<T>(ctx: Context, action: () => Promise<T>) {
         }
         await assertAdmission(ctx.repoDir, !!storage);
         const owner = await readLease(path);
+        if (requireIdle && owner) throw new Error("Archive approval requires an idle installation");
         if (owner?.kind && owner.kind !== "media") {
           throw new Error("Archive intake is closed during maintenance");
         }
@@ -58,10 +65,14 @@ async function writable<T>(ctx: Context, action: () => Promise<T>) {
 }
 export const model = {
   type: "@funsaized/hoardarr/archives",
-  version: "2026.11.27.2",
+  version: "2026.11.30.2",
   upgrades: [{
     toVersion: "2026.11.27.2",
     description: "Preserve installed settings and existing archive requests",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: "2026.11.30.2",
+    description: "Support verified file approvals while retaining queued archive requests",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: Globals,
@@ -75,12 +86,13 @@ export const model = {
     preview: {
       schema: z.object({
         dryRun: z.boolean(),
+        files: z.array(VerifiedFile).optional(),
         items: z.array(ArchiveItem),
         fileCount: z.number(),
         bytes: z.number(),
         bytesRemoved: z.number(),
       }),
-      description: "Metadata-only archive preview",
+      description: "Archive preview with optional current content verification",
       lifetime: "1d",
       garbageCollection: 2,
     },
@@ -88,10 +100,10 @@ export const model = {
   methods: {
     submit: {
       description: "Preview or accept an exact set of completed local deliveries.",
-      arguments: ArchiveArgs,
-      execute: async (args: z.infer<typeof ArchiveArgs>, ctx: Context) => {
+      arguments: SubmitArgs,
+      execute: async (args: z.infer<typeof SubmitArgs>, ctx: Context) => {
         const id = args.owner;
-        const selection = JSON.stringify([
+        const selection = args.approval ? JSON.stringify(args.approval) : JSON.stringify([
           args.all ?? null,
           [...new Set(args.movieIds)].sort((a, b) => a - b),
           [...new Set(args.showIds)].sort((a, b) => a - b),
@@ -108,12 +120,13 @@ export const model = {
             return { dataHandles: [] };
           }
         }
-        const { items, targets } = await previewArchive(ctx, args);
+        const { items, targets, files } = await previewArchive(ctx, args);
         if (args.dryRun) {
           return {
             dataHandles: [
               await ctx.writeResource("preview", "archive-preview-" + id, {
                 dryRun: true,
+                ...(args.verify ? { files } : {}),
                 items,
                 ...archiveTotals(items),
               }),
@@ -123,6 +136,7 @@ export const model = {
         return await writable(ctx, () =>
           save(ctx, {
             id,
+            ...(args.approval ? { approved: true } : {}),
             acceptedAt: new Date().toISOString(),
             selection,
             items,
@@ -132,7 +146,7 @@ export const model = {
               : items.some((i) => i.outcome === "needs-review")
               ? "needs-review"
               : "completed",
-          }));
+          }), !!args.approval);
       },
     },
     cancel: {

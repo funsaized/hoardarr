@@ -2,7 +2,12 @@
 import { z } from "npm:zod@4.5.1";
 import { ArchiveRequest } from "../extensions/models/_lib/archive_queue.ts";
 import { ownershipDirectory, readLease } from "../extensions/models/_lib/runtime.ts";
-import { ArchiveArgs, ArchiveItem, archiveTotals } from "../extensions/models/_lib/archive.ts";
+import {
+  Approval,
+  ArchiveItem,
+  archiveTotals,
+  SubmitArgs,
+} from "../extensions/models/_lib/archive.ts";
 import { command, jsonCommand } from "./swamp.ts";
 export const ARCHIVE_HELP = `Usage: hoardarr archive [--movies ID[,ID...]] [--shows ID[,ID...]]
                         [--all movies|tv|both] [--dry-run | --defer] [--id UUID] [--json]
@@ -14,9 +19,15 @@ Export the files yourself before running it. No cloud upload is performed or che
 Incomplete downloads are skipped; future episodes remain eligible for acquisition.
 Apply saves a fixed file list and tries it now. A busy installation processes it on a later media run.
 Use --defer to queue immediately. Reuse --id when retrying the same submission.
+Use --verify with --dry-run --json to hash files and export exact identities.
+Use --approved-stdin with an export-confirmed JSON allowlist to archive its complete deliveries.
 Use --dry-run for a metadata-only preview without reading media contents or taking ownership.
 `;
-export function archiveArguments(argv: string[], owner: string = crypto.randomUUID()) {
+export function archiveArguments(
+  argv: string[],
+  owner: string = crypto.randomUUID(),
+  approval?: unknown,
+) {
   const value = (name: string) => {
     const index = argv.indexOf(name);
     if (index < 0) return undefined;
@@ -26,6 +37,8 @@ export function archiveArguments(argv: string[], owner: string = crypto.randomUU
   };
   const ids = (name: string) => value(name)?.split(",").map(Number) ?? [];
   const allowed = new Set([
+    "--verify",
+    "--approved-stdin",
     "--movies",
     "--shows",
     "--all",
@@ -39,7 +52,7 @@ export function archiveArguments(argv: string[], owner: string = crypto.randomUU
   for (let i = 1; i < argv.length; i++) {
     const flag = argv[i];
     if (!allowed.has(flag)) throw new Error(`Unknown archive option: ${flag}`);
-    if (!["--dry-run", "--json", "--defer"].includes(flag)) i++;
+    if (!["--dry-run", "--json", "--defer", "--verify", "--approved-stdin"].includes(flag)) i++;
     if (argv.indexOf(flag) !== argv.lastIndexOf(flag)) {
       throw new Error(`Repeated archive option: ${flag}`);
     }
@@ -47,7 +60,12 @@ export function archiveArguments(argv: string[], owner: string = crypto.randomUU
   if (argv.includes("--defer") && argv.includes("--dry-run")) {
     throw new Error("Choose preview or defer");
   }
-  return ArchiveArgs.parse({
+  if (argv.includes("--approved-stdin") && argv.includes("--defer")) {
+    throw new Error("Approved archives require immediate submission");
+  }
+  return SubmitArgs.parse({
+    approval: argv.includes("--approved-stdin") ? Approval.parse(approval) : undefined,
+    verify: argv.includes("--verify"),
     owner: value("--id") ?? owner,
     movieIds: ids("--movies"),
     showIds: ids("--shows"),
@@ -170,7 +188,10 @@ export async function archiveCommand(argv: string[], repo: string) {
     id = z.uuid().parse(flags.get("--id"));
     if (action === "cancel") await method(repo, "archives", "cancel", { id });
   } else {
-    const args = archiveArguments(argv);
+    const approval = argv.includes("--approved-stdin")
+      ? JSON.parse(await new Response(Deno.stdin.readable).text())
+      : undefined;
+    const args = archiveArguments(argv, undefined, approval);
     id = args.owner;
     await command(["behavior", "get", "archives", "--json"], repo);
     await method(repo, "archives", "submit", args);

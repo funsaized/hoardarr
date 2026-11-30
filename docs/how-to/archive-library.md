@@ -16,6 +16,34 @@ A preview lists the files and their total size using the saved import manifests 
 Closing the preview leaves the queue empty. Remove `--dry-run` to submit a request. You can combine
 `--movies` and `--shows` or use `--all movies`, `--all tv` or `--all both`.
 
+## Archive an exact export
+
+For a content-verified preview, run this in the guest:
+
+```sh
+sudo hoardarr-operator archive --movies 123 --dry-run --verify --json > preview.json
+```
+
+The `files` array lists the absolute path, size, current and recorded SHA-256, manifest digest,
+transfer time, delivery key and catalog ID for each eligible file. Check `items` for skips and
+verification failures. The preview reads the selected media and leaves the queue empty.
+
+After checking the exported copies, the export operator returns a JSON object with `exportConfirmed`
+set to `true` and a `files` array containing the approved rows. Include every manifest file for each
+approved delivery. You can select one episode from a series preview. Save the returned object as
+`approved.json`. For an authorized removal, keep the request UUID:
+
+```sh
+request_id=$(uuidgen)
+sudo hoardarr-operator archive --approved-stdin --id "$request_id" --json < approved.json
+```
+
+Hoardarr rejects a busy installation at intake. The worker checks the approved batch under library
+ownership before removal. If a file has changed, inspect the request status. After an interruption,
+check the original UUID and its method report before retrying.
+
+## Submit by catalog ID
+
 Submission saves the exact deliveries eligible at that moment and tries to remove them immediately.
 If another media run holds the installation, the request stays queued. The media workflow checks the
 queue before releasing ownership. Later imports stay in the library. Add `--defer` to leave the

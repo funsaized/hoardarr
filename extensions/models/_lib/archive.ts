@@ -9,15 +9,41 @@ import { assertLease, invoke, type Runtime } from "./runtime.ts";
 import { checkedPath, fileHash, fileIdentity, sameIdentity } from "../local_destination.ts";
 import { syncDirectory } from "./durable.ts";
 
-export const ArchiveArgs = z.object({
+const Selector = z.object({
   owner: z.uuid(),
   movieIds: z.array(z.number().int().positive()).default([]),
   showIds: z.array(z.number().int().positive()).default([]),
   all: z.enum(["movies", "tv", "both"]).optional(),
   dryRun: z.boolean().default(false),
-}).refine(
+});
+export const ArchiveArgs = Selector.refine(
   (a) => a.all ? !a.movieIds.length && !a.showIds.length : a.movieIds.length + a.showIds.length > 0,
   "Select movieIds/showIds or all",
+);
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+export const VerifiedFile = z.strictObject({
+  key: z.string().regex(/^[me]-[1-9]\d*$/),
+  catalogId: z.number().int().positive(),
+  transferredAt: z.string().nullable(),
+  path: z.string().min(1),
+  bytes: z.number().int().nonnegative(),
+  manifestSha256: digest,
+  recordedSha256: digest,
+  currentSha256: digest,
+});
+export const Approval = z.strictObject({
+  exportConfirmed: z.literal(true),
+  files: z.array(VerifiedFile).min(1),
+});
+export const SubmitArgs = Selector.extend({
+  verify: z.boolean().optional(),
+  approval: Approval.optional(),
+}).refine(
+  (a) =>
+    a.approval
+      ? !a.all && !a.movieIds.length && !a.showIds.length && !a.dryRun && !a.verify
+      : ArchiveArgs.safeParse(a).success && (!a.verify || a.dryRun),
+  "Choose catalog selectors or an exact approval. Verification requires preview.",
 );
 export const ArchiveRecord = z.object({
   key: z.string(),
@@ -88,7 +114,7 @@ export async function archiveData(ctx: ArchiveContext, apply: boolean) {
   return { root, movies, episodes, manifests, saved, receipts, completions };
 }
 type Data = Awaited<ReturnType<typeof archiveData>>;
-function select(data: Data, args: Args) {
+function select(data: Data, args: z.infer<typeof SubmitArgs>) {
   const { movies, episodes } = data;
   for (const id of args.movieIds) {
     if (!movies.some((r) => movieCatalogId(r) === id)) throw new Error(`Unknown movie ID: ${id}`);
@@ -96,9 +122,11 @@ function select(data: Data, args: Args) {
   for (const id of args.showIds) {
     if (!episodes.some((r) => seriesCatalogId(r) === id)) throw new Error(`Unknown show ID: ${id}`);
   }
+  const keys = new Set(args.approval?.files.map((f) => f.key));
   return [
     ...movies.filter((r) =>
-      args.all === "movies" || args.all === "both" || args.movieIds.includes(movieCatalogId(r))
+      keys.has(`m-${movieCatalogId(r)}`) || args.all === "movies" || args.all === "both" ||
+      args.movieIds.includes(movieCatalogId(r))
     )
       .map((row) => ({
         row,
@@ -107,7 +135,8 @@ function select(data: Data, args: Args) {
         key: `m-${movieCatalogId(row)}`,
       })),
     ...episodes.filter((r) =>
-      args.all === "tv" || args.all === "both" || args.showIds.includes(seriesCatalogId(r))
+      keys.has(`e-${episodeCatalogId(r)}`) || args.all === "tv" || args.all === "both" ||
+      args.showIds.includes(seriesCatalogId(r))
     )
       .map((row) => ({
         row,
@@ -178,6 +207,7 @@ async function verifiedPaths(
   dryRun: boolean,
   ctx: ArchiveContext,
   hash = fileHash,
+  forceHash = false,
 ) {
   const { kind, id, key, row } = item;
   const { directory } = record;
@@ -190,6 +220,9 @@ async function verifiedPaths(
       parsed.data.manifestSha256 === row.sha256
     ? parsed.data
     : undefined;
+  if (forceHash && candidate && !receipt) {
+    throw new ChangedDelivery("Saved receipt differs from the delivery: " + key);
+  }
   const paths: { path: string; identity: Awaited<ReturnType<typeof fileIdentity>> }[] = [];
   for (const entry of record.entries) {
     ctx.signal.throwIfAborted();
@@ -203,9 +236,12 @@ async function verifiedPaths(
         sameIdentity({ ...published, device: identity.device }, identity);
       if (
         identity.bytes !== entry.bytes ||
-        (!dryRun && !unchanged && await hash(path, ctx.signal) !== entry.sha256)
+        (!dryRun && (forceHash || !unchanged) && await hash(path, ctx.signal) !== entry.sha256)
       ) {
         throw new ChangedDelivery(`Library content changed: ${path}`);
+      }
+      if (forceHash && !sameIdentity(identity, await fileIdentity(path))) {
+        throw new ChangedDelivery("File changed during verification: " + path);
       }
       paths.push({ path, identity });
     } catch (error) {
@@ -244,8 +280,26 @@ function freeze(item: Selected, record: z.infer<typeof ArchiveRecord>): Delivery
     transferredAt: item.row.transferredAt ?? null,
   });
 }
-export async function previewArchive(ctx: ArchiveContext, args: Args, hash = fileHash) {
-  const data = await archiveData(ctx, false);
+function evidence(d: Delivery) {
+  return d.entries.map((e) =>
+    VerifiedFile.parse({
+      key: d.key,
+      catalogId: Number(d.key.slice(2)),
+      transferredAt: d.transferredAt,
+      path: join(d.directory, e.relativePath),
+      bytes: e.bytes,
+      manifestSha256: d.sha256,
+      recordedSha256: e.sha256,
+      currentSha256: e.sha256,
+    })
+  );
+}
+export async function previewArchive(
+  ctx: ArchiveContext,
+  args: z.infer<typeof SubmitArgs>,
+  hash = fileHash,
+) {
+  const data = await archiveData(ctx, !!args.verify);
   const items: Item[] = [], targets: Delivery[] = [];
   for (const item of select(data, args)) {
     const skip = skipped(item);
@@ -255,7 +309,16 @@ export async function previewArchive(ctx: ArchiveContext, args: Args, hash = fil
     }
     try {
       const { record, prior } = await prepare(data, item);
-      await verifiedPaths(data, item, record, !!prior, true, ctx, hash);
+      await verifiedPaths(
+        data,
+        item,
+        record,
+        !!prior && !args.verify && !args.approval,
+        !args.verify,
+        ctx,
+        hash,
+        args.verify,
+      );
       const delivery = freeze(item, record);
       targets.push(delivery);
       items.push(details(delivery, "would-archive"));
@@ -269,7 +332,18 @@ export async function previewArchive(ctx: ArchiveContext, args: Args, hash = fil
       });
     }
   }
-  return { items, targets };
+  const files = targets.flatMap(evidence);
+  if (args.approval) {
+    const expected = new Map(args.approval.files.map((f) => [f.path, JSON.stringify(f)]));
+    if (
+      expected.size !== args.approval.files.length || expected.size !== files.length ||
+      new Set(files.map((f) => f.path)).size !== files.length ||
+      files.some((f) => expected.get(f.path) !== JSON.stringify(f))
+    ) {
+      throw new Error("Approval differs from the current delivery or omits a delivery file");
+    }
+  }
+  return { items, targets, files };
 }
 async function removeItem(
   data: Data,
@@ -281,6 +355,7 @@ async function removeItem(
   expected?: Delivery,
   requestId?: string,
   handles?: { name: string }[],
+  checkOnly = false,
 ): Promise<Item> {
   const { kind, id, key, row } = item;
   const { root } = data;
@@ -307,6 +382,7 @@ async function removeItem(
     }))
   ) throw new ChangedDelivery("The accepted file list has changed");
   if (row.archivedAt) {
+    if (checkOnly) return details(delivery, "would-archive");
     const archivedAt = z.iso.datetime().parse(row.archivedAt);
     const completion = { ...record, archivedAt };
     const saved = data.completions.find((r) => r.name === "archive-" + key);
@@ -334,11 +410,13 @@ async function removeItem(
     data,
     item,
     record,
-    !!prior,
+    !!prior && (!checkOnly || prior.attributes.requestId === requestId),
     false,
     ctx,
     (path, signal) => timed("hashing", () => hash(path, signal)),
+    checkOnly,
   );
+  if (checkOnly) return details(delivery, "would-archive");
   const { directory } = record;
   if (!prior) {
     if (requestId) record.requestId = requestId;
@@ -426,6 +504,7 @@ export async function removeFrozen(
   owner: string,
   requestId: string,
   onStart: () => void,
+  checkOnly = false,
 ): Promise<Item> {
   const [prefix, idText] = delivery.key.split("-");
   const movie = prefix === "m", id = Number(idText);
@@ -448,6 +527,8 @@ export async function removeFrozen(
       fileHash,
       delivery,
       requestId,
+      undefined,
+      checkOnly,
     );
   } catch (error) {
     if (
