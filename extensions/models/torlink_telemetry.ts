@@ -4,6 +4,7 @@ import type { Runtime } from "./_lib/runtime.ts";
 const Download = z.object({
   id: z.string().regex(/^[a-f0-9]{40}$/i),
   status: z.string(),
+  recovery: z.enum(["pending", "starting", "isolated"]).optional(),
   name: z.string().optional(),
   metadataReady: z.boolean().optional(),
   downloadedBytes: z.number().int().nonnegative().optional(),
@@ -12,6 +13,7 @@ const Download = z.object({
 const ResponseSchema = z.object({
   telemetrySession: z.uuid(),
   downloads: z.array(Download),
+  recoveryBlock: z.enum(["vpn", "storage", "admissions"]).optional(),
   seeds: z.array(z.object({ id: z.string(), name: z.string(), status: z.string() })).default([]),
   network: z.object({
     online: z.boolean(),
@@ -102,7 +104,7 @@ export const extension = {
           redirect: "error",
         });
         if (!response.ok) throw new Error("Transfer telemetry unavailable");
-        const { downloads, telemetrySession, network, seeds } = ResponseSchema.parse(
+        const { downloads, telemetrySession, network, seeds, recoveryBlock } = ResponseSchema.parse(
           await response.json(),
         );
         return {
@@ -110,6 +112,7 @@ export const extension = {
             await ctx.writeResource("telemetry", "telemetry-current", {
               capturedAt,
               telemetrySession,
+              ...(recoveryBlock ? { recoveryBlock } : {}),
               seeds,
               network,
               torrents: downloads.map(({ id, ...reading }) => ({

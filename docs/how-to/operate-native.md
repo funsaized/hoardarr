@@ -36,6 +36,12 @@ Each reconciliation delivers ready movies, then ready TV episodes, one at a time
 acquisition can run while those imports are in progress. Manual and scheduled runs use the same
 admission and ownership checks.
 
+After a reboot, Torlink checks the VPN and staging storage before recovering previously active
+downloads. It starts them one at a time. If Torlink exits during a recovery attempt, it holds that
+download for review on the next boot and continues recovering the rest of the queue. Manual pauses
+stay paused. The board shows recovery progress, the reason for a wait, and transfers that need
+attention.
+
 ## Pause for maintenance
 
 Inside the guest, close new admissions and inspect the current owner:

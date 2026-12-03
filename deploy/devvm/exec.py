@@ -65,9 +65,10 @@ if credentials.exists():
     env["SWAMP_SIGNIN_TOKEN"] = values["signinToken"]
 # Never import login-shell variables, user tool configs, BASH_ENV or Node proxy flags.
 if sys.argv[1:4] == ["/usr/local/bin/node", "/opt/torlink/dist/cli.cjs", "serve"]:
-    # Manual starts get the same full state, commissioning, storage and VPN checks as systemd.
+    env["HOARDARR_NATIVE_PROJECT"] = str(root)
+    env["HOARDARR_NATIVE_VPN_PROTOCOL"] = identity["vpnProtocol"]
+    # Manual and systemd starts use the same full preflight.
     checked=subprocess.run(["/usr/local/bin/deno","run","--cached-only","--allow-all","/opt/hoardarr/cli/main.ts",
-                            "native-service-check","--dir",identity["repoRoot"]],env=env,stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                            "native-service-check","--wait-vpn","--dir",identity["repoRoot"]],env=env,stdin=subprocess.DEVNULL)
     if checked.returncode:sys.exit("Native downloader preflight failed; inspect native-service-check before startup")
 os.execve(sys.argv[1], sys.argv[1:], env)

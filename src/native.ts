@@ -382,7 +382,9 @@ export async function guestAssets(config: Config, repo: string, output?: string)
       `[Unit]\nDescription=${name}\n${dependency}Requires=hoardarr-vpn-status.socket hoardarr-egress-guard.service\nAfter=${after} hoardarr-vpn-status.socket hoardarr-egress-guard.service\nRequiresMountsFor=${
         q(g.projectRoot)
       }\n` +
-      `[Service]\nType=simple\n${common}ExecStartPre=${check}\nExecStart=${direct}${executable}\n[Install]\nWantedBy=multi-user.target\n`;
+      `[Service]\nType=simple\n${common}${
+        name === "hoardarr-swamp" ? `ExecStartPre=${check}\n` : ""
+      }ExecStart=${direct}${executable}\n[Install]\nWantedBy=multi-user.target\n`;
     await Deno.writeTextFile(join(path, name + ".service"), unit);
   }
   await Deno.writeTextFile(

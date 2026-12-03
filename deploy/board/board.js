@@ -301,6 +301,15 @@ function issue(r) {
   return "Transfer problems";
 }
 function condition(r) {
+  if (r.recovery === "isolated") return "Recovery needs attention";
+  if (r.recovery === "starting") return "Checking resumed transfer";
+  if (r.recovery === "pending") {
+    return {
+      vpn: "Waiting for VPN",
+      storage: "Waiting for storage",
+      admissions: "Waiting for admissions to reopen",
+    }[r.recoveryBlock] || "Waiting to recover";
+  }
   if (r.deferred) return "Deferred";
   if (r.archived) return "Removed from this library";
   if (r.review) return r.reviewKind === "provider" ? "Provider unavailable" : "Review needed";
@@ -346,6 +355,8 @@ function nextStep(r) {
   if (["metadata", "metadata-timeout"].includes(r.health?.decision)) {
     return "Waiting for peers to supply the release metadata.";
   }
+  if (r.recovery === "isolated") return "Review the transfer before attempting a manual resume.";
+  if (r.recovery) return "Hoardarr will check this transfer during automatic recovery.";
   if (r.state === "queued") return "Waiting for an available downloader slot.";
   if (r.state === "paused") return "Inspect the downloader before resuming.";
   return r.live
@@ -431,12 +442,26 @@ function nav(s) {
   );
 }
 function transfers(s) {
+  const recovering = incoming.filter((r) => ["pending", "starting"].includes(r.recovery));
+  const isolated = incoming.filter((r) => r.recovery === "isolated").length;
+  const recoverySummary = [
+    recovering.length &&
+    (recovering.some((r) => r.recoveryBlock === "vpn")
+      ? "Waiting for VPN"
+      : recovering.some((r) => r.recoveryBlock === "storage")
+      ? "Waiting for storage"
+      : recovering.some((r) => r.recoveryBlock === "admissions")
+      ? "Waiting for admissions to reopen"
+      : "Recovering " + recovering.length),
+    isolated &&
+    isolated + (isolated === 1 ? " transfer needs attention" : " transfers need attention"),
+  ].filter(Boolean).join(" · ");
   const filtered = incoming.filter((r) => r.state === s.stage).sort((a, b) =>
     (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.title.localeCompare(b.title)
   );
   draw(
     "tools",
-    titlebar("Transfers", ""),
+    titlebar("Transfers", recoverySummary),
     tag(
       "div",
       "stage-grid",

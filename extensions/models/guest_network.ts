@@ -44,14 +44,19 @@ export function assertGuestReady(
 ) {
   const value = GuestReadySchema.parse(input);
   const age = now - Date.parse(value.observedAt);
-  if (
-    age < -1000 || age > 10000 || !value.authenticated || !value.connected || !value.firewall ||
-    !value.killswitch || !value.autoconnect ||
-    value.protocol !== (expected.guestProtocol === "NORDLYNX" ? "NordLynx" : "OpenVPN (TCP)") ||
-    value.interface !== expected.guestInterface || !value.interfaceUp || !value.guardReady
-  ) {
-    throw new Error("Native VPN readiness unavailable; retain progress and inspect guest services");
-  }
+  const expectedProtocol = expected.guestProtocol === "NORDLYNX" ? "NordLynx" : "OpenVPN (TCP)";
+  const blocked = [
+    [age >= -1000 && age <= 10000, "fresh status"],
+    [value.authenticated, "VPN authentication"],
+    [value.connected, "VPN connection"],
+    [value.firewall, "VPN firewall"],
+    [value.killswitch, "VPN kill switch"],
+    [value.autoconnect, "VPN autoconnect"],
+    [value.protocol === expectedProtocol, "VPN protocol"],
+    [value.interface === expected.guestInterface && value.interfaceUp, "VPN interface"],
+    [value.guardReady, "egress guard"],
+  ].filter(([ready]) => !ready).map(([, condition]) => condition);
+  if (blocked.length) throw new Error("Native VPN readiness unavailable: " + blocked.join(", "));
   return value;
 }
 type Context = {
@@ -63,7 +68,7 @@ type Context = {
     value: Record<string, unknown>,
   ): Promise<{ name: string }>;
 };
-async function inspect(context: Context, required: boolean) {
+async function readGuest(context: Context) {
   assertDirectEnvironment(Deno.env.toObject());
   const socket = await Deno.connect({ transport: "unix", path: "/run/hoardarr/vpn-status.sock" });
   const reader = socket.readable.getReader();
@@ -96,18 +101,48 @@ async function inspect(context: Context, required: boolean) {
     bytes.set(chunk, offset);
     offset += chunk.length;
   }
-  const value = GuestReadySchema.parse(JSON.parse(new TextDecoder().decode(bytes)));
-  const handle = await context.writeResource("guestReady", "guest-ready", value);
-  if (required) {
-    if (!context.globalArgs.guestInterface || !context.globalArgs.guestProtocol) {
-      throw new Error("Native guest protocol is not explicitly configured");
-    }
-    assertGuestReady(value, Date.now(), {
-      guestInterface: context.globalArgs.guestInterface,
-      guestProtocol: context.globalArgs.guestProtocol,
-    });
+  return GuestReadySchema.parse(JSON.parse(new TextDecoder().decode(bytes)));
+}
+
+function assertConfiguredGuest(value: unknown, context: Context) {
+  const { guestInterface, guestProtocol } = context.globalArgs;
+  if (!guestInterface || !guestProtocol) {
+    throw new Error("Native guest protocol is not explicitly configured");
   }
+  assertGuestReady(value, Date.now(), { guestInterface, guestProtocol });
+}
+
+async function inspect(context: Context, required: boolean) {
+  const value = await readGuest(context);
+  const handle = await context.writeResource("guestReady", "guest-ready", value);
+  if (required) assertConfiguredGuest(value, context);
   return { dataHandles: [handle] };
+}
+
+async function waitGuest(context: Context) {
+  const deadline = Date.now() + 45000;
+  let retry = 500;
+  let lastReason: string | undefined;
+  while (true) {
+    context.signal.throwIfAborted();
+    let value: Awaited<ReturnType<typeof readGuest>> | undefined;
+    try {
+      value = await readGuest(context);
+      assertConfiguredGuest(value, context);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      if (reason !== lastReason) console.error(reason);
+      lastReason = reason;
+      if (Date.now() >= deadline) {
+        if (value) await context.writeResource("guestReady", "guest-ready", value);
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, retry));
+      retry = Math.min(retry * 2, 4000);
+      continue;
+    }
+    return { dataHandles: [await context.writeResource("guestReady", "guest-ready", value)] };
+  }
 }
 /** Guest readiness methods; these never switch host networking. */
 export const extension = {
@@ -124,6 +159,12 @@ export const extension = {
       description: "Require fresh native readiness; no connection or topology changes.",
       arguments: z.object({}),
       execute: (_: unknown, ctx: Context) => inspect(ctx, true),
+    },
+    "wait-guest": {
+      kind: "read",
+      description: "Wait briefly for protected guest networking during service startup.",
+      arguments: z.object({}),
+      execute: (_: unknown, ctx: Context) => waitGuest(ctx),
     },
   }],
 };

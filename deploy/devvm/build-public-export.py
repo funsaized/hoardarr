@@ -47,7 +47,8 @@ def main():
     run(['git', 'init', torlink]); run(['git', 'remote', 'add', 'origin', 'https://github.com/baairon/torlink.git'], torlink)
     run(['git', 'fetch', '--depth', '1', 'origin', pins['torlink']['source']], torlink)
     run(['git', 'checkout', '--detach', 'FETCH_HEAD'], torlink)
-    run(['git', 'apply', source / 'deploy/devvm/patches/torlink-durable.patch'], torlink)
+    for key in ['patch', 'recoveryPatch']:
+        run(['git', 'apply', source / 'deploy/devvm' / pins['torlink'][key]], torlink)
     run(['npm', 'ci'], torlink); run(['npm', 'run', 'build'], torlink); run(['npm', 'prune', '--omit=dev'], torlink)
     shutil.rmtree(torlink / '.git')
     with (torlink / 'dist/index.js').open('rb') as file:

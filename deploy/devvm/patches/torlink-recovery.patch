@@ -1,0 +1,413 @@
+diff --git i/src/daemon/recovery.ts w/src/daemon/recovery.ts
+new file mode 100644
+index 0000000..d3fa716
+--- /dev/null
++++ w/src/daemon/recovery.ts
+@@ -0,0 +1,123 @@
++import { readFileSync, statSync } from "node:fs";
++import { createConnection } from "node:net";
++import path from "node:path";
++import { BOOT_SETTLE_MS } from "../download/bootguard";
++import type { Runtime } from "./runtime";
++
++type Readiness = {
++  schemaVersion: number;
++  observedAt: string;
++  authenticated: boolean;
++  connected: boolean;
++  firewall: boolean;
++  killswitch: boolean;
++  autoconnect: boolean;
++  interface: string;
++  interfaceUp: boolean;
++  guardReady: boolean;
++  protocol: string;
++};
++
++function vpnStatus(): Promise<Readiness> {
++  return new Promise((resolve, reject) => {
++    const socket = createConnection("/run/hoardarr/vpn-status.sock");
++    const deadline = setTimeout(() => socket.destroy(new Error("VPN status timeout")), 8000);
++    let body = "";
++    socket.setEncoding("utf8");
++    socket.on("data", (chunk: string) => {
++      body += chunk;
++      if (body.length > 8192) socket.destroy(new Error("VPN status too large"));
++    });
++    socket.once("error", reject);
++    socket.once("close", () => clearTimeout(deadline));
++    socket.once("end", () => {
++      try { resolve(JSON.parse(body)); } catch (error) { reject(error); }
++    });
++  });
++}
++
++function storageIdentity(directory: string): string {
++  const info = statSync(directory);
++  if (!info.isDirectory()) throw new Error("Recovery storage unavailable");
++  return info.dev + ":" + info.ino;
++}
++
++export function nativeRecovery() {
++  const root = process.env.HOARDARR_NATIVE_PROJECT;
++  const intf = process.env.TORLINK_INTERFACE;
++  const protocol = process.env.HOARDARR_NATIVE_VPN_PROTOCOL;
++  if (!root || !intf || !protocol) return;
++  const admission = path.join(root, "state/maintenance/ownership/admission.json");
++  const state = path.join(root, "state/torlink");
++  const expectedProtocol = protocol === "NORDLYNX" ? "NordLynx" : "OpenVPN (TCP)";
++  return (runtime: Runtime, log: (message: string) => void) => {
++    const storage = [root, runtime.downloadDir, state];
++    const expected = storage.map(storageIdentity);
++    let blocked: string | undefined;
++    let retry = 1000;
++    let stopped = false;
++    const report = (value?: string) => {
++      if (value === blocked) return;
++      blocked = value;
++      if (value) log("download recovery waiting for " + value);
++    };
++    const check = async () => {
++      let delay = 1000;
++      try {
++        if (stopped || !runtime.queue.hasPendingRecovery()) {
++          report();
++          retry = 1000;
++          return;
++        }
++        if (!runtime.queue.networkStatus().online) {
++          report("vpn");
++          return;
++        }
++        const vpn = await vpnStatus().catch(() => undefined);
++        if (stopped) return;
++        const age = vpn ? Date.now() - Date.parse(vpn.observedAt) : NaN;
++        if (!vpn || vpn.schemaVersion !== 1 || !(age >= -1000 && age <= 10000) ||
++            !vpn.authenticated || !vpn.connected || !vpn.firewall || !vpn.killswitch ||
++            !vpn.autoconnect || !vpn.interfaceUp || !vpn.guardReady ||
++            vpn.interface !== intf || vpn.protocol !== expectedProtocol) {
++          report("vpn");
++          return;
++        }
++        try {
++          if (storage.some((dir, i) => storageIdentity(dir) !== expected[i])) throw new Error();
++        } catch {
++          report("storage");
++          return;
++        }
++        try {
++          if (JSON.parse(readFileSync(admission, "utf8")).inhibited !== false) throw new Error();
++        } catch {
++          report("admissions");
++          return;
++        }
++        report();
++        retry = 1000;
++        const id = runtime.queue.startRecovery();
++        if (id) {
++          log("probing recovered download " + id);
++          delay = BOOT_SETTLE_MS;
++          setTimeout(() => {
++            if (!stopped) runtime.queue.settleRecovery(id);
++          }, BOOT_SETTLE_MS).unref();
++        } else {
++          delay = 5000;
++        }
++      } finally {
++        if (blocked) {
++          delay = retry;
++          retry = Math.min(retry * 2, 15000);
++        }
++        if (!stopped && runtime.queue.hasPendingRecovery()) {
++          setTimeout(() => { void check(); }, delay).unref();
++        }
++      }
++    };
++    if (runtime.queue.hasPendingRecovery()) void check();
++    return { block: () => blocked, stop: () => { stopped = true; } };
++  };
++}
+diff --git i/src/daemon/runtime.ts w/src/daemon/runtime.ts
+index 14170bc..3f16a16 100644
+--- i/src/daemon/runtime.ts
++++ w/src/daemon/runtime.ts
+@@ -26,12 +26,13 @@ export interface Runtime {
+   // True when the previous run died mid-restore and this boot came up in safe
+   // mode: everything paused, no engines started (see download/bootguard.ts).
+   recovered?: boolean;
++  recoveryBlock?: () => string | undefined;
+ }
+ 
+ // Build a queue and restore persisted state, matching the TUI's boot order
+ // (history before seeds — seeds resolve against history). `downloadDir` falls
+ // back to the saved config's dir when the caller doesn't override it.
+-export async function startRuntime(overrideDir?: string, options: { playlist?: boolean } = {}): Promise<Runtime> {
++export async function startRuntime(overrideDir?: string, options: { playlist?: boolean; deferDownloads?: boolean } = {}): Promise<Runtime> {
+   const cfg = await loadConfig();
+   const queue = new DownloadQueue({ playlist: options.playlist });
+   queue.setTrackers(cfg.trackers);
+@@ -39,7 +40,7 @@ export async function startRuntime(overrideDir?: string, options: { playlist?: b
+   // means it died mid-restore, so restore paused with the engine cold.
+   const safe = wasBootInterrupted();
+   armBootMarker();
+-  queue.restore(reconcileQueue(await loadQueue()), { safe });
++  queue.restore(reconcileQueue(await loadQueue()), { safe, deferDownloads: options.deferDownloads });
+   queue.restoreHistory(await loadHistory());
+   queue.restoreSeeds(await loadSeeds(), { safe });
+   setTimeout(disarmBootMarker, BOOT_SETTLE_MS).unref();
+diff --git i/src/daemon/serve.ts w/src/daemon/serve.ts
+index b999edc..7d171e8 100644
+--- i/src/daemon/serve.ts
++++ w/src/daemon/serve.ts
+@@ -10,6 +10,7 @@
+ import { randomUUID } from "node:crypto";
+ import http from "node:http";
+ import { startRuntime, addInput, type Runtime } from "./runtime";
++import { nativeRecovery } from "./recovery";
+ import { magnetFromTorrentBytes } from "../sources/torrentFile";
+ import { startSeedReaper } from "./seed-reaper";
+ import { LOOPBACK_HOSTS, isAuthorized, hostHeaderOk } from "./auth";
+@@ -219,6 +220,7 @@ function statusPayload(runtime: Runtime): Record<string, unknown> {
+     name: it.name,
+     status: it.status,
+     progress: it.progress,
++    recovery: it.recovery,
+     ...runtime.queue.transferReading(it.id),
+     peers: it.peers,
+     speed: it.speed,
+@@ -243,7 +245,7 @@ function statusPayload(runtime: Runtime): Record<string, unknown> {
+         : {}),
+     };
+   });
+-  return { downloads, seeds, telemetrySession, network: runtime.queue.networkStatus() };
++  return { downloads, seeds, telemetrySession, network: runtime.queue.networkStatus(), recoveryBlock: runtime.recoveryBlock?.() };
+ }
+ 
+ // Body of POST /network: { interface?: string | null, peerPort?: number | null,
+@@ -421,7 +423,13 @@ export async function runServe(options: ServeOptions = {}): Promise<void> {
+     return;
+   }
+ 
+-  const runtime = await startRuntime(options.downloadDir, { playlist: options.playlist });
++  const recovery = nativeRecovery();
++  const runtime = await startRuntime(options.downloadDir, {
++    playlist: options.playlist,
++    deferDownloads: Boolean(recovery),
++  });
++  const recoveryControl = recovery?.(runtime, log);
++  runtime.recoveryBlock = recoveryControl?.block;
+   logNetwork(runtime.queue, log);
+ 
+   // Always on: with no --seed-time it only acts on torrents that carry their
+@@ -477,6 +485,7 @@ export async function runServe(options: ServeOptions = {}): Promise<void> {
+ 
+   await new Promise<void>((resolve) => {
+     const shutdown = (): void => {
++      recoveryControl?.stop();
+       server.close();
+       runtime.queue.suspend();
+       resolve();
+diff --git i/src/download/persist.ts w/src/download/persist.ts
+index 923a22d..b22adcc 100644
+--- i/src/download/persist.ts
++++ w/src/download/persist.ts
+@@ -5,8 +5,7 @@ import { serializeWrites, writeJsonAtomic, writeJsonAtomicSync, readArray, syncD
+ import type { QueueItem } from "./types";
+ import { randomUUID } from "node:crypto";
+ 
+-// Retain the pre-breaker intent as evidence; recovery must never infer that a crash pause
+-// was an operator pause or automatically resume it. Each observation is immutable.
++// Retain the pre-breaker intent as evidence. Each observation is immutable.
+ export function preserveRestoreEvidence(kind: "queue" | "seeds", rows: unknown[]): void {
+   writeJsonAtomicSync(path.join(path.dirname(queueFile), "recovery", `${kind}-${Date.now()}-${randomUUID()}.json`), rows);
+ }
+diff --git i/src/download/queue.safemode.test.ts w/src/download/queue.safemode.test.ts
+index 0890dd3..fce6094 100644
+--- i/src/download/queue.safemode.test.ts
++++ w/src/download/queue.safemode.test.ts
+@@ -3,6 +3,9 @@ import { DownloadQueue } from "./queue";
+ import { armBootMarker, wasBootInterrupted } from "./bootguard";
+ import type { HistoryItem } from "./history";
+ import type { QueueItem } from "./types";
++import { loadQueue } from "./persist";
++import { readFileSync } from "node:fs";
++import { queueFile } from "../config/paths";
+ 
+ function item(over: Partial<QueueItem> = {}): QueueItem {
+   return {
+@@ -68,6 +71,52 @@ describe("DownloadQueue safe-mode restore (crash-boot breaker)", () => {
+     q.suspend();
+   });
+ 
++  it("durably identifies a single crash candidate and continues with the rest", () => {
++    const q = new DownloadQueue();
++    const engine = coldEngine(q);
++    q.restore([
++      item({ id: "active" }),
++      item({ id: "queued", status: "queued", addedAt: 2 }),
++      item({ id: "manual", status: "paused" }),
++    ], { safe: true, deferDownloads: true });
++    expect(engine.adds()).toBe(0);
++    let disk: QueueItem[] = [];
++    const engineAtStart = (q as unknown as { engine: { add: () => void } }).engine;
++    engineAtStart.add = () => {
++      disk = JSON.parse(readFileSync(queueFile, "utf8"));
++    };
++    expect(q.startRecovery()).toBe("active");
++    expect(disk.find((it) => it.id === "active")?.recovery).toBe("starting");
++
++    const restored = new DownloadQueue();
++    const eng = (restored as unknown as { engine: { add: () => void } }).engine;
++    eng.add = () => {};
++    restored.restore(disk, { deferDownloads: true });
++    expect(restored.getItems().find((it) => it.id === "active")).toMatchObject({
++      status: "paused",
++      recovery: "isolated",
++    });
++    expect(restored.startRecovery()).toBe("queued");
++    expect(restored.startRecovery()).toBeUndefined();
++    restored.settleRecovery("queued");
++    expect(restored.getItems().find((it) => it.id === "manual")?.recovery).toBeUndefined();
++    expect(restored.getItems().find((it) => it.id === "manual")?.status).toBe("paused");
++    restored.suspend();
++  });
++
++  it("keeps an operator pause and retries after a clean shutdown during recovery", async () => {
++    const q = new DownloadQueue();
++    const eng = (q as unknown as { engine: { add: () => void } }).engine;
++    eng.add = () => {};
++    q.restore([item({ id: "first" }), item({ id: "second" })], { deferDownloads: true });
++    q.pause("second");
++    expect(q.startRecovery()).toBe("first");
++    q.suspend();
++    const disk = await loadQueue();
++    expect(disk.find((it) => it.id === "first")).toMatchObject({ status: "paused", recovery: "pending" });
++    expect(disk.find((it) => it.id === "second")?.recovery).toBeUndefined();
++  });
++
+   it("restores persisted seeders as paused seeds without touching the engine", () => {
+     const q = new DownloadQueue();
+     const engine = coldEngine(q);
+diff --git i/src/download/queue.ts w/src/download/queue.ts
+index 8ebb465..0c2951a 100644
+--- i/src/download/queue.ts
++++ w/src/download/queue.ts
+@@ -458,7 +458,15 @@ export class DownloadQueue extends EventEmitter {
+     const it = this.items.get(id);
+     // A queued (not-yet-started) item can be paused too; only a downloading one
+     // holds a live engine + frees a slot on pause.
+-    if (!it || (it.status !== "downloading" && it.status !== "queued")) return;
++    if (!it) return;
++    if (it.status === "paused" && it.recovery === "pending") {
++      delete it.recovery;
++      this.changed();
++      void this.persist();
++      return;
++    }
++    if (it.status !== "downloading" && it.status !== "queued") return;
++    delete it.recovery;
+     const wasDownloading = it.status === "downloading";
+     it.status = "paused";
+     it.speed = 0;
+@@ -476,6 +484,7 @@ export class DownloadQueue extends EventEmitter {
+   resume(id: string): void {
+     const it = this.items.get(id);
+     if (!it || it.status !== "paused") return;
++    delete it.recovery;
+     // Respect the cap on manual resume: start if a slot is free, else re-queue.
+     const start = this.maxDownloads === 0 || this.activeCount < this.maxDownloads;
+     it.status = start ? "downloading" : "queued";
+@@ -752,13 +761,46 @@ export class DownloadQueue extends EventEmitter {
+     return saveSeeds(this.seedRecords()).catch(fatalPersistence);
+   }
+ 
+-  restore(items: QueueItem[], opts: RestoreOptions = {}): void {
+-    if (opts.safe) {
+-      preserveRestoreEvidence("queue", items);
+-      // Engines stay cold: pause everything that would have started and keep
+-      // the rest as saved, then persist so the paused state is the new truth.
++  hasPendingRecovery(): boolean {
++    return [...this.items.values()].some((item) => item.recovery === "pending");
++  }
++
++  startRecovery(): string | undefined {
++    if ([...this.items.values()].some((item) => item.recovery === "starting")) return;
++    if (this.maxDownloads > 0 && this.activeCount >= this.maxDownloads) return;
++    const item = this.getItems().reverse().find((item) =>
++      item.status === "paused" && item.recovery === "pending"
++    );
++    if (!item) return;
++    item.status = "downloading";
++    item.recovery = "starting";
++    // Commit the exact attempt before the engine can exit this process.
++    saveQueueSync(this.getItems());
++    this.startEngine(item);
++    this.ensurePoll();
++    this.changed();
++    return item.id;
++  }
++
++  settleRecovery(id: string): void {
++    const item = this.items.get(id);
++    if (item?.recovery !== "starting") return;
++    delete item.recovery;
++    void this.persist();
++    this.changed();
++  }
++
++  restore(items: QueueItem[], opts: RestoreOptions & { deferDownloads?: boolean } = {}): void {
++    if (opts.safe || opts.deferDownloads) {
++      if (opts.safe) preserveRestoreEvidence("queue", items);
+       for (const raw of items) {
+-        if (raw.status === "downloading" || raw.status === "queued") raw.status = "paused";
++        if (raw.recovery === "starting") {
++          raw.status = "paused";
++          raw.recovery = "isolated";
++        } else if (raw.status === "downloading" || raw.status === "queued") {
++          raw.status = "paused";
++          if (opts.deferDownloads) raw.recovery = "pending";
++        }
+         this.items.set(raw.id, raw);
+       }
+       this.changed();
+@@ -888,6 +930,15 @@ export class DownloadQueue extends EventEmitter {
+     // Keep active downloads as "downloading" so restore() resumes them on the
+     // next launch (mirroring how seeds auto-restore); just zero the live stats.
+     this.zeroLiveStats();
++    for (const item of this.items.values()) {
++      if (item.recovery !== "starting") continue;
++      if (item.status === "downloading") {
++        item.status = "paused";
++        item.recovery = "pending";
++      } else {
++        delete item.recovery;
++      }
++    }
+     this.persistSync();
+     if (this.poll) {
+       clearInterval(this.poll);
+diff --git i/src/download/types.ts w/src/download/types.ts
+index fc87329..f8588fe 100644
+--- i/src/download/types.ts
++++ w/src/download/types.ts
+@@ -27,6 +27,7 @@ export interface QueueItem {
+   magnet: string;
+   dir: string;
+   status: DownloadStatus;
++  recovery?: "pending" | "starting" | "isolated";
+   progress: number;
+   totalBytes: number;
+   downloadedBytes: number;
+diff --git i/src/webtorrent.d.ts w/src/webtorrent.d.ts
+index 3c610f2..ed3e8fc 100644
+--- i/src/webtorrent.d.ts
++++ w/src/webtorrent.d.ts
+@@ -17,6 +17,8 @@ declare module "webtorrent" {
+     magnetURI: string;
+     torrentFile: Uint8Array;
+     ready: boolean;
++    destroyed?: boolean;
++    metadata?: Uint8Array;
+     name: string;
+     length: number;
+     downloaded: number;

@@ -67,6 +67,7 @@ type Transfer = {
   speed?: number;
   peers?: number;
   uploaded?: number;
+  recovery?: "pending" | "starting" | "isolated";
 };
 type Saved = {
   id: string;
@@ -76,7 +77,12 @@ type Saved = {
   eta?: number;
   addedAt: number;
 };
-export function transfers(downloads: Transfer[], seeds: Transfer[], saved: Saved[]) {
+export function transfers(
+  downloads: Transfer[],
+  seeds: Transfer[],
+  saved: Saved[],
+  recoveryBlock?: string,
+) {
   const disk = new Map(saved.map((row) => [row.id, row]));
   const rows = new Map<
     string,
@@ -84,6 +90,8 @@ export function transfers(downloads: Transfer[], seeds: Transfer[], saved: Saved
       id: string;
       title: string;
       state: string;
+      recovery?: Transfer["recovery"];
+      recoveryBlock?: string;
       progress?: number;
       speed?: number;
       peers?: number;
@@ -104,7 +112,9 @@ export function transfers(downloads: Transfer[], seeds: Transfer[], saved: Saved
     rows.set(row.id, {
       id: row.id,
       title: row.name,
-      state: row.status,
+      state: row.recovery === "pending" ? "queued" : row.status,
+      ...(row.recovery ? { recovery: row.recovery } : {}),
+      ...(row.recovery === "pending" && recoveryBlock ? { recoveryBlock } : {}),
       progress: row.progress,
       speed: row.speed,
       peers: row.peers,
@@ -126,7 +136,7 @@ async function live() {
     redirect: "error",
   });
   if (!response.ok) throw new Error("Torlink unavailable");
-  const { downloads, seeds } = await response.json();
+  const { downloads, seeds, recoveryBlock } = await response.json();
   let saved: Saved[] = [];
   if (downloads.length) {
     try {
@@ -135,7 +145,7 @@ async function live() {
       );
     } catch { /* Live progress remains useful while optional byte counters are unavailable. */ }
   }
-  return transfers(downloads, seeds, saved);
+  return transfers(downloads, seeds, saved, recoveryBlock);
 }
 function matchingObservation(
   row: Record<string, unknown>,

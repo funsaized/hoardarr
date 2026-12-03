@@ -362,7 +362,15 @@ async function mainUnlocked(argv: string[]): Promise<void> {
     await assertCommissioned(config, repo, action === "native-service-check");
     if (action === "native-check") await assertAdmission(repo, true);
     await readTorlinkState(config.paths.state);
-    await command(["model", "method", "run", "network-session", "assert-guest", "--json"], repo);
+    const wait = action === "native-service-check" && argv.includes("--wait-vpn");
+    await command([
+      "model",
+      "method",
+      "run",
+      "network-session",
+      wait ? "wait-guest" : "assert-guest",
+      "--json",
+    ], repo);
     output({ ready: true });
     return;
   }

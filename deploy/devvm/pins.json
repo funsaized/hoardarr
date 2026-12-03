@@ -34,7 +34,8 @@
     "version": "1.10.0",
     "source": "c9f0ab0e90e9d02b63ecbb860d0f51722893e579",
     "patch": "patches/torlink-durable.patch",
-    "runtimeEntrypointSha256": "bf63de9b9ebd75db72f7c943c5818c020588ac138e33f3a6ea1d831718ef27f7"
+    "recoveryPatch": "patches/torlink-recovery.patch",
+    "runtimeEntrypointSha256": "3f203ee6d73e2233641be23f240833dd4bc25da7d34594a7769619ee2117c83b"
   },
   "nordvpn": {
     "version": "6.0.2",

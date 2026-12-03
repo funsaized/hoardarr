@@ -36,6 +36,24 @@ Deno.test("queue ranks skip active items and seeds replace completed transfers",
     rows.length !== 4 || rows[0].rank !== 2 || rows[2].rank !== 1 || rows[3].state !== "seeding"
   ) throw Error("Incorrect projection");
 });
+Deno.test("recovering downloads show the blocker and preserve intentional pauses", () => {
+  const rows = transfers(
+    [
+      { id: "waiting", name: "Waiting", status: "paused", recovery: "pending" },
+      { id: "isolated", name: "Isolated", status: "paused", recovery: "isolated" },
+      { id: "manual", name: "Manual", status: "paused" },
+    ],
+    [],
+    [],
+    "vpn",
+  );
+  if (rows[0].state !== "queued" || rows[0].recoveryBlock !== "vpn") {
+    throw Error("Recovery is missing from the transfer queue");
+  }
+  if (rows[1].state !== "paused" || rows[1].recovery !== "isolated" || rows[2].recovery) {
+    throw Error("Isolated and intentional pauses were not preserved");
+  }
+});
 Deno.test("concurrent readers share a load and retain the last reading on failure", async () => {
   let calls = 0;
   const read = cache(async () => {
