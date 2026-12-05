@@ -177,7 +177,7 @@ def infer(cases, policy, stream=False):
         # The unattended curator has an independent model and request deadline.
         cmd=[binary,'--no-tools','--no-mcp','--no-session','--no-extensions','--no-context-files',
              '--no-skills','--no-prompt-templates','--no-themes','--no-approve','--provider','openai',
-             '--model','gpt-5.4-mini','--thinking','low','--system-prompt',policy]
+             '--model','gpt-5.4-mini','--thinking','off' if stream else 'low','--system-prompt',policy]
         prompt=json.dumps(cases,ensure_ascii=True,separators=(',',':'))
         if stream:
             cmd[1:1] = ['--mode', 'rpc']
