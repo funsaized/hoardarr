@@ -1,7 +1,7 @@
 import { operationForm, operationInputs } from "../deploy/board/reference.js";
 /** Operator request commands. Conversations use the same typed Swamp boundary as the CLI. */
 import type { Config } from "./config.ts";
-import { command, jsonCommand, swamp } from "./swamp.ts";
+import { command, queryData, swamp } from "./swamp.ts";
 import { ownershipDirectory, readLease } from "../extensions/models/_lib/runtime.ts";
 import {
   RequestId,
@@ -37,10 +37,7 @@ Request commands preserve existing progress and use the configured release polic
 `;
 
 async function content<T>(repo: string, predicate: string): Promise<T[]> {
-  return (await jsonCommand<{ results: T[] }>(
-    ["data", "query", predicate, "--select", "content"],
-    repo,
-  )).results;
+  return await queryData<T>(repo, predicate, "content");
 }
 export async function requestStatus(repo: string, config: Config, id?: string) {
   if (id) RequestId.parse(id);
@@ -72,15 +69,11 @@ export async function requestStatus(repo: string, config: Config, id?: string) {
   if (media?.mediaKind !== "movie") {
     evidence.push('(modelName == "episode-catalog" && specName == "episode")');
   }
-  const { results } = await jsonCommand<{
-    results: { spec: string; data: Record<string, unknown> }[];
-  }>([
-    "data",
-    "query",
+  const results = await queryData<{ spec: string; data: Record<string, unknown> }>(
+    repo,
     evidence.join(" || "),
-    "--select",
     '{"spec": specName, "data": attributes}',
-  ], repo);
+  );
   const bySpec = (spec: string) => results.filter((r) => r.spec === spec).map((r) => r.data);
   const movies = bySpec("movie"), episodes = bySpec("episode");
   const searches = bySpec("searchState")[0]?.attempts as
@@ -101,7 +94,7 @@ export async function requestStatus(repo: string, config: Config, id?: string) {
     },
   };
 }
-async function kick(repo: string, id: string) {
+export async function runAcceptedRequest(repo: string, id: string) {
   RequestId.parse(id);
   const lease = await readLease(join(await ownershipDirectory(repo), "lease.json"));
   if (lease) {
@@ -246,7 +239,7 @@ export async function requestCommand(
           ? "Deferred to the existing schedule or request run"
           : "Already fulfilled",
       }
-      : await kick(repo, id);
+      : await runAcceptedRequest(repo, id);
     return { accepted: true, requestId: id, execution, ...await requestStatus(repo, config, id) };
   }
   if (operation === "replace") {
@@ -262,7 +255,7 @@ export async function requestCommand(
     const awaitingArchive = before.requests[0]?.items[0]?.state === "awaiting-archive";
     const execution = awaitingArchive
       ? { started: false, reason: "Archive the reported library copy to resume replacement" }
-      : await kick(repo, id);
+      : await runAcceptedRequest(repo, id);
     const status = awaitingArchive ? before : await requestStatus(repo, config, id);
     const item = status.requests[0]?.items[0];
     const alternate = item?.infoHash && item.infoHash !== hash ? item.infoHash : null;
@@ -298,7 +291,10 @@ export async function requestCommand(
     const id = operation === "list" ? undefined : RequestId.parse(option("--id"));
     const status = await requestStatus(repo, config, id);
     if (operation !== "run") return status;
-    return { execution: await kick(repo, id!), ...await requestStatus(repo, config, id) };
+    return {
+      execution: await runAcceptedRequest(repo, id!),
+      ...await requestStatus(repo, config, id),
+    };
   }
   throw new Error(REQUEST_HELP);
 }

@@ -24,7 +24,11 @@
   },
   "deno": {
     "version": "2.9.8",
-    "archiveSha256": "e890975bc2549807bbcc0b584ffafda72cc7c93349dd99c80483dd784f6c4609"
+    "archiveSha256": "e890975bc2549807bbcc0b584ffafda72cc7c93349dd99c80483dd784f6c4609",
+    "bundler": {
+      "path": "dl/esbuild-0.25.5-1/esbuild-linux-x64",
+      "sha256": "3331e0b23c99d93d9a39e436a4838de40ca1c95ac3bcbd9874ba169d8545b634"
+    }
   },
   "node": {
     "version": "22.21.1",

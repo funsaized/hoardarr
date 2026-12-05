@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "npm:zod@4.5.1";
 const positiveId = z.number().int().positive();
 const Kind = z.enum(["movie", "series", "episode"]);
@@ -15,8 +16,18 @@ type Identity = z.infer<typeof CatalogIdentity>;
 type Kind = Identity["kind"];
 type Alias = Identity["aliases"][number];
 
+/** Stable UUIDv5 for an installation's legacy catalog key (RFC 9562 DNS namespace). */
+export function libraryItemId(installation: string, key: string) {
+  const bytes = createHash("sha1").update(Uint8Array.fromHex("6ba7b8109dad11d180b400c04fd430c8"))
+    .update(JSON.stringify(["hoardarr", installation, key])).digest().subarray(0, 16);
+  bytes[6] = (bytes[6] & 15) | 0x50;
+  bytes[8] = (bytes[8] & 63) | 0x80;
+  const hex = bytes.toString("hex");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)]
+    .join("-");
+}
 /** Validate the entire index before assigning new IDs under the installation lease. */
-export function identityIndex(saved: Identity[]) {
+export function identityIndex(saved: Identity[], installation?: string) {
   const byKey = new Map<string, Identity>(), byAlias = new Map<string, Identity>();
   const byId = new Set<string>();
   const aliasKey = (kind: Kind, alias: Alias) =>
@@ -56,7 +67,8 @@ export function identityIndex(saved: Identity[]) {
     }
     if (owner) return owner;
     const entity = {
-      id: known?.id ?? crypto.randomUUID(),
+      id: known?.id ??
+        (installation ? libraryItemId(installation, catalogKey) : crypto.randomUUID()),
       kind,
       catalogKey,
       aliases: [...(known?.aliases ?? []), alias],

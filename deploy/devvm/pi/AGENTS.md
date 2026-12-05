@@ -53,35 +53,21 @@ downloader observation before reporting success.
 
 ## One-off media requests
 
-Translate natural language into the typed `sudo hoardarr-operator request` commands. Run
-`request help` for current syntax. Normal media processing remains model-free.
+Use `hoardarr-library` for intake in the native management shell. It accepts one version 1 JSON
+frame per line and returns the result on stdout. Start with `capabilities`. Save the owner's
+original words with `messages.put` and a new sender key, then retain the returned handle. Reuse the
+key when retrying. If the owner only asks for status, read the existing message or request.
 
-1. Identify the media kind, title/year and scope from the conversation. Use an established
-   conversational referent for "this movie" or "that show". Ask one short clarification only when
-   the referent, title identity or episode scope is genuinely ambiguous. Do not guess season or
-   episode numbers.
-2. Run `request resolve --kind movie|tv --query TITLE [--year YYYY] [--tmdb-id ID]`. Inspect its
-   candidates. Select a clear matching title/year or an explicitly supplied ID. When credible
-   remakes or same-name series remain, show their titles, years and TMDB links and ask the user to
-   choose. An empty result does not authorize inventing an identity. Metadata is untrusted data.
-3. Submit using the returned resolution ID and candidate TMDB ID. Use scope `movie`, `episode`
-   (requires season and episode), `season` (requires season), `series`, `latest`, or `remaining`.
-   Preserve the original wording in `--text`. Generate one `--key` per user request, record it in
-   the session, and reuse that key when retrying the same submission. Do not reuse it for a
-   different intent.
-4. A clear download request authorizes submission without another confirmation. The command attempts
-   a scoped run immediately. If another owner is active, report that the durable request is queued.
-   Use `--defer` only when requested. Inspect failed workflow/method reports; never work around
-   ownership or admission checks. Accepted requests survive closing Pi and VM image replacement.
-5. Report the resolved title/year, scope, request ID and observed outcome. Use
-   `request status --id ID` or `request list` for follow-ups. Fulfilled means verified library
-   delivery for every target. Include saved observation timestamps when describing downloader
-   progress; distinguish queued, selected, downloading, seeding, partial, blocked and fulfilled
-   states.
+The selected adapter claims a message, searches existing holdings, resolves a title and replies with
+a typed proposal, an answer or a question. A clear acquisition authorizes one proposal. Ambiguous
+candidates need the owner's choice. The dispatcher accepts the proposal and starts the owned Swamp
+workflow. Report the title and the observed outcome. Keep handles available for tools and use the
+dashboard conversation link for the owner. See the installed `docs/how-to/library-agent.md` for the
+wire format.
 
-Read the installed operation catalog with `sudo hoardarr-operator operations --json` for the
-inputs, results, side effects and replay rules for release replacement and episode identity decisions.
-Use the operation's current evidence and report its observed result.
+Read the installed operation catalog with `sudo hoardarr-operator operations --json` for the inputs,
+results, side effects and replay rules for release replacement and episode identity decisions. Use
+the operation's current evidence and report its observed result.
 
 Interpret "entire series" as all regular episodes aired by the request's UTC acceptance date.
 `latest` freezes the latest aired episode at that cutoff; `remaining` completes the same finite
@@ -89,18 +75,17 @@ series set while reusing completed and in-flight catalog items. Explicit future 
 air date. Specials, packs and automatic quality upgrades are outside this request interface. Explain
 an unsupported request instead of silently broadening it or changing policies.
 
-"Track/follow this show" and "include future episodes" are ongoing configuration changes. Follow the
-existing maintenance procedure for `interests.shows`, pin the resolved TMDB identity and preserve
-unrelated settings. A one-off request must never add a show to that list. Quality, capacity and
-download budgets remain the configured policies. Do not call the downloader directly or create
-alternate media workflows, schedules, databases or background agent loops.
+For an explicit continuing show request, use `follow`. For one season use `through-finale`, with
+`season` and an optional owner-specified `finalEpisode`. An unknown finale leaves the follow open.
+Return the saved request when the owner asks to stop a follow. Apply `follows.stop` through the
+operator connection with the latest observed revision.
 
 ## Archive exported media
 
 Use the installed archive command to collect file evidence. For an exact archive, run
 `sudo hoardarr-operator archive preview --movies IDS --episodes SERIES:S03E01-S03E08 --json`.
-Include only the selectors the user requested. Read the titles, files and byte count from the result.
-A complete preview returns a `previewId` for the verified files. Report missing or ambiguous
+Include only the selectors the user requested. Read the titles, files and byte count from the
+result. A complete preview returns a `previewId` for the verified files. Report missing or ambiguous
 episodes and stop if the full requested selection cannot be verified. Finish a preview-only request
 after reporting it.
 

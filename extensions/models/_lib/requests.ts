@@ -27,14 +27,29 @@ export const ResolutionSchema = ResolveArgs.extend({
 });
 export const ScopeSchema = z.object({
   downloadAgain: z.literal(true).optional(),
-  scope: z.enum(["movie", "episode", "season", "series", "latest", "remaining"]),
+  scope: z.enum([
+    "movie",
+    "episode",
+    "season",
+    "series",
+    "latest",
+    "remaining",
+    "follow",
+    "through-finale",
+  ]),
+  finalEpisode: z.number().int().positive().max(10000).optional(),
   season: z.number().int().positive().optional(),
   episode: z.number().int().positive().optional(),
 }).strict().superRefine((value, ctx) => {
   if (value.downloadAgain && value.scope !== "movie") {
     ctx.addIssue({ code: "custom", message: "Download again requires movie scope" });
   }
-  if (["episode", "season"].includes(value.scope) !== (value.season !== undefined)) {
+  if (value.finalEpisode !== undefined && value.scope !== "through-finale") {
+    ctx.addIssue({ code: "custom", message: "An ending episode requires through-finale scope" });
+  }
+  if (
+    ["episode", "season", "through-finale"].includes(value.scope) !== (value.season !== undefined)
+  ) {
     ctx.addIssue({ code: "custom", message: "Only episode and season scopes require a season" });
   }
   if ((value.scope === "episode") !== (value.episode !== undefined)) {
@@ -102,8 +117,11 @@ export const RequestSchema = ExpansionInput.extend({
   ingestedAt: z.iso.datetime().nullable(),
   error: z.string().nullable(),
   nextResolutionAt: z.iso.datetime().nullable(),
+  endedAt: z.iso.datetime().optional(),
 });
 export type MediaRequest = z.infer<typeof RequestSchema>;
+export const continuingScope = (scope: string) => scope === "follow" || scope === "through-finale";
+export const follows = (r: MediaRequest) => continuingScope(r.intent.selection.scope) && !r.endedAt;
 export const requestId = (key: string) => `r-${createHash("sha256").update(key).digest("hex")}`;
 export const fingerprint = (intent: Intent) =>
   createHash("sha256").update(JSON.stringify({
@@ -112,6 +130,7 @@ export const fingerprint = (intent: Intent) =>
     ...(intent.media.localId ? { localId: intent.media.localId } : {}),
     scope: intent.selection.scope,
     ...(intent.selection.downloadAgain ? { downloadAgain: true } : {}),
+    ...(intent.selection.finalEpisode ? { finalEpisode: intent.selection.finalEpisode } : {}),
     season: intent.selection.season ?? null,
     episode: intent.selection.episode ?? null,
     category: intent.category,
@@ -120,7 +139,11 @@ export const targetKey = (target: Target) =>
   target.mediaKind === "movie" ? `m-${movieCatalogId(target)}` : `e-${episodeCatalogId(target)}`;
 
 /** Reject provider evidence which would widen or change an accepted request. */
-export function validateTargets(request: MediaRequest, targets: Target[]): Target[] {
+export function validateTargets(
+  request: MediaRequest,
+  targets: Target[],
+  observedAt = new Date().toISOString(),
+): Target[] {
   const { media, selection, category } = request.intent;
   if (["movie", "episode"].includes(selection.scope) && targets.length !== 1) {
     throw new Error("Exact request requires one resolved target");
@@ -144,12 +167,17 @@ export function validateTargets(request: MediaRequest, targets: Target[]): Targe
       if (selection.season !== undefined && selection.season !== target.seasonNumber) {
         throw new Error("Episode outside requested season");
       }
+      if (selection.finalEpisode && target.episodeNumber > selection.finalEpisode) {
+        throw Error("Episode after requested finale");
+      }
       if (selection.episode !== undefined && selection.episode !== target.episodeNumber) {
         throw new Error("Episode outside requested scope");
       }
       if (
         selection.scope !== "episode" &&
-        (!target.airDate || target.airDate > request.acceptedAt.slice(0, 10))
+        (!target.airDate ||
+          target.airDate >
+            (continuingScope(selection.scope) ? observedAt : request.acceptedAt).slice(0, 10))
       ) throw new Error("Episode outside request cutoff");
     }
   }
@@ -241,13 +269,20 @@ export function requestProgress(
     media: request.intent.media,
     selection: request.intent.selection,
     acceptedAt: request.acceptedAt,
-    status,
+    status: follows(request) && ["fulfilled", "unavailable"].includes(status)
+      ? "following"
+      : status,
+    following: follows(request),
+    endedAt: request.endedAt ?? null,
+    revision: request.expandedAt ?? request.acceptedAt,
     expanded: request.targets !== null,
     total: request.targets?.length ?? null,
     delivered,
     counts,
     error: request.error ??
-      (status === "unavailable" ? "No regular aired episodes at the request cutoff" : null),
+      (status === "unavailable" && !continuingScope(request.intent.selection.scope)
+        ? "No regular aired episodes at the request cutoff"
+        : null),
     nextResolutionAt: request.nextResolutionAt,
     items,
   };

@@ -34,6 +34,8 @@ def main():
         if args.action == "stop":
             subprocess.run([config["devvm"], "stop"], cwd=project, env=env, check=True)
             return
+        if (project / "instance/library-cutover.json").exists():
+            raise RuntimeError("Finish or recover the pending generation switch before starting services")
         if not re.fullmatch(r"[0-9a-f]{64}", config["runtimeBundleSha256"]):
             raise RuntimeError("A pinned public runtime archive is required")
         with Path(config["runtimeBundle"]).open("rb") as bundle:

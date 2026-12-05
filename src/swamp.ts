@@ -38,3 +38,35 @@ export async function jsonCommand<T = Record<string, unknown>>(
 ): Promise<T> {
   return JSON.parse(await command([...args, "--json"], repo, input));
 }
+
+/** Read every matching row, including when a library has outgrown one CLI response. */
+export async function queryData<T>(repo: string, predicate: string, select: string): Promise<T[]> {
+  const rows: T[] = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const args = [
+      "data",
+      "query",
+      predicate,
+      "--select",
+      select,
+      "--sort",
+      "createdAt:asc",
+      "--limit",
+      "256",
+    ];
+    if (cursor) args.push("--cursor", cursor);
+    const page: { results: T[]; limited: boolean; nextCursor?: string } = await jsonCommand(
+      args,
+      repo,
+    );
+    rows.push(...page.results);
+    cursor = page.nextCursor;
+    if ((page.limited && !cursor) || (cursor && seen.has(cursor))) {
+      throw Error("Incomplete Swamp data page");
+    }
+    if (cursor) seen.add(cursor);
+  } while (cursor);
+  return rows;
+}

@@ -1,3 +1,4 @@
+import { activeDatastore } from "../extensions/models/_lib/library_generation.ts";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse, stringify } from "npm:yaml@2.8.1";
@@ -124,7 +125,7 @@ export async function install(
           owner,
           journalRoot: `${config.guest.projectRoot}/state/maintenance/apply`,
           externalManaged: [
-            `${config.guest.projectRoot}/instance/datastore`,
+            await activeDatastore(config.guest.projectRoot, config.guest.installationId),
             `${config.guest.projectRoot}/hoardarr.yaml`,
             `${config.guest.projectRoot}/instance/checkout.json`,
           ],
@@ -159,7 +160,7 @@ async function installUnlocked(
     const marker = parse(await Deno.readTextFile(join(repo, ".swamp.yaml"))) as {
       datastore?: { type?: string; path?: string; managedConfig?: boolean };
     };
-    const path = `${config.guest.projectRoot}/instance/datastore`;
+    const path = await activeDatastore(config.guest.projectRoot, config.guest.installationId);
     if (!marker.datastore) {
       await command(["datastore", "setup", "filesystem", "--path", path, "--json"], repo);
       await command(["datastore", "config", "migrate", "--json"], repo);
@@ -313,7 +314,10 @@ async function installUnlocked(
     config.guest ? { storage: config.guest.storage } : {},
   );
   if (config.providers.discovery === "tmdb") {
-    await define("tracked-tv", "@funsaized/hoardarr/tracked-tv", { shows: config.interests.shows });
+    await define("tracked-tv", "@funsaized/hoardarr/tracked-tv", {
+      shows: config.interests.shows,
+      ...(config.guest?.inboxAgent === "external" ? { externalCurator: true } : {}),
+    });
   }
   const actual: Record<string, string> = {};
   const defined = new Set<string>();
@@ -417,6 +421,8 @@ async function installUnlocked(
   await define("pipeline", "@funsaized/hoardarr/pipeline", {
     ...config.observation,
     reviewedTmdbAliases: config.reviewedTmdbAliases,
+    installationId: config.guest?.installationId ??
+      parse(await Deno.readTextFile(join(repo, ".swamp.yaml"))).repoId,
     requestModel: "requests",
     ...(config.guest
       ? {

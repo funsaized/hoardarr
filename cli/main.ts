@@ -44,6 +44,10 @@ import {
   InventorySchema,
 } from "../src/migration_inventory.ts";
 
+import { libraryCall, processInbox, readFrame } from "../src/library_api.ts";
+import { activeDatastore } from "../extensions/models/_lib/library_generation.ts";
+import { migrationCommand } from "../src/library_migration.ts";
+
 const HELP = `Hoardarr operator
 Usage: hoardarr <command> [--dir PATH] [--config PATH] [--json]
 
@@ -74,6 +78,7 @@ native-check Assert commissioning, storage, admission, downloader state and gues
 inhibit    Persistently inhibit new media admissions; current owner may finish/recover.
 admit      Reopen native admissions after commissioning and maintenance verification.
 restore    Verify and restore a complete snapshot into new explicit roots (--snapshot, --mapping).
+library    Agent intake, request status and generation migration.
 migration  inventory | compare | prepare --mapping JSON --snapshot PATH | resume --session UUID.
 
 Fresh schedules are disabled. Swamp authentication is required even for the demo.
@@ -206,6 +211,29 @@ async function mainUnlocked(argv: string[]): Promise<void> {
     return;
   }
   const config = await readConfig(configPath);
+  if (action === "library") {
+    if (argv[1] === "call" || argv[1] === "board-call" || argv[1] === "adapter-call") {
+      output(
+        await libraryCall(
+          repo,
+          config,
+          await readFrame(Deno.stdin.readable),
+          argv[1] === "board-call"
+            ? "board"
+            : argv[1] === "adapter-call"
+            ? "adapter." + (config.guest?.adapterUser ?? config.guest?.user ?? "local")
+            : "operator",
+        ),
+      );
+      return;
+    }
+    if (argv[1] === "tick") {
+      output(await processInbox(repo, config));
+      return;
+    }
+    output(await migrationCommand(argv.slice(1), repo, config));
+    return;
+  }
   if (action === "identity") {
     if (argv[1] !== "preview") throw Error("Use identity preview");
     output(await previewIdentities(repo, config.interests.shows));
@@ -339,7 +367,7 @@ async function mainUnlocked(argv: string[]): Promise<void> {
     await recoverApplyTransaction(repo, resolve(journal), {
       owner: lease.owner,
       externalManaged: [
-        `${config.guest.projectRoot}/instance/datastore`,
+        await activeDatastore(config.guest.projectRoot, config.guest.installationId),
         `${config.guest.projectRoot}/hoardarr.yaml`,
         `${config.guest.projectRoot}/instance/checkout.json`,
       ],
@@ -588,7 +616,7 @@ export async function main(argv: string[]): Promise<void> {
     "resolve",
     "recover-maintenance",
     "admit",
-  ].includes(action);
+  ].includes(action) || (action === "library" && ["export", "activate"].includes(argv[1]));
   await withOperatorGate(repo, exclusive, () => mainUnlocked(argv));
 }
 if (import.meta.main) {

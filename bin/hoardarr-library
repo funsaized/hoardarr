@@ -1,0 +1,23 @@
+#!/usr/bin/python3
+"""Exchange newline-delimited library protocol messages over the enrolled management socket."""
+import json
+import socket
+import sys
+
+for line in sys.stdin.buffer:
+    try:
+        if len(line) > 32768:
+            raise ValueError("Library message exceeds 32 KiB")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(180)
+            connection.connect("/run/hoardarr/library.sock")
+            connection.sendall(line)
+            connection.shutdown(socket.SHUT_WR)
+            with connection.makefile("rb") as stream:
+                raw = stream.read(1048577)
+        if len(raw) > 1048576 or not raw:
+            raise ValueError("Library service did not return a complete reply")
+        result = json.loads(raw)
+        print(json.dumps({"ok": True, "result": result}), flush=True)
+    except (OSError, ValueError) as error:
+        print(json.dumps({"ok": False, "error": str(error)}), flush=True)

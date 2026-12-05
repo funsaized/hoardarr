@@ -1,5 +1,5 @@
 import { askCurator, CuratorAttempt, resolveQuestions } from "./_lib/identity_agent.ts";
-import { checkedAnswer, seriesQuestion, Verdict } from "./_lib/identity_resolution.ts";
+import { checkedAnswer, CuratorCase, seriesQuestion, Verdict } from "./_lib/identity_resolution.ts";
 import { z } from "npm:zod@4.5.1";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -15,7 +15,7 @@ import {
 } from "./_lib/tracked_tv.ts";
 type Context = {
   signal: AbortSignal;
-  globalArgs: { shows: ShowConfig[] };
+  globalArgs: { shows: ShowConfig[]; externalCurator?: boolean };
   readModelData(
     name: string,
     spec: string,
@@ -74,8 +74,17 @@ export const model = {
     description: "Keep tracked series and retain versioned curator answers",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
-  globalArguments: z.object({ shows: z.array(TrackedSeries).max(100) }),
+  globalArguments: z.object({
+    shows: z.array(TrackedSeries).max(100),
+    externalCurator: z.boolean().optional(),
+  }),
   resources: {
+    curatorInbox: {
+      schema: z.object({ questions: z.array(CuratorCase).max(20) }),
+      lifetime: "infinite",
+      garbageCollection: 2,
+      description: "Identity evidence awaiting the enrolled external curator",
+    },
     identityAnswer: {
       schema: Verdict,
       description: "Curator decision on one revision of provider evidence",
@@ -143,6 +152,37 @@ export const model = {
           ) {
             questions.push(seriesQuestion(key, tracked, state.choices));
           }
+        }
+        if (ctx.globalArgs.externalCurator) {
+          const records = await ctx.readModelData("pipeline", "identityQueue");
+          const cases = [
+            ...questions,
+            ...records.filter((r) => allowed.has(r.name)).flatMap((r) =>
+              CuratorCase.array().parse(r.attributes.questions)
+            ),
+          ];
+          const pending = [];
+          let accepted = 0;
+          const suggestions = new Map(
+            (await ctx.readModelData("requests", "identitySuggestion")).map(
+              (r) => [r.name, r.attributes],
+            ),
+          );
+          for (const q of cases) {
+            if (await ctx.readResource("answer-" + q.revision)) continue;
+            const saved = suggestions.get("suggestion-" + q.revision);
+            const answer = saved && checkedAnswer(q, saved.verdict);
+            if (answer) {
+              await ctx.writeResource("identityAnswer", "answer-" + q.revision, answer);
+              accepted++;
+            } else if (pending.length < 20) pending.push(q);
+          }
+          return {
+            dataHandles: [
+              await ctx.writeResource("curatorInbox", "curator-inbox", { questions: pending }),
+              await ctx.writeResource("curatorRun", "curator-run", { accepted }),
+            ],
+          };
         }
         const accepted = await resolveQuestions(
           ctx,

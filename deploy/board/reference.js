@@ -91,6 +91,33 @@ export const commandGroups = [
       "Take a fresh downloader reading for the selected transfer.",
     ],
   ]],
+  ["Agent and library", [
+    ["hoardarr-library", "Connect a local harness. Send one version 1 JSON operation per line."],
+    [
+      "library call",
+      "Read one protocol frame on stdin as the operator. Use capabilities to list the operations for this connection.",
+    ],
+    [
+      "library tick",
+      "Process a saved proposal, dispatch an accepted request or ask the selected agent for a reply.",
+    ],
+    [
+      "library activate --generation NAME --verified-manifest DIGEST",
+      "Select a verified generation under the native writer fence.",
+    ],
+    [
+      "library export --out DIR [--hash-files]",
+      "Capture records and a file inventory in a private directory.",
+    ],
+    [
+      "library import --from DIR --into DIR",
+      "Build an isolated catalog and retain the source records.",
+    ],
+    [
+      "library verify --from DIR --against DIR",
+      "Compare every source record and the imported catalog.",
+    ],
+  ]],
   ["Archive local copies", [
     ["archive help", "Show selectors for movies, series and batches."],
     operationForm("archive"),

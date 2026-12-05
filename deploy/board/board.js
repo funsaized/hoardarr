@@ -123,7 +123,7 @@ function patch(parent, children) {
       for (const a of next.attributes) {
         if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value);
       }
-      patch(old, [...next.childNodes]);
+      if (old.id !== "chat-log") patch(old, [...next.childNodes]);
       if (old.tagName === "SELECT" && old.value !== next.value) old.value = next.value;
       if (old.tagName === "INPUT" && old.type === "search" && old.value !== next.value) {
         old.value = next.value;
@@ -168,6 +168,7 @@ function state() {
     id: p.get("item"),
     q: p.get("q") || "",
     page: Math.max(1, Number.parseInt(p.get("page"), 10) || 1),
+    sort: p.get("sort") || "title",
     kind: p.get("kind") || "all",
     filter: p.get("filter") || "all",
     parent: p.get("parent"),
@@ -366,7 +367,7 @@ function nextStep(r) {
 function row(
   r,
   {
-    tile = false,
+    rowClass = "",
     title = pretty(r),
     sub,
     symbol,
@@ -397,7 +398,7 @@ function row(
     metric && tag("span", "metric", metric),
     tag("span", "arrow", "›"),
   ], {
-    class: tile ? "tile" : "row",
+    class: ("row " + rowClass).trim(),
     "data-id": id,
     "data-key": key,
     "aria-pressed": String(chosen),
@@ -405,15 +406,16 @@ function row(
 }
 function transferRow(r) {
   const s = stages[r.state];
+  const moving = r.state === "downloading" && r.speed > 0 && !offline && !snapshot.live.stale;
   return row(r, {
+    rowClass: "transfer-row " + (s?.[2] || "") + (moving ? " moving" : ""),
     symbol: s?.[1],
-    kind: (s?.[2] || "") +
-      (r.state === "downloading" && r.speed > 0 && !offline && !snapshot.live.stale
-        ? " receiving"
-        : ""),
+    kind: (s?.[2] || "") + (moving ? " receiving" : ""),
     sub: [
       context(r) || r.year,
       condition(r),
+      moving && bytes(r.speed) + "/s",
+      moving && r.eta > 0 && duration(r.eta) + " left",
       r.health?.lastProgressAt && "Last growth " + when(r.health.lastProgressAt),
       r.health && nextStep(r),
       r.rank && "Queue #" + r.rank,
@@ -430,7 +432,11 @@ function titlebar(title, n) {
 function nav(s) {
   draw(
     "views",
-    Object.entries(views).map(([id, name]) =>
+    Object.entries(views).filter(([id]) =>
+      ["home", "transfers", "library", "reference"].includes(id)
+    ).map((
+      [id, name],
+    ) =>
       btn("view", [
         name,
         id === "attention" && Boolean(snapshot?.catalog.observed) &&
@@ -504,9 +510,26 @@ function matchesStatus(r, f) {
 }
 const opts = (values, value) =>
   values.map(([id, name]) => el("option", { value: id, selected: id === value }, name));
+function mediaIcon(type) {
+  const paths = {
+    Movie: "M3 5h18v14H3z M7 5v14 M17 5v14 M3 9h4 M3 15h4 M17 9h4 M17 15h4",
+    Series: "M3 6h18v12H3z M8 21h8 M9 2l3 4 4-4",
+    Episode: "M4 6h14v13H4z M8 3h13v12 M9 10l5 3-5 3z",
+  };
+  return scopeElement("svg", {
+    viewBox: "0 0 24 24",
+    width: 22,
+    height: 22,
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": 1.6,
+    "stroke-linejoin": "round",
+    "aria-hidden": "true",
+  }, scopeElement("path", { d: paths[type] }));
+}
 function library(s) {
   const q = s.q.trim().toLowerCase();
-  const cards = [];
+  const items = [];
   for (const group of [...series.values()].sort((a, b) => a.name.localeCompare(b.name))) {
     if (s.kind === "movies") break;
     const eps = group.episodes.filter((r) => matchesStatus(r, s.filter));
@@ -514,26 +537,20 @@ function library(s) {
     const matches = eps.filter((r) => (context(r) + " " + pretty(r)).toLowerCase().includes(q));
     if (s.kind === "shows" && !match) {
       if (matches.length) {
-        cards.push([group, {
-          tile: true,
+        items.push([group, {
           title: group.name,
-          symbol: "▤",
-          kind: "send",
           sub: matches.map((r) => [code(r), pretty(r)].join(" ")).join(" · "),
         }]);
       }
     } else if (!match || s.kind === "episodes") {
       for (const r of matches) {
-        cards.push([r, { tile: true, sub: context(r) + " · " + condition(r) }]);
+        items.push([r, { sub: context(r) }]);
       }
     } else if (eps.length || s.filter === "all") {
-      cards.push(
+      items.push(
         [group, {
-          tile: true,
           sub: eps.length + " episodes · " + group.episodes.filter(isWanted).length + " remaining",
           title: group.name,
-          symbol: "▤",
-          kind: "send",
         }],
       );
     }
@@ -545,19 +562,47 @@ function library(s) {
         r.title?.toLowerCase().includes(q)
       ).sort((a, b) => a.title.localeCompare(b.title))
     ) {
-      cards.push([r, {
-        tile: true,
-        sub: [r.year, condition(r)].filter(Boolean).join(" · "),
-        symbol: "▸",
-        kind: "wait",
+      items.push([r, {
+        sub: r.year ? String(r.year) : "",
       }]);
     }
   }
-  const pages = Math.max(1, Math.ceil(cards.length / 75));
+  const titleOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+  const ordered = items.map(([r, options]) => {
+    const type = r.episodes ? "Series" : isEpisode(r) ? "Episode" : "Movie";
+    const members = r.episodes ? r.episodes.filter((e) => matchesStatus(e, s.filter)) : [r];
+    const release = Math.max(
+      -Infinity,
+      ...members.map((e) => Date.parse(e.airDate || (e.year ? e.year + "-01-01" : ""))).filter(
+        Number.isFinite,
+      ),
+    );
+    const delivery = Math.max(
+      -Infinity,
+      ...members.map((e) => Date.parse(e.delivered || "")).filter(Number.isFinite),
+    );
+    const name = options.title || pretty(r);
+    return {
+      r,
+      type,
+      detail: options.sub,
+      name,
+      release,
+      delivery,
+    };
+  }).sort((a, b) => {
+    const title = titleOrder.compare(a.name, b.name) ||
+      titleOrder.compare(String(a.r.id), String(b.r.id));
+    if (s.sort === "title-desc") return -title;
+    if (s.sort === "release") return b.release - a.release || title;
+    if (s.sort === "delivered") return b.delivery - a.delivery || title;
+    return title;
+  });
+  const pages = Math.max(1, Math.ceil(ordered.length / 75));
   const page = Math.min(s.page, pages);
   draw(
     "tools",
-    titlebar("Library", cards.length + " results"),
+    titlebar("Library", items.length + " results"),
     tag(
       "div",
       "filters",
@@ -575,6 +620,21 @@ function library(s) {
           "episodes",
           "Episodes",
         ]], s.kind),
+      ),
+      el(
+        "label",
+        { class: "sort-control" },
+        "Sort by",
+        el(
+          "select",
+          { id: "sort" },
+          opts([
+            ["title", "Title A–Z"],
+            ["title-desc", "Title Z–A"],
+            ["release", "Newest release"],
+            ["delivered", "Recently delivered"],
+          ], s.sort),
+        ),
       ),
     ),
     tag(
@@ -600,11 +660,27 @@ function library(s) {
         tag("span", "", " Page " + page + " of " + pages + " "),
         btn("page", "Next", { class: "small", disabled: page === pages, "data-id": page + 1 }),
       ),
-    cards.length
+    items.length
       ? tag(
-        "div",
-        "library-grid",
-        cards.slice((page - 1) * 75, page * 75).map(([r, options]) => row(r, options)),
+        "ul",
+        "library-list",
+        ordered.slice((page - 1) * 75, page * 75).map(({ r, type, name, detail }) =>
+          el(
+            "li",
+            { "data-key": r.id },
+            btn("item", [
+              tag("span", "library-kind", mediaIcon(type), tag("small", "", type)),
+              tag("span", "rowtext", tag("b", "", name), detail && tag("small", "", detail)),
+              r.episodes ? null : tag("small", "library-condition", condition(r)),
+              tag("span", "arrow", "›"),
+            ], {
+              class: "library-entry " + type.toLowerCase(),
+              "data-id": r.id,
+              "data-key": "item:" + r.id,
+              "aria-pressed": String(s.id === r.id),
+            }),
+          )
+        ),
       )
       : field(
         "Library",
@@ -623,37 +699,281 @@ const attentionGuides = {
 function attentionCount() {
   return review.length + (snapshot?.catalog.incidents?.length ?? 0);
 }
-function home() {
-  draw("tools", titlebar("Your library", ""));
-  const decisions = review.filter((r) => issue(r) === "Needs your decision");
-  const arriving = incoming.filter((r) => ["queued", "downloading"].includes(r.state));
-  const limit = mobile.matches ? 2 : 8;
-  draw(
-    "results",
-    field(
-      "Needs your decision · " + decisions.length,
-      decisions.length
-        ? decisions.slice(0, limit).map((r) =>
-          row(r, {
-            symbol: "!",
-            kind: "alert",
-            sub: r.reason || nextStep(r),
-          })
-        )
-        : empty("No decisions waiting."),
-      decisions.length > limit &&
-        btn("view", "View all decisions", { "data-id": "attention", class: "small" }),
-    ),
-    mobile.matches && downlink(),
-    mobile.matches && deliveryTimeline(1),
-    field(
-      "Arriving · " + arriving.length,
-      arriving.length ? arriving.slice(0, limit).map(transferRow) : empty("No titles arriving."),
-      arriving.length > limit &&
-        btn("view", "View all transfers", { "data-id": "transfers", class: "small" }),
+let inboxRows = [], inboxError = "", inboxPending = false, lastInbox = 0, requestReading;
+let sending = null, sendError = "", liveReading = null;
+async function libraryCall(op, input = {}) {
+  const response = await fetch("/api/library", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ version: 1, op, input }),
+    signal: AbortSignal.timeout(90000),
+  });
+  if (!response.ok) {
+    throw Error(
+      response.status === 403
+        ? "This address denied the message. Check the dashboard proxy’s library route."
+        : "Receipt pending. Retry this message to check it.",
+    );
+  }
+  return await response.json();
+}
+const preceding = (m) => m?.parent || m?.previous;
+function conversationFor(id, rows = inboxRows) {
+  const chain = [], seen = new Set();
+  let m = rows.find((r) => r.id === id);
+  while (m && !seen.has(m.id)) {
+    seen.add(m.id);
+    chain.unshift(m);
+    m = rows.find((r) => r.id === preceding(m));
+  }
+  return chain;
+}
+async function readInbox() {
+  if (inboxPending || !canOperate()) return;
+  lastInbox = Date.now();
+  inboxPending = true;
+  const selected = params().get("message");
+  try {
+    const rows = await libraryCall("messages.list");
+    let cursor = selected;
+    for (let depth = 0; cursor && depth < 50; depth++) {
+      let m = rows.find((r) => r.id === cursor);
+      if (!m) {
+        m = await libraryCall("messages.get", { id: cursor });
+        rows.push(m);
+      }
+      cursor = preceding(m);
+    }
+    const m = rows.find((r) => r.id === selected);
+    if (params().get("message") !== selected) return;
+    inboxRows = rows;
+    inboxError = "";
+    if (m?.requestId) {
+      requestReading = (await libraryCall("requests.get", { id: m.requestId }))?.requests?.[0];
+    }
+  } catch {
+    inboxError = "Reconnecting to your inbox…";
+  } finally {
+    inboxPending = false;
+    if (state().view === "home") render();
+  }
+}
+const inboxState = {
+  saved: "Waiting for the agent",
+  proposed: "Filing the request",
+  accepted: "Request accepted",
+  question: "Needs your answer",
+  answered: "Answered",
+};
+function chatBubble(who, body, key, pending = false) {
+  return el(
+    "div",
+    { class: "chat-turn " + (who === "You" ? "user-turn" : "agent-turn"), "data-key": key },
+    tag("small", "speaker", who),
+    tag(
+      "div",
+      "bubble",
+      pending && el("span", { class: "typing-dot", "aria-hidden": "true" }),
+      body,
     ),
   );
 }
+function agentText(m) {
+  if (m.reply?.text) return m.reply.text;
+  if (m.requestId) {
+    return requestReading?.id === m.requestId
+      ? "Request accepted · " + requestReading.status
+      : "Request accepted";
+  }
+  if (m.retryAt && Date.parse(m.retryAt) > Date.now()) {
+    return "Retrying at " + new Date(m.retryAt).toLocaleTimeString();
+  }
+  if (liveReading?.id === m.id) return liveReading.text || liveReading.phase;
+  return m.working ? "Reading your message" : inboxState[m.state];
+}
+const displayedThread = new WeakMap();
+function syncThread() {
+  const log = $("chat-log");
+  if (!log) return;
+  const id = params().get("message");
+  const chain = conversationFor(id);
+  const follow = log.scrollHeight - log.clientHeight - log.scrollTop < 45 ||
+    displayedThread.get(log) !== (chain[0]?.id || "");
+  patch(
+    log,
+    chain.flatMap((m) => [
+      chatBubble("You", m.text, m.id + "-user"),
+      chatBubble("Library agent", agentText(m), m.id + "-agent", !m.reply && !m.requestId),
+    ]).concat(
+      sending
+        ? [
+          chatBubble("You", sending.text, "outgoing"),
+          chatBubble("Library agent", "Sending…", "outgoing-state", true),
+        ]
+        : [],
+    ),
+  );
+  displayedThread.set(log, chain[0]?.id || "");
+  if (follow) log.scrollTop = log.scrollHeight;
+}
+let conversationStream, streamedId;
+function watchConversation() {
+  const selected = params().get("message");
+  const m = inboxRows.find((r) => r.id === selected);
+  const id = !document.hidden && state().view === "home" && canOperate() &&
+      !m?.reply && !m?.requestId
+    ? selected
+    : null;
+  if (id === streamedId) return;
+  conversationStream?.close();
+  streamedId = id;
+  liveReading = null;
+  if (!id) return;
+  const source = new EventSource("/api/library/live/" + encodeURIComponent(id) + "/stream");
+  conversationStream = source;
+  source.onmessage = ({ data }) => {
+    if (source !== conversationStream || streamedId !== id) return;
+    const event = JSON.parse(data);
+    if (event.id !== id) return;
+    if (event.done) {
+      void readInbox();
+      return;
+    }
+    liveReading = event;
+    syncThread();
+  };
+}
+document.addEventListener("visibilitychange", watchConversation);
+setInterval(() => {
+  if (document.hidden || state().view !== "home" || !canOperate()) return;
+  if (Date.now() - lastInbox > (streamedId ? 4000 : 12000)) void readInbox();
+}, 2000);
+function home() {
+  const selected = params().get("message"), subject = params().get("subject");
+  const current = inboxRows.find((m) => m.id === selected);
+  const decisions = review.filter((r) => issue(r) === "Needs your decision");
+  if (canOperate() && Date.now() - lastInbox > 12000 && !inboxPending) void readInbox();
+  draw("tools", titlebar("Your library", ""));
+  const chat = el(
+    "section",
+    { class: "panel chat-panel", "data-key": "chat" },
+    tag(
+      "div",
+      "panel-head",
+      tag("h2", "", "Library agent"),
+      selected && btn("new-chat", "New chat", { class: "small" }),
+    ),
+    subject &&
+      tag(
+        "p",
+        "",
+        byId.get(subject)?.title ?? catalogByKey.get(subject)?.title ?? "Selected library item",
+      ),
+    !selected && !sending && tag("p", "chat-intro", "What would you like to find?"),
+    el("div", {
+      id: "chat-log",
+      class: "chat-log",
+      role: "log",
+      "aria-label": "Conversation",
+      "aria-live": "off",
+    }),
+    current?.state === "question" &&
+      current.reply?.choices?.map((c) => btn("inbox-choice", c, { "data-id": c, class: "small" })),
+    requestReading?.id === current?.requestId && requestReading &&
+      requestReading.items?.slice(0, 20).map((i) => catalogByKey.get(i.key)).filter(Boolean).map(
+        (r) => row(r, { sub: condition(r) }),
+      ),
+    el(
+      "form",
+      { id: "library-form", "data-key": "compose-" + (selected || "home") + (subject || "") },
+      el("textarea", {
+        id: "library-text",
+        name: "text",
+        "aria-label": "Message your library agent",
+        placeholder: current ? "Reply to the agent…" : "Message your library agent…",
+        maxlength: 4000,
+        required: true,
+        rows: 2,
+      }),
+      el("button", { type: "submit", class: "primary", disabled: !!sending }, "Send"),
+      el("output", { id: "send-result", role: "status" }, sendError || inboxError),
+    ),
+  );
+  const children = new Set(inboxRows.map(preceding).filter(Boolean));
+  const recent = inboxRows.filter((m) => !children.has(m.id)).slice(0, 12);
+  draw(
+    "results",
+    canOperate() && chat,
+    recent.length > 0 && field(
+      "Recent conversations",
+      recent.map((m) =>
+        btn("inbox-open", [
+          conversationFor(m.id)[0]?.text ?? m.text,
+          tag("small", "", inboxState[m.state]),
+        ], { "data-id": m.id, class: "library-message", "aria-pressed": String(m.id === selected) })
+      ),
+    ),
+    decisions.length > 0 && field(
+      "Questions about your library",
+      decisions.slice(0, 5).map((r) => row(r, { sub: r.reason || nextStep(r) })),
+    ),
+  );
+  syncThread();
+}
+document.addEventListener("keydown", (event) => {
+  if (
+    event.target.id === "library-text" && event.key === "Enter" && !event.shiftKey &&
+    !event.isComposing
+  ) {
+    event.preventDefault();
+    event.target.form.requestSubmit();
+  }
+});
+document.addEventListener("submit", async (event) => {
+  if (event.target.id === "history-search") {
+    event.preventDefault();
+    navigate({ view: "reference", ref: "history", q: event.target.elements.q.value.trim() }, {
+      reset: true,
+    });
+    return;
+  }
+  if (event.target.id !== "library-form") return;
+  event.preventDefault();
+  const input = $("library-text"), text = input.value.trim();
+  if (!text || !canOperate() || sending) return;
+  const selected = params().get("message"), current = inboxRows.find((m) => m.id === selected);
+  const payload = {
+    text,
+    ...(current?.actor === "board"
+      ? current.state === "question" ? { parent: current.id } : { previous: current.id }
+      : {}),
+    ...(params().get("subject") ? { subject: params().get("subject") } : {}),
+  };
+  const signature = JSON.stringify(payload),
+    draft = JSON.parse(sessionStorage.getItem("library-draft") || "null");
+  const key = draft?.signature === signature ? draft.key : crypto.randomUUID();
+  sessionStorage.setItem("library-draft", JSON.stringify({ key, signature }));
+  sendError = "";
+  sending = payload;
+  render();
+  try {
+    const result = await libraryCall("messages.put", { key, ...payload });
+    inboxRows = [result, ...inboxRows.filter((m) => m.id !== result.id)];
+    sessionStorage.removeItem("library-draft");
+    sending = null;
+    if (state().view === "home" && params().get("message") === selected) {
+      input.value = "";
+      navigate({ view: "home", message: result.id }, { reset: true });
+      $("library-text")?.focus({ preventScroll: true });
+    }
+    lastInbox = Date.now();
+  } catch (error) {
+    sendError = error.message;
+  } finally {
+    sending = null;
+    if (state().view === "home") render();
+  }
+});
 function attention() {
   draw("tools", titlebar("Attention", attentionCount() + " issues"));
   draw(
@@ -1175,14 +1495,6 @@ function resolutionButton(action, text, r, c) {
     el("span", { class: "sr", id: ref }, hint),
   );
 }
-function agentBrief(r) {
-  const group = issue(r);
-  const problem = r.reason || condition(r);
-  return "Please investigate " +
-    JSON.stringify([r.show, code(r), pretty(r)].filter(Boolean).join(" · ")) +
-    " in Hoardarr. " + group + " — " + problem + ". Reference " + (r.key ?? r.id) +
-    ". Check its saved evidence and explain the next step before changing anything.";
-}
 function guidance(r) {
   const group = issue(r);
   const advice = group === "Needs your decision"
@@ -1199,15 +1511,11 @@ function guidance(r) {
     { class: "agent-guide", "data-key": "help-" + r.id },
     el("summary", {}, "Resolution guide & agent help"),
     tag("p", "", advice),
-    tag(
-      "p",
-      "",
-      "For help, open ",
-      el("code", {}, "hoardarr-agent"),
-      " in the guest shell and paste this question.",
-    ),
-    tag("p", "agent-question", agentBrief(r)),
-    btn("copy-brief", "Copy agent question", { class: "small" }),
+    canOperate() &&
+      btn("ask-agent", "Ask your agent about this item", {
+        "data-id": r.key ?? r.id,
+        class: "small",
+      }),
     el("output", { role: "status", "aria-live": "polite" }),
   );
 }
@@ -1407,10 +1715,10 @@ function downlink() {
 }
 function standby() {
   const waiting = incoming.filter((r) => r.state === "queued").sort((a, b) => a.rank - b.rank);
-  const compactHome = mobile.matches && state().view === "home";
+  if (state().view === "home") return [downlink(), deliveryTimeline(mobile.matches ? 2 : 5)];
   return [
-    !compactHome && downlink(),
-    !compactHome && !(state().view === "activity" && state().section === "deliveries") &&
+    downlink(),
+    !(state().view === "activity" && state().section === "deliveries") &&
     deliveryTimeline(5),
     waiting.length > 0 && field(
       "Up next",
@@ -1705,7 +2013,68 @@ async function readWorkflows() {
     if (state().view === "reference") render();
   }
 }
+let historicQuery, historicReading, historicError;
+async function loadHistoric(text) {
+  historicQuery = text;
+  historicError = "";
+  historicReading = null;
+  try {
+    const result = await libraryCall("history.find", { text });
+    if (text === historicQuery) historicReading = result;
+  } catch {
+    if (text === historicQuery) historicError = "Imported history is unavailable.";
+  }
+  if (state().view === "reference") render();
+}
+function historyView(s) {
+  const query = s.q.trim();
+  if (query && query !== historicQuery) void loadHistoric(query);
+  draw(
+    "tools",
+    titlebar("Imported records", ""),
+    btn("view", "Back to reference", { "data-id": "reference" }),
+    el(
+      "form",
+      { id: "history-search" },
+      el("input", {
+        name: "q",
+        type: "text",
+        value: s.q,
+        required: true,
+        maxlength: 500,
+        "aria-label": "Title or old identifier",
+      }),
+      el("button", { type: "submit" }, "Find records"),
+    ),
+  );
+  draw(
+    "results",
+    !query
+      ? empty("Enter a title, record name or previous identifier.")
+      : historicError
+      ? empty(historicError)
+      : !historicReading
+      ? empty("Searching…")
+      : !historicReading.generation
+      ? empty("This installation has no imported generation.")
+      : !historicReading.rows.length
+      ? empty("No matching records.")
+      : historicReading.rows.map((r) =>
+        el(
+          "details",
+          {},
+          el("summary", {}, r.title + " · " + r.group),
+          facts([["Source record", r.locator], ["SHA-256", r.record]]),
+        )
+      ),
+  );
+  draw("inspector");
+}
 function reference(s) {
+  if (params().get("ref") === "history") {
+    historyView(s);
+    return;
+  }
   const workflows = s.kind === "workflows", query = s.q.toLowerCase().trim();
   if (workflows && !installedWorkflows && !referenceError && !referenceLoading) {
     void readWorkflows();
@@ -1744,7 +2113,13 @@ function reference(s) {
     );
   draw(
     "tools",
-    titlebar("Command reference", ""),
+    titlebar("Reference", ""),
+    btn("ref-history", "Imported records"),
+    tag(
+      "div",
+      "ref-tabs",
+      ["attention", "activity"].map((id) => btn("view", views[id], { "data-id": id })),
+    ),
     tag(
       "div",
       "ref-tabs",
@@ -1831,6 +2206,17 @@ function reference(s) {
 let listStamp;
 function render() {
   const s = state();
+  watchConversation();
+  const workspace = $("workspace");
+  if (workspace.dataset.view !== s.view) {
+    workspace.dataset.view = s.view;
+    if (workspace.animate && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      $("listing").animate([{ opacity: .55, transform: "translateY(4px)" }, {
+        opacity: 1,
+        transform: "none",
+      }], { duration: 180 });
+    }
+  }
   nav(s);
   if (s.view === "reference") {
     listStamp = null;
@@ -1983,16 +2369,29 @@ document.addEventListener("click", async (event) => {
       void readWorkflows();
       render();
       break;
-    case "copy-brief": {
-      const output = b.parentElement.querySelector("output");
-      try {
-        await navigator.clipboard.writeText(agentBrief(byId.get(s.id)));
-        output.textContent = "Question copied";
-      } catch {
-        output.textContent = "Select the question above to copy it.";
+    case "ref-history":
+      navigate({ view: "reference", ref: "history" }, { reset: true });
+      break;
+    case "inbox-choice":
+      if ($("library-text")) {
+        $("library-text").value = id;
+        $("library-text").focus();
       }
       break;
-    }
+    case "new-chat":
+      sendError = "";
+      navigate({ view: "home" }, { reset: true });
+      $("library-text")?.focus();
+      break;
+    case "inbox-open":
+      sendError = "";
+      navigate({ view: "home", message: id }, { reset: true });
+      await readInbox();
+      break;
+    case "ask-agent":
+      navigate({ view: "home", subject: id }, { reset: true });
+      $("library-text")?.focus();
+      break;
     case "resolve-choice": {
       const r = byId.get(s.id);
       if (!r || !canOperate()) break;
@@ -2086,6 +2485,7 @@ document.addEventListener("change", (e) => {
     } catch { /* private storage */ }
     render();
   }
+  if (e.target.id === "sort") navigate({ sort: e.target.value, page: null });
   if (e.target.id === "kind") navigate({ kind: e.target.value, page: null });
   if (e.target.id === "mode") {
     mode = e.target.value;

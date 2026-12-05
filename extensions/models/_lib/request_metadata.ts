@@ -2,6 +2,7 @@
 import { z } from "npm:zod@4.5.1";
 import {
   CandidateSchema,
+  continuingScope,
   EpisodeTarget,
   type Intent,
   type MediaRequest,
@@ -198,13 +199,16 @@ export async function expandTargets(
       ? [Episode.parse(await get(`${base}/episode/${selection.episode}`))]
       : z.object({ episodes: z.array(Episode) }).parse(await get(base)).episodes;
     for (const episode of episodes) {
+      if (selection.finalEpisode && episode.episode_number > selection.finalEpisode) continue;
       if (episode.season_number !== season) throw new Error("TMDB season identity changed");
       if (selection.scope === "episode" && !episode.air_date) {
         throw new Error("Requested episode has no scheduled air date; metadata will be retried");
       }
       if (
         selection.scope !== "episode" &&
-        (!episode.air_date || episode.air_date > input.acceptedAt.slice(0, 10))
+        (!episode.air_date ||
+          episode.air_date >
+            (continuingScope(selection.scope) ? discoveredAt : input.acceptedAt).slice(0, 10))
       ) continue;
       targets.push(EpisodeTarget.parse({
         mediaKind: "episode",

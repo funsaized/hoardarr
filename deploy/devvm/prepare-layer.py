@@ -30,6 +30,10 @@ with tarfile.open(args.public_export) as archive:
 # The export's root is an explicit allowlist. Catalogs, homes, sessions and vaults cannot enter it.
 if {p.name for p in runtime.iterdir()} != {"torlink", "deno-cache", "packages", "public-extensions", "package-versions.json", "base-dependencies.json", "package-checks.json"}:
     raise RuntimeError("Unexpected runtime export roots")
+bundler = pins["deno"]["bundler"]
+with (runtime / "deno-cache" / bundler["path"]).open("rb") as file:
+    if hashlib.file_digest(file, "sha256").hexdigest() != bundler["sha256"]:
+        raise RuntimeError("Offline extension bundler differs from the pinned Deno backend")
 with (runtime / "torlink/dist/index.js").open("rb") as entrypoint:
     if hashlib.file_digest(entrypoint, "sha256").hexdigest() != pins["torlink"]["runtimeEntrypointSha256"]:
         raise RuntimeError("Cached Torlink runtime differs from its qualified pin")

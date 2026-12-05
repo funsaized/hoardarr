@@ -1,3 +1,4 @@
+import { activeGeneration } from "./library_generation.ts";
 /** Protected guest identity and production admission. Disposable qualification is explicitly scoped. */
 import { z } from "npm:zod@4.5.1";
 import { createHash } from "node:crypto";
@@ -59,6 +60,23 @@ export async function assertNativeCommissioned(
     throw new Error("Complete or recover the pending migration before admitting media or services");
   } catch (error) {
     if (!(error instanceof Deno.errors.NotFound)) throw error;
+  }
+  try {
+    await Deno.lstat(g.projectRoot + "/instance/library-cutover.json");
+    throw Error("Finish the pending library generation switch before admission");
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound)) throw error;
+  }
+  const selected = await activeGeneration(g.projectRoot, g.installationId);
+  if (selected) {
+    const expected = g.projectRoot + "/instance/library-generations/" + selected.name +
+      "/datastore";
+    const marker = JSON.parse(await Deno.readTextFile(g.projectRoot + "/instance/checkout.json"));
+    // Native activation and provisioning both publish the selected checkout as JSON.
+    const checkout = JSON.parse(await Deno.readTextFile(repo + "/.swamp.yaml"));
+    if (marker.datastore?.path !== expected || checkout?.datastore?.path !== expected) {
+      throw Error("Unexpected active library datastore");
+    }
   }
   // A disposable VM may exercise authorized synthetic traffic. This never passes production gates.
   if (g.purpose === "qualification") return;

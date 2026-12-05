@@ -56,6 +56,7 @@ sudo cp -a "$hoardarr_layer_tmp/runtime/deno-cache" /opt/hoardarr-cache
 # cp -a preserves that owner, so explicitly seal every runtime tree before use.
 sudo chown -R --no-dereference root:root /opt/torlink /opt/hoardarr /opt/hoardarr-public-extensions /opt/hoardarr-cache
 sudo chmod -R a+rX,go-w /opt/torlink /opt/hoardarr /opt/hoardarr-public-extensions /opt/hoardarr-cache
+sudo install -m 755 /opt/hoardarr/bin/hoardarr-library /usr/local/bin/hoardarr-library
 sudo install -m 755 /opt/hoardarr/deploy/devvm/pi/launch.py /usr/local/bin/hoardarr-agent
 sudo install -m 755 /opt/hoardarr/deploy/devvm/exec.py /usr/local/libexec/hoardarr-exec
 sudo install -m 755 /opt/hoardarr/deploy/devvm/vpn-status.py /usr/local/libexec/hoardarr-vpn-status

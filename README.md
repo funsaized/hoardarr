@@ -13,8 +13,8 @@ priority, then returns to the gaps in your collection. You decide how much work 
 run. A busy week of movie releases has its own allowance, so you can leave movie discovery on while
 working through a long TV backlog.
 
-You can also ask for just one episode. In the native VM, tell Pi, "Download Severance (2022) season
-1 episode 3." Pi records the request. You can close the conversation there.
+You can also ask for one episode. Open Home on the native dashboard and tell your agent, "Download
+Severance (2022) season 1 episode 3." Pi records the request. You can close the conversation there.
 [Swamp](https://github.com/swamp-club/swamp) runs the schedule, and Torlink keeps downloading
 between runs. Routine processing uses no model calls. When the file is ready, Hoardarr checks its
 size and hash, records where it landed, and only then cleans up the staged copy.
@@ -707,10 +707,13 @@ enrolled management transport.
 
 ### Live queue board
 
-**Night Shift** opens on Home with pending decisions, incoming transfers and a delivery timeline.
-Downlink shows the download rate and the age of the reading. Choose Downloading, Waiting or Seeding
-in **Transfers** to see transfer progress, queue order and peers. Select a title for its episode
-name, observed condition and next step. On a phone, Back returns to the row you opened.
+**Home** saves a message before the agent reads it. Open the saved conversation to answer a
+clarification or check which episodes have arrived. Pi streams its reply into the open conversation.
+You can close the browser while Swamp works. Pi handles the inbox by default. An external harness
+can use the same [agent interface](docs/how-to/library-agent.md).
+
+**Transfers** shows download progress, speed, queue position and seeding. Select a transfer to
+inspect its history.
 
 **Library** searches movie titles, shows, episode names and codes such as `S02E13`. Combine a media
 type with Wanted, Available locally or Archived. Open a show to browse its seasons.
@@ -728,12 +731,12 @@ reviews group the remaining candidates by season. Hover over an episode action o
 keyboard to read its effect. On a phone, tap it to review the same explanation before confirming.
 Link a provider record when its title, number and air date identify the catalog episode. Exclude it
 to skip the record while that evidence stays the same. Fix provider sign-in before retrying a failed
-search. For a second opinion, open **Resolution guide & agent help** and copy the question into a
-guest `hoardarr-agent` session.
+search. For a second opinion, open **Resolution guide & agent help** and choose **Ask your agent
+about this item** to attach its evidence to a message.
 
-**Reference** lists operator commands by task and explains their effects. Choose **Workflow steps**
-to see which commands the installed workflows use for discovery, acquisition, delivery and recovery.
-Search either list by command name or purpose.
+**Reference** opens Attention and Activity. It lists operator commands by task and explains their
+effects. Choose **Workflow steps** to see which commands the installed workflows use for discovery,
+acquisition, delivery and recovery. Search either list by command name or purpose.
 
 Each resolution calls the Swamp method `pipeline.resolveAttention`. For example, to retry a specific
 failed search from the operator CLI, use the item key and search timestamp from the dashboard’s

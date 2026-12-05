@@ -148,7 +148,17 @@ if args.mode == "fresh":
 elif args.mode == "rebuild":
     marker = json.loads((project / "instance/checkout.json").read_text())
     datastore = marker.get("datastore", {})
-    if datastore.get("type") != "filesystem" or datastore.get("path") != str(project / "instance/datastore") or not datastore.get("managedConfig"):
+    expected_store = project / "instance/datastore"
+    generation_file = project / "instance/library-generation.json"
+    if generation_file.exists():
+        selection = json.loads(generation_file.read_text())
+        name = selection.get("name", "")
+        if selection.get("installation") != identity["installationId"] or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,79}", name):
+            raise RuntimeError("Unknown library generation")
+        expected_store = project / "instance/library-generations" / name / "datastore"
+        if expected_store.resolve() != expected_store or not expected_store.is_dir():
+            raise RuntimeError("Missing enrolled generation")
+    if datastore.get("type") != "filesystem" or datastore.get("path") != str(expected_store) or not datastore.get("managedConfig"):
         raise RuntimeError("Saved checkout marker has an unexpected datastore mapping")
     durable(repo / ".swamp.yaml", marker)
     os.chown(repo / ".swamp.yaml", owner.pw_uid, owner.pw_gid)
@@ -167,7 +177,7 @@ if generated.is_symlink() or generated.stat().st_uid != 0 or generated.stat().st
     raise RuntimeError("Unsafe privileged asset directory")
 run(["/usr/local/bin/deno", "run", "--cached-only", "--frozen", "--allow-all", "/opt/hoardarr/deploy/devvm/generate-assets.ts", str(repo), str(generated)],
     env={"PATH":"/usr/local/bin:/usr/bin:/bin", "LANG":"C.UTF-8", "DENO_DIR":str(root_cache / "deno")})
-units = [file for file in generated.iterdir() if file.suffix in [".service", ".socket"]]
+units = [file for file in generated.iterdir() if file.suffix in [".service", ".socket", ".timer"]]
 run(["systemd-analyze", "verify", *[str(file) for file in units]])
 for file in units:
     run(["install", "-m", "644", str(file), "/etc/systemd/system/" + file.name])

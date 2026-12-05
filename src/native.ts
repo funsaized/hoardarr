@@ -295,11 +295,11 @@ export async function guestAssets(config: Config, repo: string, output?: string)
       q(g.projectRoot)
     }\n[Service]\n${common}RuntimeDirectory=hoardarr-board\nRuntimeDirectoryMode=0700\nIPAddressDeny=any\nIPAddressAllow=localhost\nExecStart=${direct}/usr/local/bin/deno run --no-config --allow-env=TORLINK_STATE_DIR --allow-read ${
       arg(
-        "--allow-write=/run/hoardarr-board,/run/hoardarr/board-command.sock,/run/hoardarr/swamp-feed.sock," +
+        "--allow-write=/run/hoardarr-board,/run/hoardarr/board-command.sock,/run/hoardarr/board-library.sock,/run/hoardarr/swamp-feed.sock," +
           join(g.projectRoot, "state/maintenance/board-history.json") + "," +
           join(g.projectRoot, "state/maintenance/board-history.json.new"),
       )
-    } --allow-net=127.0.0.1:9161,unix:/run/hoardarr-board/http.sock,unix:/run/hoardarr/board-command.sock,unix:/run/hoardarr/swamp-feed.sock --allow-run=/usr/local/bin/swamp /opt/hoardarr/deploy/board/service.ts ${
+    } --allow-net=127.0.0.1:9161,unix:/run/hoardarr-board/http.sock,unix:/run/hoardarr-board/chat.sock,unix:/run/hoardarr/board-command.sock,unix:/run/hoardarr/board-library.sock,unix:/run/hoardarr/swamp-feed.sock --allow-run=/usr/local/bin/swamp /opt/hoardarr/deploy/board/service.ts ${
       arg(join(g.projectRoot, "state/maintenance/board-history.json"))
     } ${arg(g.boardOrigin ?? "")}\n`,
   );
@@ -321,7 +321,36 @@ export async function guestAssets(config: Config, repo: string, output?: string)
     join(path, "hoardarr-swamp-feed@.service"),
     "[Unit]\nDescription=Follow Swamp service messages\n[Service]\nDynamicUser=yes\nSupplementaryGroups=systemd-journal\nNoNewPrivileges=yes\nProtectSystem=strict\nProtectHome=yes\nPrivateTmp=yes\nStandardInput=socket\nStandardOutput=socket\nStandardError=journal\nExecStart=/usr/bin/journalctl --follow --no-pager --quiet --lines=80 --unit=hoardarr-swamp.service --output=json --output-fields=MESSAGE,PRIORITY,_SYSTEMD_UNIT\n",
   );
-  if (g.identityAgent !== false) {
+  for (const [socket, command] of [["library", "adapter-call"], ["board-library", "board-call"]]) {
+    await Deno.writeTextFile(
+      join(path, "hoardarr-" + socket + ".socket"),
+      "[Unit]\nPartOf=hoardarr-swamp.service\n[Socket]\nListenStream=/run/hoardarr/" + socket +
+        ".sock\nAccept=yes\nSocketUser=" +
+        (socket === "library" ? (g.adapterUser ?? g.user) : g.user) +
+        "\nSocketMode=0600\nMaxConnections=4\n",
+    );
+    await Deno.writeTextFile(
+      join(path, "hoardarr-" + socket + "@.service"),
+      "[Unit]\nBindsTo=hoardarr-swamp.service\nAfter=hoardarr-egress-guard.service\n[Service]\n" +
+        common.replace("Restart=on-failure", "Restart=no") +
+        "StandardInput=socket\nStandardOutput=socket\nStandardError=journal\nExecStart=" + direct +
+        "/usr/local/bin/deno run --cached-only --allow-all /opt/hoardarr/cli/main.ts library " +
+        command + " --dir " + arg(repo) + "\n",
+    );
+  }
+  await Deno.writeTextFile(
+    join(path, "hoardarr-inbox.timer"),
+    "[Unit]\nPartOf=hoardarr-swamp.service\n[Timer]\nOnActiveSec=4s\nOnUnitInactiveSec=3s\nAccuracySec=1s\n",
+  );
+  await Deno.writeTextFile(
+    join(path, "hoardarr-inbox.service"),
+    "[Unit]\nPartOf=hoardarr-swamp.service\nRequisite=hoardarr-swamp.service\nAfter=hoardarr-swamp.service hoardarr-egress-guard.service\n[Service]\n" +
+      common.replace("Restart=on-failure", "Restart=no") +
+      "Type=oneshot\nStandardOutput=null\nExecStart=" + direct +
+      "/usr/local/bin/deno run --cached-only --allow-all /opt/hoardarr/cli/main.ts library tick --dir " +
+      arg(repo) + "\n",
+  );
+  if (g.identityAgent !== false || g.inboxAgent !== "external") {
     // DevVM enrolls Pi under the login account. The media runtime has a separate persistent HOME.
     const accounts = Deno.build.os === "linux" ? await Deno.readTextFile("/etc/passwd") : "";
     const login = accounts.split("\n").map((line) => line.split(":")).find((a) =>
@@ -331,16 +360,28 @@ export async function guestAssets(config: Config, repo: string, output?: string)
       ? "BindReadOnlyPaths=" +
         q("-" + login[5] + "/.pi/agent/auth.json") + ":/run/hoardarr-curator-auth.json\n"
       : "";
-    await Deno.writeTextFile(
-      join(path, "hoardarr-identity-agent.socket"),
-      `[Unit]\nDescription=Hoardarr identity curator\nPartOf=hoardarr-swamp.service\n[Socket]\nListenStream=/run/hoardarr/identity-agent.sock\nAccept=yes\nSocketUser=${g.user}\nSocketMode=0600\nMaxConnections=1\nTriggerLimitIntervalSec=1h\nTriggerLimitBurst=12\n`,
-    );
-    await Deno.writeTextFile(
-      join(path, "hoardarr-identity-agent@.service"),
-      `[Unit]\nDescription=Resolve a bounded batch of media identities\nRequires=hoardarr-egress-guard.service\nAfter=hoardarr-egress-guard.service\n[Service]\nSlice=hoardarragent.slice\nUser=${g.user}\nGroup=${g.gid}\nIPAddressDeny=any\nIPAddressAllow=192.168.5.2/32\nEnvironmentFile=-/etc/environment\nNoNewPrivileges=yes\nCapabilityBoundingSet=\nProtectSystem=strict\nProtectHome=tmpfs\n${credential}InaccessiblePaths=${
-        q("-" + g.projectRoot)
-      }\nPrivateTmp=yes\nPrivateDevices=yes\nProtectKernelTunables=yes\nProtectControlGroups=yes\nRestrictSUIDSGID=yes\nUMask=0077\nRuntimeMaxSec=90\nMemoryMax=768M\nTasksMax=64\nStandardInput=socket\nStandardOutput=socket\nStandardError=journal\nExecStart=/usr/bin/python3 -I /opt/hoardarr/deploy/devvm/pi/resolve.py\n`,
-    );
+    const agents = [
+      ...(g.identityAgent !== false ? ["identity-agent"] : []),
+      ...(g.inboxAgent !== "external" ? ["inbox-agent"] : []),
+    ];
+    for (const agent of agents) {
+      await Deno.writeTextFile(
+        join(path, "hoardarr-" + agent + ".socket"),
+        `[Unit]\nDescription=Hoardarr ${agent}\nPartOf=hoardarr-swamp.service\n[Socket]\nListenStream=/run/hoardarr/${agent}.sock\nAccept=yes\nSocketUser=${g.user}\nSocketMode=0600\nMaxConnections=1\n${
+          agent === "inbox-agent"
+            ? "TriggerLimitIntervalSec=0"
+            : "TriggerLimitIntervalSec=1h\nTriggerLimitBurst=12"
+        }\n`,
+      );
+      await Deno.writeTextFile(
+        join(path, "hoardarr-" + agent + "@.service"),
+        `[Unit]\nDescription=Hoardarr ${agent} inference\nRequires=hoardarr-egress-guard.service\nAfter=hoardarr-egress-guard.service\n[Service]\nSlice=hoardarragent.slice\nUser=${g.user}\nGroup=${g.gid}\nIPAddressDeny=any\nIPAddressAllow=192.168.5.2/32\nEnvironmentFile=-/etc/environment\nNoNewPrivileges=yes\nCapabilityBoundingSet=\nProtectSystem=strict\nProtectHome=tmpfs\n${credential}InaccessiblePaths=${
+          q("-" + g.projectRoot)
+        }\nPrivateTmp=yes\nPrivateDevices=yes\nProtectKernelTunables=yes\nProtectControlGroups=yes\nRestrictSUIDSGID=yes\nUMask=0077\nRuntimeMaxSec=90\nMemoryMax=768M\nTasksMax=64\nStandardInput=socket\nStandardOutput=socket\nStandardError=journal\nExecStart=/usr/bin/python3 -I /opt/hoardarr/deploy/devvm/pi/resolve.py${
+          agent === "inbox-agent" ? " inbox" : ""
+        }\n`,
+      );
+    }
   }
   // A socket-activated root helper supplies fresh redacted status. Applications get no VPN control.
   await Deno.writeTextFile(
@@ -374,9 +415,9 @@ export async function guestAssets(config: Config, repo: string, output?: string)
     // A failed initial downloader preflight must not cancel the control server's
     // start job. Each service retries its own protected VPN/storage preflight.
     const dependency = name === "hoardarr-swamp"
-      ? `Wants=${after} hoardarr-board.service${
-        g.identityAgent !== false ? " hoardarr-identity-agent.socket" : ""
-      }\n`
+      ? `Wants=${after} hoardarr-board.service hoardarr-library.socket hoardarr-board-library.socket hoardarr-inbox.timer${
+        g.inboxAgent !== "external" ? " hoardarr-inbox-agent.socket" : ""
+      }${g.identityAgent !== false ? " hoardarr-identity-agent.socket" : ""}\n`
       : `Requires=${after}\n`;
     const unit =
       `[Unit]\nDescription=${name}\n${dependency}Requires=hoardarr-vpn-status.socket hoardarr-egress-guard.service\nAfter=${after} hoardarr-vpn-status.socket hoardarr-egress-guard.service\nRequiresMountsFor=${

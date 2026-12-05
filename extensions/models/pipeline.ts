@@ -60,6 +60,7 @@ import { needsCandidateRefresh, ReleaseSwitch, SwitchPolicy } from "./_lib/switc
 import { switchReleases } from "./_lib/switch_pipeline.ts";
 import { MOVIE_REPLACEMENT_PENDING, MovieReplacement } from "./_lib/movie_catalog_definition.ts";
 const Globals = z.object({
+  installationId: z.uuid().optional(),
   switchPolicy: SwitchPolicy.prefault({}),
   stagingRoot: z.string().optional(),
   minFreeBytes: z.number().int().nonnegative().default(20 * 1024 ** 3),
@@ -383,7 +384,10 @@ async function ingestTracked(owner: string, ctx: Context) {
     (ctx.globalArgs.trackedShows ?? []).map((show) => trackedKey(show) + "-episodes"),
   );
   const saved = await ctx.readModelData("pipeline", "catalogIdentity");
-  const index = identityIndex(saved.map((r) => CatalogIdentity.parse(r.attributes)));
+  const index = identityIndex(
+    saved.map((r) => CatalogIdentity.parse(r.attributes)),
+    ctx.globalArgs.installationId,
+  );
   const existing = await rows(ctx, "episode");
   const planner = episodePlannerIndex(existing);
   const decisions = new Map(
@@ -969,6 +973,12 @@ export const model = {
       description: "Movie identities awaiting review",
       lifetime: "infinite",
       garbageCollection: 2,
+    },
+    deliveryReceipt: {
+      schema: z.object({ item: z.string(), receipt: ReceiptSchema, manifest: TransferSchema }),
+      description: "Verified publication and immutable file evidence",
+      lifetime: "infinite",
+      garbageCollection: 1,
     },
     catalogIdentity: {
       schema: CatalogIdentity,
@@ -1887,7 +1897,10 @@ export const model = {
       execute: async ({ owner }: z.infer<typeof Owned>, ctx: Context) => {
         await assertLease(ctx.repoDir, owner);
         const prior = await ctx.readModelData("pipeline", "catalogIdentity");
-        const index = identityIndex(prior.map((r) => CatalogIdentity.parse(r.attributes)));
+        const index = identityIndex(
+          prior.map((r) => CatalogIdentity.parse(r.attributes)),
+          ctx.globalArgs.installationId,
+        );
         function legacy(kind: "movie" | "series" | "episode", prefix: string, value: unknown) {
           const id = z.number().int().positive().parse(value);
           index.confirm(kind, prefix + id, { provider: "tmdb", value: String(id) });
@@ -2177,13 +2190,37 @@ export const model = {
         }
         if (!args.prepared.ready) return result(args.prepared.cleanup, null);
         const transfer = args.prepared.transfer!;
-        const receipt = ReceiptSchema.parse(
+        let receipt = ReceiptSchema.parse(
           args.records.find((r) => r.name.startsWith("receipt-"))?.attributes,
         );
         if (
           receipt.key !== transfer.key || receipt.manifestSha256 !== transfer.aggregateSha256 ||
           receipt.totalBytes !== transfer.totalBytes
         ) throw new Error("Receipt does not identify this payload");
+        // A replay after publication can finish the catalog transition from the same evidence.
+        const number = Array.isArray(row.previousDeliveries)
+          ? row.previousDeliveries.length + 1
+          : 1;
+        const deliveryKey = "delivery-" + args.item.key + "-" + number + "-" +
+          transfer.aggregateSha256;
+        const existing = (await ctx.readModelData("pipeline", "deliveryReceipt")).find((r) =>
+          r.name === deliveryKey
+        )?.attributes;
+        if (existing) {
+          const prior = ReceiptSchema.parse(existing.receipt);
+          if (
+            prior.destination !== receipt.destination || prior.key !== receipt.key ||
+            prior.manifestSha256 !== receipt.manifestSha256 ||
+            prior.totalBytes !== receipt.totalBytes
+          ) throw Error("Delivery receipt conflict");
+          receipt = prior;
+        } else {
+          await ctx.writeResource("deliveryReceipt", deliveryKey, {
+            item: args.item.key,
+            receipt,
+            manifest: transfer,
+          });
+        }
         await transition(ctx, args.item, {
           to: "transferred",
           localPath: transfer.stagingDir,

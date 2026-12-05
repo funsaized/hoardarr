@@ -1,3 +1,4 @@
+import { compareRecords, LibraryExport, validateExport } from "../models/_lib/library_inventory.ts";
 /** Reusable migration comparison; a report never authorizes mutation. */
 import { compareInventories, InventorySchema } from "../models/_lib/migration.ts";
 import { MappingSchema } from "../models/_lib/migration_actions.ts";
@@ -8,6 +9,23 @@ export const report = {
     "Compare preserved identities, catalog fields and delivery evidence without locators",
   execute: (context: { methodArgs?: Record<string, unknown> }) => {
     const args = context.methodArgs ?? {};
+    if (
+      LibraryExport.safeParse(args.before).success && LibraryExport.safeParse(args.after).success
+    ) {
+      const before = validateExport(args.before), after = validateExport(args.after);
+      const diff = compareRecords(before.records, after.records);
+      const result = {
+        ...diff,
+        passed: diff.passed && before.installation === after.installation,
+        records: before.records.length,
+      };
+      return {
+        json: result,
+        markdown: `Library comparison ${
+          result.passed ? "passed" : "failed"
+        }. Compared ${result.records} source records.`,
+      };
+    }
     const before = InventorySchema.safeParse(args.before),
       after = InventorySchema.safeParse(args.after);
     if (!before.success || !after.success) {

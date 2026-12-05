@@ -1,3 +1,17 @@
+import { checkedAnswer, CuratorCase, Verdict } from "./_lib/identity_resolution.ts";
+import {
+  Actor,
+  claimMessage,
+  Message,
+  MessageId,
+  MessageInput,
+  messageKey,
+  putMessage,
+  readMessage,
+  Reply,
+  replyMessage,
+  saveMessage,
+} from "./_lib/inbox.ts";
 import { episodeCatalogId } from "./_lib/catalog_identity.ts";
 /** Durable user intent; only the owned media workflow may ingest acquisition targets. */
 import { movieCatalogId } from "./_lib/catalog_identity.ts";
@@ -14,7 +28,9 @@ import {
 import { assertNativeCommissioned } from "./_lib/guest.ts";
 import { assertStorage, StorageSchema } from "./_lib/storage.ts";
 import {
+  continuingScope,
   fingerprint,
+  follows,
   IntentSchema,
   MovieTarget,
   RequestId,
@@ -82,6 +98,103 @@ async function writable<T>(ctx: Context, action: () => Promise<T>): Promise<T> {
       }),
   );
 }
+async function acceptResolved(args: z.infer<typeof Submit>, ctx: Context) {
+  if (!ctx.globalArgs.supported && !args.localId) {
+    throw new Error("Configured discovery provider does not support scoped requests");
+  }
+  if (!!args.localId === !!args.tmdbId) {
+    throw new Error("Select exactly one movie or provider identity");
+  }
+  const id = requestId(args.idempotencyKey);
+  const saved = await ctx.readResource(`request-${id}`);
+  if (saved) {
+    const prior = RequestSchema.parse(saved);
+    if (
+      args.localId
+        ? prior.intent.media.localId !== args.localId
+        : prior.intent.media.tmdbId !== args.tmdbId
+    ) throw new Error("Idempotency key already belongs to a different identity");
+    const repeated = IntentSchema.parse({
+      media: prior.intent.media,
+      selection: args.selection,
+      category: args.category,
+    });
+    if (prior.fingerprint !== fingerprint(repeated)) {
+      throw new Error("Idempotency key already belongs to a different request");
+    }
+    return { dataHandles: [await ctx.writeResource("request", `request-${id}`, prior)] };
+  }
+  const resolution = ResolutionSchema.parse(
+    await ctx.readResource(`resolution-${args.resolutionId}`),
+  );
+  const media = resolution.candidates.find((c) =>
+    args.localId ? c.localId === args.localId : c.tmdbId === args.tmdbId
+  );
+  if (!media) throw new Error("Selected identity was not in the resolved candidates");
+  const intent = IntentSchema.parse({
+    media,
+    selection: args.selection,
+    category: args.category,
+  });
+  const known = media.mediaKind === "movie"
+    ? (await ctx.readModelData(ctx.globalArgs.movies, "movie")).find(
+      ({ attributes }) => movieCatalogId(attributes) === movieCatalogId(media),
+    )?.attributes
+    : undefined;
+  if (
+    intent.selection.downloadAgain &&
+    (!known?.archivedAt || known.status !== "transferred")
+  ) {
+    throw new Error(
+      "Download again requires a previously archived movie. Use a normal request for this title.",
+    );
+  }
+  const acceptedAt = new Date().toISOString();
+  if (media.localId) {
+    if (known && known.localId !== media.localId) {
+      throw new Error("Catalog identity conflict");
+    }
+    const others = (await all(ctx)).map((r) => r.intent.media);
+    if (
+      others.some((m) =>
+        m.localId && m.localId !== media.localId &&
+        (m.catalogId === media.catalogId || (m.imdbId && m.imdbId === media.imdbId) ||
+          (m.year === media.year &&
+            canonicalTitle(m.title) === canonicalTitle(media.title)))
+      )
+    ) {
+      throw new Error(
+        "A matching request was accepted. Resolve again to select its local identity",
+      );
+    }
+  }
+  const target = (known || media.localId) && MovieTarget.parse({
+    mediaKind: "movie",
+    tmdbId: media.tmdbId,
+    ...(media.localId
+      ? { localId: media.localId, catalogId: media.catalogId, imdbId: media.imdbId }
+      : {}),
+    title: known?.title ?? media.title,
+    year: known?.year ?? media.year,
+    releaseDate: null,
+    overview: known?.overview ?? null,
+    discoveredAt: known?.discoveredAt ?? acceptedAt,
+  });
+  const request = RequestSchema.parse({
+    id,
+    fingerprint: fingerprint(intent),
+    intent,
+    text: args.text,
+    resolutionId: args.resolutionId,
+    acceptedAt,
+    targets: target ? [target] : null,
+    expandedAt: target ? acceptedAt : null,
+    ingestedAt: null,
+    error: null,
+    nextResolutionAt: null,
+  });
+  return { dataHandles: [await ctx.writeResource("request", `request-${id}`, request)] };
+}
 export const model = {
   type: "@funsaized/hoardarr/requests",
   version: "2026.11.18.1",
@@ -92,6 +205,11 @@ export const model = {
   }],
   globalArguments: Globals,
   resources: {
+    identitySuggestion: resource(
+      z.object({ actor: Actor, verdict: Verdict }),
+      "Adapter verdict bound to saved evidence",
+    ),
+    message: resource(Message, "Durable library message and scoped agent decision"),
     request: resource(RequestSchema, "Accepted user intent and its frozen membership"),
     resolution: resource(
       ResolutionSchema,
@@ -106,6 +224,141 @@ export const model = {
     result: resource(z.object({ count: z.number() }), "Request intake summary", "30d"),
   },
   methods: {
+    putMessage: {
+      description: "Save an owner message before acknowledging it",
+      arguments: z.object({ actor: Actor, input: MessageInput }),
+      execute: (args: { actor: string; input: z.infer<typeof MessageInput> }, ctx: Context) =>
+        writable(ctx, () => putMessage(ctx, args.actor, args.input)),
+    },
+    claimMessage: {
+      description: "Claim a pending inbox message for bounded interpretation",
+      arguments: z.object({ actor: Actor, id: MessageId.optional() }),
+      execute: (args: { actor: string; id?: string }, ctx: Context) =>
+        writable(ctx, () => claimMessage(ctx, args.actor, args.id)),
+    },
+    replyMessage: {
+      description: "Record one proposal or clarification under a live claim",
+      arguments: z.object({ actor: Actor, id: MessageId, token: z.uuid(), reply: Reply }),
+      execute: (
+        args: { actor: string; id: string; token: string; reply: z.infer<typeof Reply> },
+        ctx: Context,
+      ) => writable(ctx, () => replyMessage(ctx, args.actor, args.id, args.token, args.reply)),
+    },
+    acceptMessage: {
+      description: "Accept the saved candidate and link its durable request to the inbox message",
+      arguments: z.object({ id: MessageId }),
+      execute: (args: { id: string }, ctx: Context) =>
+        writable(ctx, async () => {
+          const m = await readMessage(ctx, args.id);
+          if (m.reply?.kind !== "request") throw Error("No acquisition proposal");
+          if (m.requestId) return await saveMessage(ctx, m);
+          const { defer, ...proposal } = m.reply.proposal;
+          const idempotencyKey = messageKey(m.id);
+          await acceptResolved({ ...proposal, idempotencyKey, text: m.input.text }, ctx);
+          return await saveMessage(ctx, {
+            ...m,
+            requestId: requestId(idempotencyKey),
+            dispatch: defer ? "deferred" : "pending",
+          });
+        }),
+    },
+    suggestIdentity: {
+      description: "Validate an external curator answer against the current revision",
+      arguments: z.object({ actor: Actor, verdict: Verdict }),
+      execute: (args: { actor: string; verdict: z.infer<typeof Verdict> }, ctx: Context) =>
+        writable(ctx, async () => {
+          const inbox = await ctx.readModelData("tracked-tv", "curatorInbox");
+          const cases = inbox.flatMap((r) => CuratorCase.array().parse(r.attributes.questions));
+          const q = cases.find((q) => q.revision === args.verdict.revision);
+          if (!q || !checkedAnswer(q, args.verdict)) {
+            throw Error("Identity evidence changed or verdict lacks support");
+          }
+          const key = "suggestion-" + q.revision, existing = await ctx.readResource(key);
+          if (existing && JSON.stringify(existing.verdict) !== JSON.stringify(args.verdict)) {
+            throw Error("Revision already answered");
+          }
+          return {
+            dataHandles: [await ctx.writeResource("identitySuggestion", key, existing ?? args)],
+          };
+        }),
+    },
+    stopFollowing: {
+      description: "End membership expansion and preserve already accepted targets",
+      arguments: z.object({ id: RequestId, revision: z.iso.datetime() }),
+      execute: (args: { id: string; revision: string }, ctx: Context) =>
+        writable(ctx, async () => {
+          const r = RequestSchema.parse(await ctx.readResource("request-" + args.id));
+          if (
+            !continuingScope(r.intent.selection.scope) ||
+            args.revision !== (r.expandedAt ?? r.acceptedAt)
+          ) throw Error("Follow changed. Read the request again");
+          if (r.endedAt) return { dataHandles: [] };
+          return {
+            dataHandles: [
+              await ctx.writeResource("request", "request-" + r.id, {
+                ...r,
+                endedAt: new Date().toISOString(),
+                targets: r.targets ?? [],
+                nextResolutionAt: null,
+              }),
+            ],
+          };
+        }),
+    },
+    delayMessage: {
+      description: "Keep a failed intake step eligible for a later retry",
+      arguments: z.object({ id: MessageId, token: z.uuid().optional() }),
+      execute: (args: { id: string; token?: string }, ctx: Context) =>
+        writable(ctx, async () => {
+          const m = await readMessage(ctx, args.id);
+          if (m.requestId || (args.token && (m.reply || m.claim?.token !== args.token))) {
+            return { dataHandles: [] };
+          }
+          const retries = (m.retries ?? 0) + 1;
+          return await saveMessage(ctx, {
+            ...m,
+            claim: args.token ? null : m.claim,
+            retries,
+            retryAt: new Date(
+              Date.now() + Math.min(3600, 60 * 2 ** Math.min(retries - 1, 6)) * 1000,
+            ).toISOString(),
+          });
+        }),
+    },
+    dispatchMessage: {
+      description: "Claim or finish one immediate execution attempt",
+      arguments: z.object({
+        id: MessageId,
+        from: z.enum(["pending", "started"]),
+        to: z.enum(["started", "served", "pending"]),
+        reason: z.string().max(300).optional(),
+      }),
+      execute: (
+        args: {
+          id: string;
+          from: "pending" | "started";
+          to: "started" | "served" | "pending";
+          reason?: string;
+        },
+        ctx: Context,
+      ) =>
+        writable(ctx, async () => {
+          const m = await readMessage(ctx, args.id);
+          if (!m.requestId || m.dispatch !== args.from) throw Error("Dispatch state changed");
+          if (args.from === "pending" ? args.to !== "started" : args.to === "started") {
+            throw Error("Invalid dispatch transition");
+          }
+          return await saveMessage(ctx, {
+            ...m,
+            dispatch: args.to,
+            dispatchAt: new Date().toISOString(),
+            dispatchReason: args.reason,
+            nextAttempt: args.to === "pending"
+              ? new Date(Date.now() + 60000).toISOString()
+              : undefined,
+          });
+        }),
+    },
     resolve: {
       description:
         "Resolve explicit media identity without adding anything to acquisition catalogs",
@@ -227,101 +480,7 @@ export const model = {
       arguments: Submit,
       execute: (args: z.infer<typeof Submit>, ctx: Context) =>
         writable(ctx, async () => {
-          if (!ctx.globalArgs.supported && !args.localId) {
-            throw new Error("Configured discovery provider does not support scoped requests");
-          }
-          if (!!args.localId === !!args.tmdbId) {
-            throw new Error("Select exactly one movie or provider identity");
-          }
-          const id = requestId(args.idempotencyKey);
-          const saved = await ctx.readResource(`request-${id}`);
-          if (saved) {
-            const prior = RequestSchema.parse(saved);
-            if (
-              args.localId
-                ? prior.intent.media.localId !== args.localId
-                : prior.intent.media.tmdbId !== args.tmdbId
-            ) throw new Error("Idempotency key already belongs to a different identity");
-            const repeated = IntentSchema.parse({
-              media: prior.intent.media,
-              selection: args.selection,
-              category: args.category,
-            });
-            if (prior.fingerprint !== fingerprint(repeated)) {
-              throw new Error("Idempotency key already belongs to a different request");
-            }
-            return { dataHandles: [await ctx.writeResource("request", `request-${id}`, prior)] };
-          }
-          const resolution = ResolutionSchema.parse(
-            await ctx.readResource(`resolution-${args.resolutionId}`),
-          );
-          const media = resolution.candidates.find((c) =>
-            args.localId ? c.localId === args.localId : c.tmdbId === args.tmdbId
-          );
-          if (!media) throw new Error("Selected identity was not in the resolved candidates");
-          const intent = IntentSchema.parse({
-            media,
-            selection: args.selection,
-            category: args.category,
-          });
-          const known = media.mediaKind === "movie"
-            ? (await ctx.readModelData(ctx.globalArgs.movies, "movie")).find(
-              ({ attributes }) => movieCatalogId(attributes) === movieCatalogId(media),
-            )?.attributes
-            : undefined;
-          if (
-            intent.selection.downloadAgain &&
-            (!known?.archivedAt || known.status !== "transferred")
-          ) {
-            throw new Error(
-              "Download again requires a previously archived movie. Use a normal request for this title.",
-            );
-          }
-          const acceptedAt = new Date().toISOString();
-          if (media.localId) {
-            if (known && known.localId !== media.localId) {
-              throw new Error("Catalog identity conflict");
-            }
-            const others = (await all(ctx)).map((r) => r.intent.media);
-            if (
-              others.some((m) =>
-                m.localId && m.localId !== media.localId &&
-                (m.catalogId === media.catalogId || (m.imdbId && m.imdbId === media.imdbId) ||
-                  (m.year === media.year &&
-                    canonicalTitle(m.title) === canonicalTitle(media.title)))
-              )
-            ) {
-              throw new Error(
-                "A matching request was accepted. Resolve again to select its local identity",
-              );
-            }
-          }
-          const target = (known || media.localId) && MovieTarget.parse({
-            mediaKind: "movie",
-            tmdbId: media.tmdbId,
-            ...(media.localId
-              ? { localId: media.localId, catalogId: media.catalogId, imdbId: media.imdbId }
-              : {}),
-            title: known?.title ?? media.title,
-            year: known?.year ?? media.year,
-            releaseDate: null,
-            overview: known?.overview ?? null,
-            discoveredAt: known?.discoveredAt ?? acceptedAt,
-          });
-          const request = RequestSchema.parse({
-            id,
-            fingerprint: fingerprint(intent),
-            intent,
-            text: args.text,
-            resolutionId: args.resolutionId,
-            acceptedAt,
-            targets: target ? [target] : null,
-            expandedAt: target ? acceptedAt : null,
-            ingestedAt: null,
-            error: null,
-            nextResolutionAt: null,
-          });
-          return { dataHandles: [await ctx.writeResource("request", `request-${id}`, request)] };
+          return await acceptResolved(args, ctx);
         }),
     },
     plan: {
@@ -335,7 +494,7 @@ export const model = {
         }
         const now = new Date().toISOString();
         const pending = requests.filter((r) =>
-          (!args.requestId || r.id === args.requestId) && r.targets === null &&
+          (!args.requestId || r.id === args.requestId) && (r.targets === null || follows(r)) &&
           (!r.nextResolutionAt || r.nextResolutionAt <= now)
         )
           .sort((a, b) => a.acceptedAt.localeCompare(b.acceptedAt) || a.id.localeCompare(b.id))
@@ -377,14 +536,20 @@ export const model = {
         );
         let count = 0;
         for (let request of await all(ctx)) {
-          if ((args.requestId && args.requestId !== request.id) || request.ingestedAt) continue;
-          if (request.targets === null) {
+          if (
+            (args.requestId && args.requestId !== request.id) ||
+            (request.ingestedAt && !follows(request))
+          ) continue;
+          const refresh = follows(request) &&
+            (!request.nextResolutionAt || request.nextResolutionAt <= new Date().toISOString());
+          if (request.targets === null || refresh) {
             const row = evidence.find((r) => r.name === `request-targets-${request.id}`);
             if (!row) continue;
             const result = TargetsResult.parse(row.attributes);
             if (result.requestId !== request.id || result.fingerprint !== request.fingerprint) {
               throw new Error("Request metadata identity differs");
             }
+            if (request.expandedAt && result.checkedAt <= request.expandedAt) continue;
             if (!result.ok) {
               if (request.nextResolutionAt && request.nextResolutionAt > result.checkedAt) continue;
               request = {
@@ -397,16 +562,35 @@ export const model = {
               await ctx.writeResource("request", `request-${request.id}`, request);
               continue;
             }
+            const accepted = validateTargets(request, result.targets, result.checkedAt);
+            const key = (t: typeof accepted[number]) =>
+              t.mediaKind === "episode" ? "episode-" + t.tmdbEpisodeId : targetKey(t);
+            const merged = new Map((request.targets ?? []).map((t) => [key(t), t]));
+            for (const t of accepted) if (!merged.has(key(t))) merged.set(key(t), t);
+            const selection = request.intent.selection;
+            const complete = selection.finalEpisode !== undefined &&
+              new Set(
+                  [...merged.values()].flatMap((t) =>
+                    t.mediaKind === "episode" ? [t.episodeNumber] : []
+                  ),
+                ).size === selection.finalEpisode;
+            const continues = follows(request) && !complete;
             request = {
               ...request,
-              targets: validateTargets(request, result.targets),
+              targets: [...merged.values()],
+              ingestedAt: null,
+              ...(complete ? { endedAt: result.checkedAt } : {}),
               expandedAt: result.checkedAt,
               error: null,
-              nextResolutionAt: null,
+              nextResolutionAt: continues
+                ? new Date(Date.parse(result.checkedAt) + ctx.globalArgs.retryHours * 3600000)
+                  .toISOString()
+                : null,
             };
             // Freeze membership before touching catalogs; interrupted ingestion replays this exact set.
             await ctx.writeResource("request", `request-${request.id}`, request);
           }
+          if (request.ingestedAt) continue;
           const targets = request.targets!.map((t) => {
             if (t.mediaKind !== "episode") return t;
             const catalogId = episodeAliases.get(t.tmdbEpisodeId);

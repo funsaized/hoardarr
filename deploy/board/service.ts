@@ -1,3 +1,5 @@
+import { chatSocket, ChatStreams } from "../../src/chat_stream.ts";
+import { socketCall } from "../../extensions/models/_lib/socket.ts";
 import { journalStream } from "./journal.ts";
 import { itemFeed, overview, runFeed } from "./feed.ts";
 import { reviewRows, trackedIncidents } from "./reviews.ts";
@@ -203,21 +205,25 @@ function searchDetails(attempt: Record<string, unknown> | undefined, rankedCount
     rankedCount,
   };
 }
-async function catalog() {
-  const result = await new Deno.Command("/usr/local/bin/swamp", {
-    args: [
-      "data",
-      "query",
-      catalogPredicate,
-      "--limit",
-      "50000",
-      "--select",
-      catalogProjection,
-      "--json",
-    ],
-    signal: AbortSignal.timeout(600000),
-    stderr: "null",
-  }).output();
+export async function catalog(repo?: string) {
+  const result = await new Deno.Command(
+    repo ? (Deno.env.get("HOARDARR_SWAMP") ?? "swamp") : "/usr/local/bin/swamp",
+    {
+      cwd: repo,
+      args: [
+        "data",
+        "query",
+        catalogPredicate,
+        "--limit",
+        "50000",
+        "--select",
+        catalogProjection,
+        "--json",
+      ],
+      signal: AbortSignal.timeout(600000),
+      stderr: "null",
+    },
+  ).output();
   if (!result.success) throw new Error("Catalog unavailable");
   const { results, limited } = JSON.parse(new TextDecoder().decode(result.stdout));
   if (limited || results.some((r: Record<string, unknown>) => !Object.keys(r).length)) {
@@ -349,6 +355,7 @@ async function catalog() {
         replacementRequestedAt: r.replacementRequestedAt,
         cleaned: r.localCleanedAt,
         year: r.year,
+        airDate: r.airDate,
         reason: r.error
           ? "Recorded error · inspect operator status"
           : rejectionSummary(r.noMatchReason),
@@ -546,6 +553,11 @@ if (import.meta.main) {
       if (journal) await save();
     }
   }
+  const chats = new ChatStreams();
+  const publishers = Deno.listen({ transport: "unix", path: chatSocket });
+  (async () => {
+    for await (const publisher of publishers) void chats.receive(publisher);
+  })();
   Deno.serve({ path: "/run/hoardarr-board/http.sock" }, async (req) => {
     const headers = {
       "Cache-Control": "no-store",
@@ -555,6 +567,64 @@ if (import.meta.main) {
     };
     const url = new URL(req.url);
     const route = url.pathname;
+    if (route.startsWith("/api/library/live/") && req.method === "GET") {
+      const match = /^\/api\/library\/live\/(msg-[a-f0-9]{64})(\/stream)?$/.exec(route);
+      if (!commandOrigin(req.headers, Deno.args[1]) || !match) {
+        return new Response(null, { status: 403, headers });
+      }
+      return match[2]
+        ? chats.subscribe(match[1], headers, req.signal)
+        : Response.json(chats.snapshot(match[1]), { headers });
+    }
+    if (route === "/api/library" && req.method === "POST") {
+      if (!localCommandRequest(req.headers, Deno.args[1])) {
+        return new Response(null, { status: 403, headers });
+      }
+      try {
+        if (!req.body) return new Response(null, { status: 400, headers });
+        const reader = req.body.getReader(), bytes = new Uint8Array(32768);
+        let size = 0;
+        try {
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            if (size + value.length > bytes.length) {
+              await reader.cancel();
+              return new Response(null, { status: 413, headers });
+            }
+            bytes.set(value, size);
+            size += value.length;
+          }
+        } finally {
+          reader.releaseLock();
+        }
+        let frame;
+        try {
+          frame = JSON.parse(new TextDecoder().decode(bytes.subarray(0, size)));
+        } catch {
+          return new Response(null, { status: 400, headers });
+        }
+        if (
+          !frame || frame.version !== 1 ||
+          ![
+            "messages.get",
+            "messages.list",
+            "messages.put",
+            "requests.get",
+            "library.find",
+            "history.find",
+            "cases.get",
+          ].includes(frame.op) || JSON.stringify(frame).length > 12000
+        ) return new Response(null, { status: 400, headers });
+        const value = await socketCall("/run/hoardarr/board-library.sock", frame);
+        return Response.json(value, { headers });
+      } catch {
+        return Response.json(
+          { error: "Library service unavailable. Your message can be retried." },
+          { status: 503, headers },
+        );
+      }
+    }
     if (route.startsWith("/api/operate/") && req.method === "POST") {
       const mode = route.slice("/api/operate/".length);
       if (!["preview", "discover", "run", "confirm", "resolve", "replace"].includes(mode)) {

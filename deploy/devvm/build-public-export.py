@@ -85,6 +85,11 @@ def main():
     imports = [*source.glob('cli/*.ts'), *source.glob('extensions/models/*.ts'), *source.glob('extensions/reports/*.ts')]
     run(['deno', 'cache', '--frozen', *[p for p in imports if not p.name.endswith('_test.ts')]], source)
     run(['deno', 'cache', '--no-lock', *[p for p in extensions.rglob('*.ts') if not p.name.endswith('_test.ts')]], work)
+    # Deno fetches its native esbuild executable on the first bundle, separately
+    # from the imported modules. The protected guest must be able to start offline.
+    probe = work / 'bundle-probe.ts'
+    probe.write_text('export const ready = true;\n')
+    run(['deno', 'bundle', '--no-config', '--no-lock', probe, '-o', work / 'bundle-probe.js'])
     # Only public code/dependencies/cache and checked OS packages enter this archive.
     # Never archive the work directory or the temporary Swamp repository wholesale.
     with tarfile.open(work / 'export.tar', 'w') as archive:

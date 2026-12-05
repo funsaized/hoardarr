@@ -41,6 +41,9 @@ include:
   - _lib/episode_identity.ts
   - _lib/tv_backlog.ts
   - _lib/tv_progress.ts
+  - _lib/library_inventory.ts
+  - _lib/library_generation.ts
+  - _lib/inbox.ts
   - _lib/requests.ts
   - _lib/metadata_retry.ts
   - _lib/switch_pipeline.ts

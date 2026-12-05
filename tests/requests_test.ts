@@ -720,3 +720,56 @@ Deno.test("request checks the original switches for each mutating command", () =
     ]
   ) validateRequestOptions(["request", ...args]);
 });
+
+Deno.test("a follow refreshes membership, ending it preserves the other owner's targets and a numbered finale closes", () =>
+  temporary(async (root) => {
+    const h = harness(root);
+    await h.submit("ongoing", "follow");
+    await h.submit("season-end", "through-finale", { season: 1, finalEpisode: 2 });
+    await h.run("coordinator", "acquire", { owner: h.owner });
+    await h.expand();
+    const ongoing = h.request("ongoing"), season = h.request("season-end");
+    assert(ongoing.targets?.length === 5 && !!ongoing.nextResolutionAt);
+    assert(season.targets?.length === 2 && !!season.endedAt && !season.nextResolutionAt);
+    await rejects(() =>
+      h.run("requests", "stopFollowing", { id: ongoing.id, revision: "2000-01-01T00:00:00.000Z" })
+    );
+    await h.run("requests", "stopFollowing", { id: ongoing.id, revision: ongoing.expandedAt });
+    assert(!!h.request("ongoing").endedAt && h.request("ongoing").targets?.length === 5);
+    assert(h.request("season-end").targets?.length === 2);
+  }));
+
+Deno.test("message retries survive a lost reply, expired claims and competing clarifications", () =>
+  temporary(async (root) => {
+    const h = harness(root);
+    const put = (key: string, text: string, parent?: string) =>
+      h.run("requests", "putMessage", { actor: "board", input: { key, text, parent } });
+    const first = await put("stable", "Season one");
+    const id = first.dataHandles[0].name;
+    assert((await put("stable", "Season one")).dataHandles[0].name === id);
+    await rejects(() => put("stable", "Season two"));
+    await h.run("requests", "claimMessage", { actor: "adapter", id });
+    const read = () => h.store("requests").get(id)!.attributes;
+    const firstClaim = read().claim as { token: string; until: string };
+    firstClaim.until = "2000-01-01T00:00:00.000Z";
+    const reply = { kind: "question", text: "Which series?", choices: ["Fixture series"] };
+    await rejects(() =>
+      h.run("requests", "replyMessage", { id, actor: "adapter", token: firstClaim.token, reply })
+    );
+    await h.run("requests", "claimMessage", { actor: "pi", id });
+    const token = (read().claim as { token: string }).token;
+    await h.run("requests", "replyMessage", { id, actor: "pi", token, reply });
+    await put("answer", "Fixture series", id);
+    read().answeredBy = null; // Interruption before the parent link was committed.
+    await rejects(() => put("competing", "Another series", id));
+    await put("answer", "Fixture series", id);
+    assert(typeof read().answeredBy === "string");
+    const continuation = {
+      key: "continue",
+      text: "When was it released?",
+      previous: read().answeredBy,
+    };
+    await h.run("requests", "putMessage", { actor: "board", input: continuation });
+    await h.run("requests", "putMessage", { actor: "board", input: continuation });
+    await rejects(() => h.run("requests", "putMessage", { actor: "other", input: continuation }));
+  }));
