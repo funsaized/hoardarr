@@ -1,13 +1,14 @@
 # Use your agent with Hoardarr
 
-Open **Home** on the native dashboard and send a request such as “Get Hoardarr Fixture Series,
-season 1 episode 2.” Home saves the original message and gives it a link you can reopen. If a title
-matches several releases, the agent can ask which one you meant. Reply in the same conversation to
-keep the earlier turns in context. Press Enter to send or Shift+Enter for a new line. Home displays
-Pi’s words as they arrive and shows when a title lookup starts.
+Open the terminal in **Night Shift** on the native dashboard and send a request such as “Get
+Hoardarr Fixture Series, season 1 episode 2.” Hoardarr saves the original message and gives it a
+link you can reopen. If a title matches several releases, the agent can ask which one you meant.
+Reply in the same conversation to keep the earlier turns in context. Press Enter to send or
+Shift+Enter for a new line. The terminal displays Pi’s words as they arrive and shows when a title
+lookup starts.
 
 Open **Transfers** to see what’s downloading, waiting or seeding. Each active download shows its
-progress and measured speed. Select a title for its transfer history. **Library** lists movies,
+progress and measured speed. Select a title for its transfer history. **Catalog** lists movies,
 series and episodes with a distinct icon and color for each. Filter by type or availability, then
 sort by title, release date or delivery date. **Reference** includes provider incidents, commands,
 workflow steps and imported record identifiers.
@@ -17,10 +18,15 @@ messages. Swamp resolves catalog identities, accepts requests and executes the m
 existing schedule reconciles downloads. A deferred request waits for a scheduled or manual run.
 Stopping the browser or the model leaves accepted work in the datastore.
 
+Open **Stats** to see received bytes, verified deliveries, active transfer minutes and current
+library coverage. Select a range or a delivery to inspect it. The terminal can answer questions
+about these readings. Select a catalog item to rename it, get a missing copy or preview a removal in
+the terminal. Confirm a removal against the verified file list.
+
 A private reverse proxy must pass same-origin `POST /api/library` for sending messages and reading
 conversations. Allow server-sent events on `GET /api/library/live/<message-id>/stream` for live
-replies. Set `guest.boardOrigin` to the dashboard’s HTTPS origin and keep the proxy on the private
-network.
+replies and on `GET /api/changes` for dashboard updates. Set `guest.boardOrigin` to the dashboard’s
+HTTPS origin and keep the proxy on the private network.
 
 ## Connect a harness
 

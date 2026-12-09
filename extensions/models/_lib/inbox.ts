@@ -3,6 +3,16 @@ import { createHash } from "node:crypto";
 import { ScopeSchema } from "./requests.ts";
 
 export const MessageId = z.string().regex(/^msg-[a-f0-9]{64}$/);
+export const StatsView = z.strictObject({
+  range: z.enum(["1h", "24h", "7d"]),
+  metric: z.enum(["summary", "bytes", "transfers", "activeMs", "coverage"]),
+});
+const RemovalPreview = z.strictObject({
+  id: z.uuid(),
+  files: z.number().int().positive(),
+  bytes: z.number().int().nonnegative(),
+  subject: z.string().regex(/^[mes]-[1-9]\d{0,15}$/),
+});
 export const Actor = z.string().regex(/^[a-zA-Z0-9._-]{1,80}$/);
 export const MessageInput = z.strictObject({
   key: z.string().min(1).max(200),
@@ -29,7 +39,12 @@ export const Reply = z.discriminatedUnion("kind", [
       20,
     ).optional(),
   }),
-  z.strictObject({ kind: z.literal("answer"), text: z.string().min(1).max(2000) }),
+  z.strictObject({
+    kind: z.literal("answer"),
+    text: z.string().min(1).max(2000),
+    stats: StatsView.optional(),
+    removal: RemovalPreview.optional(),
+  }),
 ]);
 export const Claim = z.strictObject({ actor: Actor, token: z.uuid(), until: z.iso.datetime() });
 export const Message = z.strictObject({

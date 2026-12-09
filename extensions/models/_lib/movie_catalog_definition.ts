@@ -13,7 +13,7 @@ import {
   rankEligible,
 } from "./policy.ts";
 
-const MODEL_VERSION = "2026.11.29.1";
+const MODEL_VERSION = "2026.12.09.2";
 const SPEC_MOVIE = "movie";
 const SPEC_PLAN = "plan";
 const PLAN_INSTANCE = "plan-current";
@@ -131,6 +131,8 @@ export const MovieReplacement = z.object({
 export const MOVIE_REPLACEMENT_PENDING = "release-replacement-pending";
 
 const MovieSchema = z.object({
+  archivedAt: z.iso.datetime().nullish(),
+  previousDeliveries: z.array(z.record(z.string(), z.unknown())).optional(),
   releaseEvidence: ReleaseEvidence.optional(),
   ...MovieIdentityFields,
   title: z.string().min(1).max(500),
@@ -998,8 +1000,12 @@ export const definition = {
     description: "Preserve release exclusions and support replacing archived deliveries",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }, {
-    toVersion: MODEL_VERSION,
+    toVersion: "2026.11.29.1",
     description: "Preserve release history when parking empty metadata transfers",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: MODEL_VERSION,
+    description: "Preserve archived deliveries on explicit copy requests",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: z.object({
@@ -1021,6 +1027,28 @@ export const definition = {
     },
   },
   methods: {
+    restoreCopies: {
+      description:
+        "Return exact archived deliveries to acquisition while preserving verified history.",
+      arguments: z.object({
+        copies: z.array(z.object({ id: z.number().int().positive(), archivedAt: z.iso.datetime() }))
+          .min(1).max(20000),
+      }),
+      execute: async (
+        { copies }: { copies: { id: number; archivedAt: string }[] },
+        context: Context,
+      ) => {
+        const dataHandles = [];
+        for (const copy of copies) {
+          const row = await loadMovie(context, copy.id);
+          if (!row || row.status !== "transferred" || row.archivedAt !== copy.archivedAt) continue;
+          const next = requeueArchived(row, new Date().toISOString());
+          dataHandles.push(await writeMovie(context, next));
+        }
+        return { dataHandles };
+      },
+    },
+
     linkReviewedTmdb: {
       description:
         "Link an operator-reviewed provider identity while retaining the original catalog key.",

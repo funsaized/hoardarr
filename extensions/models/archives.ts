@@ -66,7 +66,7 @@ async function writable<T>(ctx: Context, action: () => Promise<T>, requireIdle =
 }
 export const model = {
   type: "@funsaized/hoardarr/archives",
-  version: "2026.11.30.3",
+  version: "2026.12.09.2",
   upgrades: [{
     toVersion: "2026.11.27.2",
     description: "Preserve installed settings and existing archive requests",
@@ -78,6 +78,10 @@ export const model = {
   }, {
     toVersion: "2026.11.30.3",
     description: "Preserve installed settings while adding saved archive previews",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: "2026.12.09.2",
+    description: "Keep existing records and enable scoped library controls",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: Globals,

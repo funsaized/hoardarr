@@ -1,10 +1,13 @@
-import "./mesh.js";
+import { frontShelf, stock } from "./night-shift.js";
+import { statsView } from "./stats.js";
+import { libraryActions } from "./actions.js";
 import { commandGroups, stepDescriptions, workflowDescriptions } from "./reference.js";
 const $ = (id) => document.getElementById(id);
 const views = {
-  home: "Home",
+  home: "Library",
+  stats: "Stats",
   transfers: "Transfers",
-  library: "Library",
+  library: "Catalog",
   attention: "Attention",
   activity: "Activity",
   reference: "Reference",
@@ -172,6 +175,11 @@ function state() {
     kind: p.get("kind") || "all",
     filter: p.get("filter") || "all",
     parent: p.get("parent"),
+    range: p.get("range") || "24h",
+    metric: p.get("metric") || "bytes",
+    feature: p.get("feature"),
+    episode: p.get("ep"),
+    season: p.get("season"),
   };
 }
 function remember() {
@@ -264,13 +272,17 @@ function refreshRows() {
   byId = new Map(rows.map((r) => [r.id, r]));
   series = new Map(
     (snapshot.catalog.shows || []).map(
-      (s) => [groupId(s.id), { id: groupId(s.id), name: s.name, episodes: [] }],
+      (s) => [groupId(s.id), { ...s, id: groupId(s.id), name: s.name, episodes: [] }],
     ),
   );
   for (const c of cats) {
     if (c.review || !isEpisode(c)) continue;
     const id = groupId(c.showId);
-    if (!series.has(id)) series.set(id, { id, name: c.show || "Untitled series", episodes: [] });
+    if (!series.has(id)) {
+      series.set(id, { id, key: c.seriesKey, name: c.show || "Untitled series", episodes: [] });
+    }
+    series.get(id).key ||= c.seriesKey;
+    series.get(id).follows ||= c.follows;
     series.get(id).episodes.push(byId.get(String(c.id)));
   }
   for (const s of series.values()) {
@@ -432,9 +444,7 @@ function titlebar(title, n) {
 function nav(s) {
   draw(
     "views",
-    Object.entries(views).filter(([id]) =>
-      ["home", "transfers", "library", "reference"].includes(id)
-    ).map((
+    Object.entries(views).filter(([id]) => ["home", "stats", "activity"].includes(id)).map((
       [id, name],
     ) =>
       btn("view", [
@@ -445,6 +455,10 @@ function nav(s) {
         tag("span", "count", "Live"),
       ], { "data-id": id, "data-key": id, "aria-current": s.view === id ? "page" : null })
     ),
+    btn("commands", ["Commands", tag("kbd", "", "Ctrl K")], {
+      class: "commands-key",
+      "aria-haspopup": "dialog",
+    }),
   );
 }
 function transfers(s) {
@@ -510,23 +524,6 @@ function matchesStatus(r, f) {
 }
 const opts = (values, value) =>
   values.map(([id, name]) => el("option", { value: id, selected: id === value }, name));
-function mediaIcon(type) {
-  const paths = {
-    Movie: "M3 5h18v14H3z M7 5v14 M17 5v14 M3 9h4 M3 15h4 M17 9h4 M17 15h4",
-    Series: "M3 6h18v12H3z M8 21h8 M9 2l3 4 4-4",
-    Episode: "M4 6h14v13H4z M8 3h13v12 M9 10l5 3-5 3z",
-  };
-  return scopeElement("svg", {
-    viewBox: "0 0 24 24",
-    width: 22,
-    height: 22,
-    fill: "none",
-    stroke: "currentColor",
-    "stroke-width": 1.6,
-    "stroke-linejoin": "round",
-    "aria-hidden": "true",
-  }, scopeElement("path", { d: paths[type] }));
-}
 function library(s) {
   const q = s.q.trim().toLowerCase();
   const items = [];
@@ -669,7 +666,12 @@ function library(s) {
             "li",
             { "data-key": r.id },
             btn("item", [
-              tag("span", "library-kind", mediaIcon(type), tag("small", "", type)),
+              tag(
+                "span",
+                "library-kind",
+                tag("i", "catalog-thumb art-" + stock(r.seriesKey || r.key || r.id)),
+                tag("small", "", type),
+              ),
               tag("span", "rowtext", tag("b", "", name), detail && tag("small", "", detail)),
               r.episodes ? null : tag("small", "library-condition", condition(r)),
               tag("span", "arrow", "›"),
@@ -849,27 +851,38 @@ setInterval(() => {
   if (Date.now() - lastInbox > (streamedId ? 4000 : 12000)) void readInbox();
 }, 2000);
 function home() {
-  const selected = params().get("message"), subject = params().get("subject");
+  const selected = params().get("message"), subject = chatSubject(selected);
   const current = inboxRows.find((m) => m.id === selected);
   const decisions = review.filter((r) => issue(r) === "Needs your decision");
   if (canOperate() && Date.now() - lastInbox > 12000 && !inboxPending) void readInbox();
-  draw("tools", titlebar("Your library", ""));
+  draw("tools");
   const chat = el(
     "section",
     { class: "panel chat-panel", "data-key": "chat" },
     tag(
       "div",
       "panel-head",
-      tag("h2", "", "Library agent"),
+      tag(
+        "h2",
+        "terminal-heading",
+        el("span", { class: "terminal-mark", "aria-hidden": "true" }, "›_"),
+        "Terminal",
+      ),
       selected && btn("new-chat", "New chat", { class: "small" }),
     ),
     subject &&
       tag(
         "p",
         "",
-        byId.get(subject)?.title ?? catalogByKey.get(subject)?.title ?? "Selected library item",
+        byId.get(subject)?.title ?? catalogByKey.get(subject)?.title ??
+          [...series.values()].find((g) => g.key === subject)?.name ?? "Selected library item",
       ),
-    !selected && !sending && tag("p", "chat-intro", "What would you like to find?"),
+    !selected && !sending &&
+      tag(
+        "p",
+        "chat-intro",
+        subject ? "What would you like to change?" : "What belongs on your shelf?",
+      ),
     el("div", {
       id: "chat-log",
       class: "chat-log",
@@ -877,6 +890,12 @@ function home() {
       "aria-label": "Conversation",
       "aria-live": "off",
     }),
+    current?.reply?.stats && btn("open-stats-answer", "View chart ↗", {
+      "data-range": current.reply.stats.range,
+      "data-metric": current.reply.stats.metric,
+      class: "small",
+    }),
+    current?.reply?.removal && btn("saved-removal", "Review file removal…", { class: "small" }),
     current?.state === "question" &&
       current.reply?.choices?.map((c) => btn("inbox-choice", c, { "data-id": c, class: "small" })),
     requestReading?.id === current?.requestId && requestReading &&
@@ -894,16 +913,40 @@ function home() {
         maxlength: 4000,
         required: true,
         rows: 2,
-      }),
+      }, draftText(selected, subject)),
       el("button", { type: "submit", class: "primary", disabled: !!sending }, "Send"),
       el("output", { id: "send-result", role: "status" }, sendError || inboxError),
     ),
+    !selected &&
+      tag(
+        "div",
+        "prompt-examples",
+        ["What arrived?", "How many transfers finished in the last hour?"].map((q) =>
+          btn("suggest-command", q.startsWith("How") ? "Last hour’s stats" : q, { "data-id": q })
+        ),
+      ),
   );
   const children = new Set(inboxRows.map(preceding).filter(Boolean));
   const recent = inboxRows.filter((m) => !children.has(m.id)).slice(0, 12);
+  frontShelf({
+    el,
+    tag,
+    btn,
+    draw,
+    groups: series,
+    catalog: snapshot.catalog.rows,
+    delivered,
+    selected: state().feature,
+    episode: state().episode,
+    season: state().season,
+    owner: canOperate(),
+    actions: actions.controls,
+  });
+  if (state().id) return;
   draw(
-    "results",
+    "inspector",
     canOperate() && chat,
+    deliveryTimeline(3),
     recent.length > 0 && field(
       "Recent conversations",
       recent.map((m) =>
@@ -920,6 +963,26 @@ function home() {
   );
   syncThread();
 }
+function chatSubject(selected) {
+  return params().get("subject") || conversationFor(selected).findLast((m) => m.subject)?.subject;
+}
+function draftKey(selected, subject) {
+  return "nightshift.compose." + (selected || "") + "/" + (subject || "");
+}
+function draftText(selected, subject) {
+  try {
+    return sessionStorage.getItem(draftKey(selected, subject)) || "";
+  } catch {
+    return "";
+  }
+}
+document.addEventListener("input", ({ target }) => {
+  if (target.id !== "library-text") return;
+  const selected = params().get("message");
+  try {
+    sessionStorage.setItem(draftKey(selected, chatSubject(selected)), target.value);
+  } catch { /* The live textarea keeps the draft when storage is unavailable. */ }
+});
 document.addEventListener("keydown", (event) => {
   if (
     event.target.id === "library-text" && event.key === "Enter" && !event.shiftKey &&
@@ -942,12 +1005,13 @@ document.addEventListener("submit", async (event) => {
   const input = $("library-text"), text = input.value.trim();
   if (!text || !canOperate() || sending) return;
   const selected = params().get("message"), current = inboxRows.find((m) => m.id === selected);
+  const subject = chatSubject(selected);
   const payload = {
     text,
     ...(current?.actor === "board"
       ? current.state === "question" ? { parent: current.id } : { previous: current.id }
       : {}),
-    ...(params().get("subject") ? { subject: params().get("subject") } : {}),
+    ...(subject ? { subject } : {}),
   };
   const signature = JSON.stringify(payload),
     draft = JSON.parse(sessionStorage.getItem("library-draft") || "null");
@@ -961,9 +1025,13 @@ document.addEventListener("submit", async (event) => {
     inboxRows = [result, ...inboxRows.filter((m) => m.id !== result.id)];
     sessionStorage.removeItem("library-draft");
     sending = null;
-    if (state().view === "home" && params().get("message") === selected) {
+    sessionStorage.removeItem(draftKey(selected, subject));
+    if (
+      state().view === "home" && params().get("message") === selected &&
+      chatSubject(selected) === subject
+    ) {
       input.value = "";
-      navigate({ view: "home", message: result.id }, { reset: true });
+      navigate({ view: "home", message: result.id, subject });
       $("library-text")?.focus({ preventScroll: true });
     }
     lastInbox = Date.now();
@@ -1743,6 +1811,7 @@ function seriesContents(g, s) {
   return [
     tag("h2", "title", g.name),
     tag("p", "", g.episodes.length + " cataloged episodes"),
+    actions.controls(g, g, undefined, false),
     [...seasons].map(([season, eps]) =>
       el(
         "details",
@@ -1813,6 +1882,8 @@ function itemContents(r) {
       h.observedAt && !r.archived &&
         tag("small", "", "Last downloader check · " + when(h.observedAt)),
     ),
+    !r.review && r.key &&
+    actions.controls(r, isEpisode(r) ? series.get(groupId(r.showId)) : null, r.season, false),
     review.some((item) => item.id === r.id) && guidance(r),
     r.key && r.live && ["stall", "metadata-timeout"].includes(h.decision) && canOperate() &&
     resolutionButton("recheck", "Recheck transfer health", r),
@@ -2203,6 +2274,67 @@ function reference(s) {
   );
 }
 
+const actions = libraryActions({
+  el,
+  tag,
+  btn,
+  call: libraryCall,
+  updated: update,
+  owner: canOperate,
+  lookup: (id) =>
+    byId.get(id) || catalogByKey.get(id) || series.get(id) ||
+    [...series.values()].find((g) => g.key === id),
+});
+const stats = statsView({
+  navigate,
+  state,
+  byKey: (key) => catalogByKey.get(key),
+  byId: (id) => byId.get(id),
+  owner: canOperate,
+  requestCopy: (r) => actions.manage("get", r),
+  missing: () =>
+    rows.find((r) => r.key && !r.review && r.archived) ||
+    rows.find((r) => r.key && !r.review && !r.live && !r.delivered && !r.archived),
+  el,
+  tag,
+  draw,
+  btn,
+});
+const commandDialog = $("commands-dialog");
+function commands() {
+  if (commandDialog.open) return;
+  $("command-line").hidden = !canOperate();
+  draw(
+    "command-destinations",
+    Object.entries(views).map(([key, name]) => btn("command-view", name, { "data-id": key })),
+  );
+  commandDialog.showModal();
+  if (canOperate()) {
+    const current = $("library-text");
+    $("command-text").value = current?.value || "";
+    $("command-text").focus();
+  }
+}
+document.addEventListener("keydown", (e) => {
+  if (
+    (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" && !$("library-action").open &&
+    !dialog.open
+  ) {
+    e.preventDefault();
+    if (commandDialog.open) commandDialog.close();
+    else commands();
+  }
+});
+$("command-line").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const input = $("command-text"), q = input.value.trim();
+  if (!q || !canOperate() || sending) return;
+  commandDialog.close();
+  if (state().view !== "home" || !$("library-text")) navigate({ view: "home" }, { reset: true });
+  input.value = "";
+  $("library-text").value = q;
+  $("library-form").requestSubmit();
+});
 let listStamp;
 function render() {
   const s = state();
@@ -2218,6 +2350,17 @@ function render() {
     }
   }
   nav(s);
+  $("mobile-prompt").hidden = !canOperate() || !!s.id;
+  const showingStats = s.view === "stats";
+  workspace.hidden = showingStats;
+  document.querySelector(".skip-content").href = showingStats ? "#stats-heading" : "#workspace";
+  stats(s);
+  document.title = views[s.view] + " · Night Shift";
+  if (showingStats) {
+    inspectorReset();
+    if (snapshot) freshness();
+    return;
+  }
   if (s.view === "reference") {
     listStamp = null;
     inspectorReset();
@@ -2236,7 +2379,8 @@ function render() {
     ({ home, transfers, attention, library, activity }[s.view])(s);
   }
   listStamp = stamp;
-  inspector(s);
+  if (s.view === "home" && !s.id) inspectorReset();
+  else inspector(s);
   freshness();
   if (historyRestore && (!s.id || snapshot.catalog.observed)) {
     restore();
@@ -2265,6 +2409,36 @@ function freshness() {
   }
 }
 let updating;
+let changes, changeTimer;
+function scheduleReading() {
+  clearTimeout(changeTimer);
+  if (document.hidden) return;
+  changeTimer = setTimeout(async () => {
+    // A commit can arrive while an older snapshot is still in flight.
+    if (updating) await updating;
+    if (document.hidden) return;
+    document.dispatchEvent(new Event("nightshift:reading"));
+    await update();
+  }, 120);
+}
+function watchReadings() {
+  if (document.hidden) {
+    changes?.close();
+    changes = null;
+    clearTimeout(changeTimer);
+  } else if (!changes) {
+    changes = new EventSource("/api/changes");
+    changes.onopen = scheduleReading;
+    changes.onmessage = scheduleReading;
+  }
+}
+document.addEventListener("visibilitychange", watchReadings);
+window.addEventListener("pageshow", watchReadings);
+window.addEventListener("pagehide", () => {
+  clearTimeout(changeTimer);
+  changes?.close();
+  changes = null;
+});
 async function update() {
   clearTimeout(timer);
   if (updating) return updating;
@@ -2355,6 +2529,31 @@ document.addEventListener("click", async (event) => {
   if (!b) return;
   const a = b.dataset.action, id = b.dataset.id, s = state();
   switch (a) {
+    case "feature":
+      navigate({ feature: id, ep: null, season: null });
+      break;
+    case "feature-episode":
+      navigate({ ep: id });
+      break;
+    case "commands":
+      commands();
+      break;
+    case "command-view":
+      commandDialog.close();
+      navigate({ view: id }, { reset: true });
+      break;
+    case "saved-removal":
+      actions.savedRemoval(inboxRows.find((r) => r.id === params().get("message"))?.reply?.removal);
+      break;
+    case "open-stats-answer":
+      navigate({
+        view: "stats",
+        range: b.dataset.range,
+        metric: ["bytes", "activeMs", "transfers"].includes(b.dataset.metric)
+          ? b.dataset.metric
+          : "bytes",
+      }, { reset: true });
+      break;
     case "ref-tab":
       navigate({ kind: id, q: null, item: null });
       break;
@@ -2372,6 +2571,12 @@ document.addEventListener("click", async (event) => {
     case "ref-history":
       navigate({ view: "reference", ref: "history" }, { reset: true });
       break;
+    case "suggest-command":
+      if ($("library-text") && canOperate()) {
+        $("library-text").value = id;
+        $("library-form").requestSubmit();
+      }
+      break;
     case "inbox-choice":
       if ($("library-text")) {
         $("library-text").value = id;
@@ -2388,10 +2593,18 @@ document.addEventListener("click", async (event) => {
       navigate({ view: "home", message: id }, { reset: true });
       await readInbox();
       break;
-    case "ask-agent":
-      navigate({ view: "home", subject: id }, { reset: true });
+    case "ask-agent": {
+      const item = byId.get(id) || catalogByKey.get(id),
+        group = [...series.values()].find((g) => g.key === id || g.id === id);
+      navigate({
+        view: "home",
+        subject: id,
+        feature: group?.id || (item?.showId != null ? groupId(item.showId) : item?.id),
+        ep: item?.showId != null ? item.id : null,
+      }, { reset: true });
       $("library-text")?.focus();
       break;
+    }
     case "resolve-choice": {
       const r = byId.get(s.id);
       if (!r || !canOperate()) break;
@@ -2485,6 +2698,7 @@ document.addEventListener("change", (e) => {
     } catch { /* private storage */ }
     render();
   }
+  if (e.target.id === "shelf-season") navigate({ season: e.target.value, ep: null });
   if (e.target.id === "sort") navigate({ sort: e.target.value, page: null });
   if (e.target.id === "kind") navigate({ kind: e.target.value, page: null });
   if (e.target.id === "mode") {
@@ -2493,7 +2707,7 @@ document.addEventListener("change", (e) => {
   }
 });
 document.addEventListener("keydown", (e) => {
-  if (dialog.open) return;
+  if (dialog.open || commandDialog.open || $("library-action").open) return;
   if (hintAnchor && e.key === "Escape") {
     hideHint();
     e.preventDefault();
@@ -2529,6 +2743,21 @@ document.addEventListener("visibilitychange", () => {
   else update();
 });
 window.addEventListener("pagehide", remember);
+function openStatsFragment() {
+  if (!/^#stats(?:\?|$)/.test(location.hash)) return false;
+  const url = new URL(location.href), filters = new URLSearchParams(url.hash.split("?")[1]);
+  url.searchParams.set("view", "stats");
+  for (const key of ["range", "metric"]) {
+    if (filters.has(key)) url.searchParams.set(key, filters.get(key));
+  }
+  url.hash = "";
+  history.replaceState(history.state, "", url);
+  return true;
+}
+window.addEventListener("hashchange", () => {
+  if (openStatsFragment()) render();
+});
+openStatsFragment();
 historyRestore = Boolean(history.state);
 render();
 update();

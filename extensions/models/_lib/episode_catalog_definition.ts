@@ -15,7 +15,7 @@ import {
   rankEligible,
 } from "./policy.ts";
 
-const MODEL_VERSION = "2026.11.29.1";
+const MODEL_VERSION = "2026.12.09.2";
 const SPEC_EPISODE = "episode";
 const SPEC_PLAN = "plan";
 const PLAN_INSTANCE = "plan-current";
@@ -133,6 +133,9 @@ const ReconcileArgsSchema = z.object({
 const PlanArgsSchema = z.object({});
 
 const EpisodeSchema = z.object({
+  archivedAt: z.iso.datetime().nullish(),
+  previousDeliveries: z.array(z.record(z.string(), z.unknown())).optional(),
+  copyRequestedAt: z.iso.datetime().nullish(),
   ...EpisodeIdentityFields,
   showName: z.string().min(1).max(500),
   showYear: z.number().int().min(1800).max(3000).optional(),
@@ -1027,8 +1030,12 @@ export const definition = {
     description: "Retain verified catalog links and source numbering",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }, {
-    toVersion: MODEL_VERSION,
+    toVersion: "2026.11.29.1",
     description: "Preserve release history when parking empty metadata transfers",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: MODEL_VERSION,
+    description: "Preserve archived deliveries on explicit copy requests",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: GlobalArgumentsSchema,
@@ -1054,6 +1061,41 @@ export const definition = {
     },
   },
   methods: {
+    restoreCopies: {
+      description:
+        "Return exact archived deliveries to acquisition while preserving verified history.",
+      arguments: z.object({
+        copies: z.array(z.object({ id: z.number().int().positive(), archivedAt: z.iso.datetime() }))
+          .min(1).max(20000),
+      }),
+      execute: async (
+        { copies }: { copies: { id: number; archivedAt: string }[] },
+        context: Context,
+      ) => {
+        const dataHandles = [];
+        for (const copy of copies) {
+          const row = await loadEpisode(context, copy.id);
+          if (!row || row.status !== "transferred" || row.archivedAt !== copy.archivedAt) continue;
+          const { previousDeliveries = [], ...prior } = row;
+          if (!Array.isArray(previousDeliveries)) throw Error("Invalid episode delivery history");
+          const next = {
+            ...createEpisodeFromDiscovery(
+              DiscoveryRecordSchema.parse({
+                ...row,
+                discoveredAt: row.discoveredAt ?? new Date().toISOString(),
+              }),
+            ),
+            rejectedReleases: row.rejectedReleases,
+            previousDeliveries: [...previousDeliveries, prior],
+            copyRequestedAt: new Date().toISOString(),
+            ...(row.identityLinks ? { identityLinks: row.identityLinks } : {}),
+          };
+          dataHandles.push(await writeEpisode(context, next));
+        }
+        return { dataHandles };
+      },
+    },
+
     linkIdentities: {
       description:
         "Attach a batch of verified provider aliases without changing receipt, numbering or transfer state",

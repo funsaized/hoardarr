@@ -297,7 +297,9 @@ export async function guestAssets(config: Config, repo: string, output?: string)
       arg(
         "--allow-write=/run/hoardarr-board,/run/hoardarr/board-command.sock,/run/hoardarr/board-library.sock,/run/hoardarr/swamp-feed.sock," +
           join(g.projectRoot, "state/maintenance/board-history.json") + "," +
-          join(g.projectRoot, "state/maintenance/board-history.json.new"),
+          join(g.projectRoot, "state/maintenance/board-history.json.new") + "," +
+          join(g.projectRoot, "state/maintenance/board-history.json.transfers") + "," +
+          join(g.projectRoot, "state/maintenance/board-history.json.transfers.new"),
       )
     } --allow-net=127.0.0.1:9161,unix:/run/hoardarr-board/http.sock,unix:/run/hoardarr-board/chat.sock,unix:/run/hoardarr/board-command.sock,unix:/run/hoardarr/board-library.sock,unix:/run/hoardarr/swamp-feed.sock --allow-run=/usr/local/bin/swamp /opt/hoardarr/deploy/board/service.ts ${
       arg(join(g.projectRoot, "state/maintenance/board-history.json"))

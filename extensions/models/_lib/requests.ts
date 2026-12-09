@@ -1,4 +1,4 @@
-import { episodeCatalogId } from "./catalog_identity.ts";
+import { episodeCatalogId, EpisodeIdentityFields, hasEpisodeIdentity } from "./catalog_identity.ts";
 import { hasMovieIdentity, movieCatalogId, MovieIdentityFields } from "./catalog_identity.ts";
 /** Durable request contracts and deterministic progress/priority calculations. */
 import { z } from "npm:zod@4.5.1";
@@ -38,11 +38,11 @@ export const ScopeSchema = z.object({
     "through-finale",
   ]),
   finalEpisode: z.number().int().positive().max(10000).optional(),
-  season: z.number().int().positive().optional(),
+  season: z.number().int().nonnegative().optional(),
   episode: z.number().int().positive().optional(),
 }).strict().superRefine((value, ctx) => {
-  if (value.downloadAgain && value.scope !== "movie") {
-    ctx.addIssue({ code: "custom", message: "Download again requires movie scope" });
+  if (value.downloadAgain && !["movie", "series", "season", "episode"].includes(value.scope)) {
+    ctx.addIssue({ code: "custom", message: "Select a fixed scope for archived copies" });
   }
   if (value.finalEpisode !== undefined && value.scope !== "through-finale") {
     ctx.addIssue({ code: "custom", message: "An ending episode requires through-finale scope" });
@@ -79,18 +79,16 @@ export const MovieTarget = z.object({
 }).refine(hasMovieIdentity, "Media identity required");
 export const EpisodeTarget = z.object({
   mediaKind: z.literal("episode"),
-  catalogId: z.number().int().positive().optional(),
-  tmdbEpisodeId: z.number().int().positive(),
-  showTmdbId: z.number().int().positive(),
+  ...EpisodeIdentityFields,
   showName: z.string().min(1).max(500),
   showYear: z.number().int().optional(),
-  seasonNumber: z.number().int().positive(),
+  seasonNumber: z.number().int().nonnegative(),
   episodeNumber: z.number().int().positive(),
   episodeTitle: z.string().max(500).nullable(),
   airDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
   discoveredAt: z.iso.datetime(),
   category: z.enum(["tv", "anime"]),
-});
+}).refine(hasEpisodeIdentity);
 export const TargetSchema = z.discriminatedUnion("mediaKind", [MovieTarget, EpisodeTarget]);
 export type Target = z.infer<typeof TargetSchema>;
 export type Intent = z.infer<typeof IntentSchema>;
@@ -118,6 +116,11 @@ export const RequestSchema = ExpansionInput.extend({
   error: z.string().nullable(),
   nextResolutionAt: z.iso.datetime().nullable(),
   endedAt: z.iso.datetime().optional(),
+  copySelection: z.object({
+    subject: z.string(),
+    season: z.number().int().nonnegative().optional(),
+    deliveries: z.record(z.string(), z.iso.datetime()),
+  }).optional(),
 });
 export type MediaRequest = z.infer<typeof RequestSchema>;
 export const continuingScope = (scope: string) => scope === "follow" || scope === "through-finale";
@@ -161,7 +164,8 @@ export function validateTargets(
       }
     } else {
       if (
-        media.mediaKind !== "tv" || target.showTmdbId !== media.tmdbId ||
+        media.mediaKind !== "tv" || !media.tmdbId || !target.tmdbEpisodeId ||
+        target.showTmdbId !== media.tmdbId ||
         target.category !== category
       ) throw new Error("Episode series identity differs");
       if (selection.season !== undefined && selection.season !== target.seasonNumber) {

@@ -616,6 +616,55 @@ Deno.test("approved intake rejects busy owners and worker stops the batch on dri
     );
   }));
 
+Deno.test("catalog copy previews hold the whole series when a delivered episode awaits cleanup", () =>
+  temporary(async (root) => {
+    const f = await fixture(root), { queue, ctx } = await archiveQueue(root, f);
+    const ready = await f.add(1, 50), busy = await f.add(2, 50, "cleanup-pending");
+    const future = await f.add(3, 50, "wanted"), archived = await f.add(4, 50);
+    for (const episode of [ready, busy, future, archived]) episode.row.seasonNumber = 1;
+    archived.row.archivedAt = new Date().toISOString();
+    busy.row.localCleanedAt = null;
+    const saved = new Map<string, Row>();
+    const context = {
+      ...ctx,
+      writeResource: (_spec: string, name: string, value: Row) => {
+        saved.set(name, value);
+        return Promise.resolve({ name });
+      },
+    };
+    async function preview(subject: string) {
+      const owner = crypto.randomUUID();
+      await queue.methods.submit.execute(
+        queue.methods.submit.arguments.parse({
+          owner,
+          dryRun: true,
+          verify: true,
+          catalogSelection: { subject },
+        }),
+        context,
+      );
+      const snapshot = saved.get("archive-preview-" + owner)!;
+      return {
+        id: snapshot.previewId,
+        outcomes: (snapshot.items as Row[]).map((i) => [i.key, i.outcome]),
+      };
+    }
+    deepStrictEqual(await preview("s-50"), {
+      id: undefined,
+      outcomes: [["e-1", "would-archive"], ["e-2", "skipped"]],
+    });
+    deepStrictEqual(await preview("e-2"), { id: undefined, outcomes: [["e-2", "skipped"]] });
+    deepStrictEqual(await preview("e-4"), {
+      id: undefined,
+      outcomes: [["e-4", "already-archived"]],
+    });
+    busy.row.status = "transferred";
+    busy.row.localCleanedAt = new Date().toISOString();
+    const complete = await preview("s-50");
+    assert(typeof complete.id === "string");
+    deepStrictEqual(complete.outcomes, [["e-1", "would-archive"], ["e-2", "would-archive"]]);
+  }));
+
 Deno.test("saved previews bind exact episodes and confirmation retries to one request", () =>
   temporary(async (root) => {
     const f = await fixture(root), { queue, ctx, requests } = await archiveQueue(root, f);

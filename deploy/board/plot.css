@@ -1,0 +1,68 @@
+.ns-plot {
+  position: relative;
+  min-width: 0;
+  touch-action: pan-y;
+  color: var(--ink);
+  outline-offset: 4px;
+  cursor: crosshair;
+  -webkit-tap-highlight-color: transparent;
+}
+.ns-plot:focus-visible {
+  outline: 2px solid var(--hot);
+  border-radius: 3px;
+}
+.ns-plot svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+.ns-plot .tick-label {
+  font: 10.5px var(--mono,monospace);
+  fill: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.ns-plot .plot-rule {
+  stroke: var(--line);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+.ns-plot .plot-axis {
+  stroke: var(--rim);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+.ns-plot .plot-trace {
+  fill: none;
+  stroke: var(--hot);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.ns-plot .plot-bars {
+  fill: var(--hot);
+  fill-opacity: .86;
+}
+.ns-plot .plot-tip {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  max-width: calc(100% - 8px);
+  padding: 6px 10px;
+  border: 1px solid var(--rim);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 3px 12px var(--shadow);
+  font: 11px/1.4 var(--mono,monospace);
+  font-variant-numeric: tabular-nums;
+}
+.ns-plot .plot-tip strong,
+.ns-plot .plot-tip span {
+  display: block;
+}
+.ns-plot .plot-tip strong {
+  font: 600 15px/1.4 var(--sans,sans-serif);
+}
+.ns-plot .plot-tip span {
+  color: var(--muted);
+}

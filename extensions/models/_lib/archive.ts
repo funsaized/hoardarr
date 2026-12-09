@@ -1,3 +1,4 @@
+import { CopySelection } from "./collection.ts";
 import { episodeCatalogId, seriesCatalogId } from "./catalog_identity.ts";
 import { movieCatalogId } from "./catalog_identity.ts";
 /** User-directed local removal. Export is the operator's responsibility. */
@@ -36,6 +37,7 @@ export const Approval = z.strictObject({
   files: z.array(VerifiedFile).min(1),
 });
 export const SubmitArgs = Selector.extend({
+  catalogSelection: CopySelection.optional(),
   verify: z.boolean().optional(),
   approval: Approval.optional(),
   episodeRange: z.object({
@@ -46,7 +48,10 @@ export const SubmitArgs = Selector.extend({
   }).refine((r) => r.last >= r.first).optional(),
 }).refine(
   (a) =>
-    a.episodeRange
+    a.catalogSelection
+      ? !!a.verify && a.dryRun && !a.all && !a.showIds.length && !a.movieIds.length &&
+        !a.approval && !a.episodeRange
+      : a.episodeRange
       ? !!a.verify && a.dryRun && !a.all && !a.showIds.length && !a.approval
       : a.approval
       ? !a.all && !a.movieIds.length && !a.showIds.length && !a.dryRun && !a.verify
@@ -131,6 +136,20 @@ function select(data: Data, args: z.infer<typeof SubmitArgs>) {
     if (!episodes.some((r) => seriesCatalogId(r) === id)) throw new Error(`Unknown show ID: ${id}`);
   }
   const keys = new Set(args.approval?.files.map((f) => f.key));
+  if (args.catalogSelection) {
+    const { subject, season } = args.catalogSelection;
+    if (subject.startsWith("s-")) {
+      for (const r of episodes) {
+        if (
+          subject === "s-" + seriesCatalogId(r) &&
+          (season === undefined || r.seasonNumber === season) && !r.archivedAt &&
+          (r.transferredAt || r.status === "transferred" || r.status === "cleanup-pending")
+        ) keys.add("e-" + episodeCatalogId(r));
+      }
+    } else {
+      keys.add(subject);
+    }
+  }
   if (args.episodeRange) {
     const { series, season, first, last } = args.episodeRange;
     const numbers = new Set<number>();

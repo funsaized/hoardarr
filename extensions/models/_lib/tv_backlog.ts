@@ -5,6 +5,7 @@ export type EpisodeWork = {
   showTmdbId?: number;
   catalogId?: number;
   seriesCatalogId?: number;
+  copyRequestedAt?: string;
   airDate: string | null;
   seasonNumber: number;
   episodeNumber: number;
@@ -35,6 +36,7 @@ export function prioritizeEpisodes<T extends EpisodeWork>(
   const recentSince = new Date(now.getTime() - 7 * 86400000).toISOString().slice(0, 10);
   const due = episodes.filter((e) =>
     !state[String(episodeCatalogId(e))] ||
+    (e.copyRequestedAt ?? "") > state[String(episodeCatalogId(e))].searchedAt ||
     state[String(episodeCatalogId(e))].nextSearchAt <= now.toISOString()
   );
   const served = new Map<number, string>(

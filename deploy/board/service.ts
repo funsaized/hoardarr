@@ -1,11 +1,13 @@
+import { boardChanges } from "./changes.ts";
 import { chatSocket, ChatStreams } from "../../src/chat_stream.ts";
 import { socketCall } from "../../extensions/models/_lib/socket.ts";
 import { journalStream } from "./journal.ts";
 import { itemFeed, overview, runFeed } from "./feed.ts";
 import { reviewRows, trackedIncidents } from "./reviews.ts";
+import { byteCount, libraryStats, TransferMeter, validRange } from "./stats.ts";
 // The browser only sees these projections. Provider responses can include private locators.
 export const catalogPredicate =
-  '(modelName == "requests" && specName == "request" && attributes.intent.selection.scope == "movie" && attributes.targets != null && size(attributes.targets) == 1) || (modelName == "movie-catalog" && specName == "movie") || (modelName == "episode-catalog" && specName in ["episode", "showList"]) || (modelName == "pipeline" && specName in ["archive","operatorDecision","transferObservation", "catalogIdentity", "searchState", "releaseSwitch", "episodeReview", "identityReview"] && (!("resolved" in attributes) || !attributes.resolved)) || (modelName == "pipeline" && specName == "feedReview" && attributes.state in ["pending","deferred"]) || (modelName == "tracked-tv" && (specName in ["episodeList","seriesDecision"] || (specName == "refreshStatus" && attributes.state != "ready")))';
+  '(modelName == "requests" && specName == "displayLabel") || (modelName == "requests" && specName == "request" && attributes.intent.selection.scope in ["follow","through-finale"] && (!("endedAt" in attributes) || attributes.endedAt == null)) || (modelName == "requests" && specName == "request" && attributes.intent.selection.scope == "movie" && attributes.targets != null && size(attributes.targets) == 1) || (modelName == "movie-catalog" && specName == "movie") || (modelName == "episode-catalog" && specName in ["episode", "showList"]) || (modelName == "pipeline" && specName in ["archive","operatorDecision","transferObservation", "catalogIdentity", "searchState", "releaseSwitch", "episodeReview", "identityReview"] && (!("resolved" in attributes) || !attributes.resolved)) || (modelName == "pipeline" && specName == "feedReview" && attributes.state in ["pending","deferred"]) || (modelName == "tracked-tv" && (specName in ["episodeList","seriesDecision"] || (specName == "refreshStatus" && attributes.state != "ready")))';
 const catalogFields = [
   "catalogId",
   "localId",
@@ -27,12 +29,15 @@ const catalogFields = [
   "title",
   "status",
   "transferredAt",
+  "bytes",
   "year",
   "airDate",
   "localCleanedAt",
   "replacementRequestedAt",
 ];
 export const catalogProjection =
+  'specName == "displayLabel" ? {"labelKey":attributes.subject, "label":attributes.name} : ' +
+  'specName == "request" && attributes.intent.selection.scope in ["follow","through-finale"] ? {"followId":attributes.id,"series":"tmdbId" in attributes.intent.media ? attributes.intent.media.tmdbId : attributes.intent.media.catalogId,"revision":attributes.expandedAt != null ? attributes.expandedAt : attributes.acceptedAt} : ' +
   'specName == "request" ? {"requestId": attributes.id, "movieId": "catalogId" in attributes.targets[0] ? attributes.targets[0].catalogId : attributes.targets[0].tmdbId} : ' +
   'specName == "operatorDecision" ? {"operatorDecision": attributes} : ' +
   'specName == "seriesDecision" ? {"decisionKey": name, "revision": attributes.revision} : ' +
@@ -54,7 +59,7 @@ export const catalogProjection =
   '{"tmdbId": show.tmdbId, "name": show.name})} : {' +
   catalogFields.map((field) => `"${field}": "${field}" in attributes ? attributes.${field} : null`)
     .concat(
-      '"previousDeliveries": "previousDeliveries" in attributes && attributes.previousDeliveries != null ? attributes.previousDeliveries.filter(d, "transferredAt" in d && d.transferredAt != null).map(d, {"at": d.transferredAt, "removedAt": "archivedAt" in d ? d.archivedAt : null}) : []',
+      '"previousDeliveries": "previousDeliveries" in attributes && attributes.previousDeliveries != null ? attributes.previousDeliveries.filter(d, "transferredAt" in d && d.transferredAt != null).map(d, {"at": d.transferredAt, "removedAt": "archivedAt" in d ? d.archivedAt : null, "bytes": "bytes" in d ? d.bytes : null}) : []',
       '"rejections": "rejectedReleases" in attributes && attributes.rejectedReleases != null ? attributes.rejectedReleases.map(d, {"at": d.rejectedAt, "hash": d.infoHash, "reason": "reason" in d ? d.reason : null}) : []',
       '"error": "error" in attributes && attributes.error != null && attributes.error != ""',
       '"rankedCount": size("rankedReleases" in attributes ? attributes.rankedReleases : [])',
@@ -69,6 +74,8 @@ type Transfer = {
   speed?: number;
   peers?: number;
   uploaded?: number;
+  downloadedBytes?: number;
+  totalBytes?: number;
   recovery?: "pending" | "starting" | "isolated";
 };
 type Saved = {
@@ -123,8 +130,12 @@ export function transfers(
       rank: ranks.get(row.id),
       uploaded: row.uploaded,
       seed: seeds.includes(row),
-      bytes: matches ? snapshot.downloadedBytes : undefined,
-      total: snapshot?.totalBytes,
+      bytes: byteCount(row.downloadedBytes)
+        ? row.downloadedBytes
+        : matches
+        ? snapshot.downloadedBytes
+        : undefined,
+      total: byteCount(row.totalBytes) ? row.totalBytes : snapshot?.totalBytes,
       eta: row.speed && snapshot?.totalBytes && matches
         ? Math.max(0, (snapshot.totalBytes - snapshot.downloadedBytes) / row.speed)
         : undefined,
@@ -132,13 +143,14 @@ export function transfers(
   }
   return [...rows.values()];
 }
-async function live() {
+async function live(meter: TransferMeter) {
   const response = await fetch("http://127.0.0.1:9161/downloads", {
     signal: AbortSignal.timeout(4000),
     redirect: "error",
   });
   if (!response.ok) throw new Error("Torlink unavailable");
-  const { downloads, seeds, recoveryBlock } = await response.json();
+  const { downloads, seeds, recoveryBlock, telemetrySession } = await response.json();
+  meter.observe(Date.now(), telemetrySession, downloads, seeds);
   let saved: Saved[] = [];
   if (downloads.length) {
     try {
@@ -233,10 +245,23 @@ export async function catalog(repo?: string) {
   for (const row of results) {
     if (row.catalogKey) identities.set(row.catalogKey, row.localId);
   }
+  const labels = new Map<string, string>();
+  const followBySeries = new Map<number, { id: string; revision: string }[]>();
+  for (const r of results) {
+    if (r.labelKey) labels.set(r.labelKey, r.label);
+    if (r.followId) {
+      const list = followBySeries.get(r.series) ?? [];
+      list.push({ id: r.followId, revision: r.revision });
+      followBySeries.set(r.series, list);
+    }
+  }
   const configured = results.find((row: { shows?: unknown[] }) => Array.isArray(row.shows));
   const shows = (configured?.shows ?? []).map((s: { tmdbId: number; name: string }) => ({
     id: identities.get("s-" + s.tmdbId) ?? s.tmdbId,
-    name: s.name,
+    key: "s-" + s.tmdbId,
+    name: labels.get("s-" + s.tmdbId) ?? s.name,
+    providerName: s.name,
+    follows: followBySeries.get(s.tmdbId) ?? [],
   }));
   const observations = new Map<string, Record<string, unknown>>();
   for (const row of results) {
@@ -282,7 +307,8 @@ export async function catalog(repo?: string) {
     rows: [
       ...reviewRows(results),
       ...results.filter((r: Record<string, unknown>) =>
-        !r.operatorDecision && !r.decisionKey && !r.trackedList && !r.switchKey && !r.reviewKey &&
+        !r.labelKey && !r.followId && !r.operatorDecision && !r.decisionKey && !r.trackedList &&
+        !r.switchKey && !r.reviewKey &&
         !r.requestId && !r.archiveKey && !r.searchAttempts &&
         !r.shows && !r.observationKey && !r.catalogKey
       ).map((
@@ -336,15 +362,22 @@ export async function catalog(repo?: string) {
           >,
         )
           .map((link) => ({ provider: link.provider, actor: link.actor, reason: link.reason })),
-        show: r.showName,
+        seriesKey: r.showName ? "s-" + (r.seriesCatalogId ?? r.showTmdbId) : undefined,
+        providerName: r.showName ?? r.title,
+        follows: r.showName
+          ? followBySeries.get(Number(r.showTmdbId ?? r.seriesCatalogId)) ?? []
+          : undefined,
+        show: r.showName
+          ? labels.get("s-" + (r.seriesCatalogId ?? r.showTmdbId)) ?? r.showName
+          : r.showName,
         season: r.seasonNumber,
         episode: r.episodeNumber,
-        episodeTitle: r.episodeTitle,
+        episodeTitle: labels.get("e-" + (r.catalogId ?? r.tmdbEpisodeId)) ?? r.episodeTitle,
         title: r.showName
-          ? `${r.showName} · S${String(r.seasonNumber).padStart(2, "0")}E${
-            String(r.episodeNumber).padStart(2, "0")
-          }`
-          : r.title,
+          ? `${labels.get("s-" + (r.seriesCatalogId ?? r.showTmdbId)) ?? r.showName} · S${
+            String(r.seasonNumber).padStart(2, "0")
+          }E${String(r.episodeNumber).padStart(2, "0")}`
+          : labels.get("m-" + (r.catalogId ?? r.tmdbId)) ?? r.title,
         state: r.status,
         delivered: r.transferredAt,
         deliveries: deliveryEvents(
@@ -366,17 +399,30 @@ export async function catalog(repo?: string) {
 // Keep a delivery's identity when a replacement moves it into the historical list.
 export function deliveryEvents(key: string, r: Record<string, unknown>) {
   const records = Array.isArray(r.previousDeliveries) ? [...r.previousDeliveries] : [];
-  records.push({ at: r.transferredAt, removedAt: r.archivedAt });
-  const events = new Map<string, { id: string; at: string; removedAt?: string }>();
+  records.push({ at: r.transferredAt, removedAt: r.archivedAt, bytes: r.bytes });
+  const events = new Map<
+    string,
+    { id: string; at: string; removedAt?: string; bytes: number | null }
+  >();
   for (const receipt of records) {
     if (typeof receipt?.at !== "string" || !Number.isFinite(Date.parse(receipt.at))) continue;
     const at = new Date(receipt.at).toISOString();
     const id = key + "@" + at;
-    events.set(id, { id, at, removedAt: receipt.removedAt ?? events.get(id)?.removedAt });
+    events.set(id, {
+      id,
+      at,
+      removedAt: receipt.removedAt ?? events.get(id)?.removedAt,
+      bytes: byteCount(receipt.bytes) ? receipt.bytes : events.get(id)?.bytes ?? null,
+    });
   }
   return [...events.values()];
 }
-export function cache<T>(load: () => Promise<T>, interval: (value: T) => number) {
+export function cache<T>(
+  load: () => Promise<T>,
+  interval: (value: T) => number,
+  changed?: (value: T, previous: T | undefined) => void,
+) {
+  let generation = 0;
   let data: T | undefined,
     observed: number | null = null,
     revision: string | null = null,
@@ -385,19 +431,27 @@ export function cache<T>(load: () => Promise<T>, interval: (value: T) => number)
     pending: Promise<void> | undefined;
   const read = async (waitForReading = true) => {
     if (Date.now() >= next && !pending) {
+      const startedAtGeneration = generation;
       pending = Promise.resolve().then(async () => {
         try {
           const value = await load();
+          if (generation !== startedAtGeneration) return;
+          const previous = data;
           data = value;
           revision = crypto.randomUUID();
           observed = Date.now();
           stale = false;
           next = observed + interval(value);
+          changed?.(value, previous);
         } catch {
           stale = true;
           next = Date.now() + 15000;
         } finally {
           pending = undefined;
+          if (generation !== startedAtGeneration) {
+            next = 0;
+            void read();
+          }
         }
       });
     }
@@ -406,6 +460,7 @@ export function cache<T>(load: () => Promise<T>, interval: (value: T) => number)
   };
   return Object.assign(read, {
     invalidate() {
+      generation++;
       next = 0;
     },
   });
@@ -443,11 +498,51 @@ export function localCommandRequest(headers: Headers, configured?: string) {
 }
 if (import.meta.main) {
   const stream = journalStream();
-  const readLive = cache(
-    live,
-    (rows) => rows.some((r) => ["queued", "downloading"].includes(r.state)) ? 15000 : 60000,
+  const journal = Deno.args[0];
+  let meter = new TransferMeter(journal ? journal + ".transfers" : undefined);
+  try {
+    await meter.restore();
+  } catch {
+    // Preserve a damaged checkpoint for recovery; the board can still measure this session.
+    console.error("Could not restore transfer readings; collecting in memory");
+    meter = new TransferMeter();
+  }
+  const changes = boardChanges();
+  const readCatalog = cache(
+    catalog,
+    () => changes.watching ? 20000 : 60000,
+    () => changes.publish("catalog"),
   );
-  const readCatalog = cache(catalog, () => 60000);
+  const readLive = cache(
+    () => live(meter),
+    (rows) => rows.some((r) => ["queued", "downloading"].includes(r.state)) ? 4000 : 14000,
+    (rows, previous) => {
+      const states = (items: typeof rows) =>
+        items.map((r) => r.id + "=" + r.state).sort().join("|");
+      if (previous && states(rows) !== states(previous)) readCatalog.invalidate();
+      changes.publish("live");
+    },
+  );
+  // Collect intervals while the dashboard is closed. Browser and background reads share the cache.
+  const sample = () => {
+    void readLive();
+    if (changes.watching) void readCatalog();
+  };
+  sample();
+  setInterval(sample, 5000);
+  let flushing = false;
+  setInterval(async () => {
+    if (flushing) return;
+    flushing = true;
+    try {
+      await meter.save();
+    } catch {
+      console.error("Could not persist transfer readings");
+    } finally {
+      flushing = false;
+    }
+  }, 60000);
+
   const assets = new Map<string, { body: Uint8Array<ArrayBuffer>; type: string }>();
   for (
     const [route, file, type] of [
@@ -459,6 +554,18 @@ if (import.meta.main) {
       ],
       ["/operations.json", "operations.json", "application/json"],
       ["/reference.js", "reference.js", "text/javascript"],
+      ...["appearance.js", "night-shift.js", "actions.js", "stats.js", "night-shift-chart.js"].map((
+        file,
+      ) => ["/" + file, file, "text/javascript"]),
+      ...["night-shift.css", "stats.css", "plot.css"].map((file) => ["/" + file, file, "text/css"]),
+      ...["atlas", "orbit", "signal", "violet"].map((name) => {
+        const file = "stock/" + name + ".webp";
+        return ["/" + file, file, "image/webp"];
+      }),
+      ...["instrument-serif-italic", "barlow-condensed-semibold"].map((name) => {
+        const file = "stock/fonts/" + name + ".woff2";
+        return ["/" + file, file, "font/woff2"];
+      }),
       ["/mesh.js", "mesh.js", "text/javascript"],
       ["/favicon.svg", "favicon.svg", "image/svg+xml"],
       ["/board.css", "board.css", "text/css"],
@@ -477,7 +584,6 @@ if (import.meta.main) {
     subjectLabel?: string;
   };
   type Plan = { observed: string; acquisitions: string[]; deliveries: string[] };
-  const journal = Deno.args[0];
   let history: Run[] = [], preview: Plan | null = null;
   let pendingSave = Promise.resolve();
   function save() {
@@ -607,16 +713,28 @@ if (import.meta.main) {
         if (
           !frame || frame.version !== 1 ||
           ![
+            "titles.resolve",
+            "titles.request",
+            "library.rename",
+            "copies.request",
+            "copies.preview",
+            "copies.remove",
+            "follows.stop",
             "messages.get",
             "messages.list",
             "messages.put",
             "requests.get",
             "library.find",
+            "library.stats",
             "history.find",
             "cases.get",
           ].includes(frame.op) || JSON.stringify(frame).length > 12000
         ) return new Response(null, { status: 400, headers });
         const value = await socketCall("/run/hoardarr/board-library.sock", frame);
+        if (
+          ["library.rename", "copies.request", "copies.remove", "titles.request", "follows.stop"]
+            .includes(frame.op)
+        ) readCatalog.invalidate();
         return Response.json(value, { headers });
       } catch {
         return Response.json(
@@ -712,6 +830,24 @@ if (import.meta.main) {
       return Response.json(operation, { status: 202, headers });
     }
     if (req.method !== "GET") return new Response(null, { status: 405, headers });
+    if (route === "/api/stats") {
+      const range = url.searchParams.get("range") ?? "24h";
+      if (!validRange(range)) return new Response(null, { status: 400, headers });
+      const [liveReading, catalogReading] = await Promise.all([readLive(), readCatalog(false)]);
+      const stats = libraryStats(
+        range,
+        meter,
+        "rows" in catalogReading.rows ? catalogReading.rows.rows : null,
+        liveReading.rows,
+        catalogReading.stale,
+        liveReading.stale,
+      );
+      if (url.searchParams.get("summary") === "1") {
+        const { buckets: _b, active: _a, recent: _r, ...summary } = stats;
+        return Response.json(summary, { headers });
+      }
+      return Response.json(stats, { headers });
+    }
     if (route === "/api/reference/workflows") {
       try {
         return new Response(await Deno.readTextFile("assets/native/workflow-reference.json"), {
@@ -721,6 +857,7 @@ if (import.meta.main) {
         return new Response(null, { status: 503, headers });
       }
     }
+    if (route === "/api/changes") return changes.stream(headers);
     if (route === "/api/feed/stream") return stream(headers);
     if (route === "/api/feed") {
       const item = url.searchParams.get("item"), run = url.searchParams.get("run");

@@ -3,25 +3,102 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <meta name="theme-color" content="#141023">
+    <meta name="theme-color" content="#19171c">
     <title>Night Shift · Hoardarr</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/board.css">
+    <link rel="preload" href="/stock/fonts/instrument-serif-italic.woff2" as="font"
+      type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/night-shift.css">
+    <link rel="stylesheet" href="/stats.css">
+    <link rel="stylesheet" href="/plot.css">
+    <script src="/appearance.js"></script>
     <script type="module" src="/board.js"></script>
   </head>
   <body>
-    <canvas id="mesh" aria-hidden="true"></canvas>
-    <header><a href="?" aria-label="Hoardarr home"><span class="vault-mark" aria-hidden="true"><i></i></span>Hoardarr</a><div id="health" role="status">Connecting…</div></header>
+    <a class="skip-content" href="#workspace">Skip to content</a>
+    <header class="mast">
+      <a class="brand" href="/"
+        aria-label="Hoardarr library"><span class="vault-mark" aria-hidden="true"><i></i></span>hoardarr<span>.</span></a>
+      <span class="edition">Night Shift</span>
+      <nav id="views" aria-label="Workspace"></nav>
+      <div class="appearance" role="group"
+        aria-label="Appearance"><button data-theme-choice="night">Night</button><button data-theme-choice="print">Print</button></div>
+      <div id="health" role="status">Connecting…</div>
+    </header>
     <main>
-      <div class="horizon">
-        <h1>Night <em>Shift</em></h1>
-        <div class="stars"></div>
-        <div class="sun"></div>
-        <div class="ridge"></div>
-        <div class="road"></div>
+      <div id="stats" class="stats-page" hidden aria-labelledby="stats-heading">
+        <div class="stats-header">
+          <div>
+            <h1 id="stats-heading" tabindex="-1">Library stats</h1>
+            <p id="stats-window" class="stats-window"></p>
+          </div>
+          <div class="range-picker" role="group" aria-label="Statistics time range">
+            <button data-range="1h" aria-label="Last hour" aria-pressed="false">1H</button>
+            <button data-range="24h" aria-label="Last 24 hours" aria-pressed="true">24H</button>
+            <button data-range="7d" aria-label="Last 7 days" aria-pressed="false">7D</button>
+          </div>
+        </div>
+        <div class="stats-reply" id="stats-reply" hidden>
+          <small id="stats-reply-time"></small>
+          <p id="stats-reply-text"></p>
+        </div>
+        <div class="stats-layout">
+          <div class="stats-primary">
+            <section class="history-panel stats-panel" aria-labelledby="history-heading">
+              <div
+                class="stats-section-heading"><h2 id="history-heading">Transfer history</h2><span class="stats-status" id="stats-status"></span></div>
+              <div class="history-metrics" role="group" aria-label="Chart metric">
+                <button type="button" data-metric="bytes"
+                  aria-pressed="true"><span>Data received</span><strong id="received-value"></strong></button>
+                <button type="button" data-metric="transfers"
+                  aria-pressed="false"><span>Verified transfers</span><strong id="transfers-value"></strong></button>
+                <button type="button" data-metric="activeMs"
+                  aria-pressed="false"><span id="time-label">Transfer time</span><strong id="time-value"></strong></button>
+              </div>
+              <div id="history-chart"></div>
+              <p id="unmeasured-time" class="stats-empty"
+                hidden>These transfers have no recorded duration.</p>
+              <p id="metric-description" class="metric-description"></p>
+            </section>
+            <section class="stats-panel delivery-panel" aria-labelledby="receipts-heading">
+              <div
+                class="stats-section-heading"><h2 id="receipts-heading">Verified deliveries</h2><span id="receipts-tally"></span></div>
+              <div class="receipt-labels"
+                aria-hidden="true"><span>Title</span><span>Received</span><span>Duration</span><span>Verified</span><span></span></div>
+              <div id="stats-deliveries"></div>
+              <button type="button" id="more-deliveries" hidden>Show more deliveries</button>
+            </section>
+          </div>
+          <div class="stats-side">
+            <section class="stats-panel spotlight" aria-labelledby="spotlight-heading">
+              <div class="spotlight-jacket" id="spotlight-art">
+                <div class="spotlight-contents">
+                  <h2 id="spotlight-heading">Latest delivery</h2>
+                  <h3 id="spotlight-title"></h3>
+                  <p id="spotlight-sub"></p>
+                </div>
+                <button id="open-featured" aria-label="Open featured title in library"
+                  title="Open in library">↗</button>
+              </div>
+              <div id="stats-queue"></div>
+              <div class="stats-request"
+                id="stats-request"><div><small>Missing copy</small><span id="request-target"></span></div><button type="button" id="request-copy">Get copy <span aria-hidden="true">↓</span></button></div>
+            </section>
+            <section class="stats-panel coverage-panel" aria-labelledby="coverage-heading">
+              <div
+                class="stats-section-heading"><h2 id="coverage-heading">Library coverage</h2><span class="now-label">Now</span></div>
+              <strong id="coverage-value" class="coverage-value"></strong>
+              <div class="coverage-track" aria-hidden="true"><i id="coverage-fill"></i></div>
+              <p id="coverage-detail"></p>
+              <p id="on-disk-size"></p>
+            </section>
+          </div>
+        </div>
+        <p
+          class="stats-footnote" id="stats-footnote">Times shown in your local time.</p>
       </div>
-      <nav id="views" aria-label="Main navigation"></nav>
-      <div id="workspace">
+      <div id="workspace" tabindex="-1">
         <div id="listing">
           <div id="tools"></div>
           <div id="results"></div>
@@ -39,6 +116,19 @@
         <button class="small" autofocus>Cancel</button>
         <button class="primary" type="button" id="apply-decision"></button>
       </form>
+    </dialog>
+    <button id="mobile-prompt" type="button" data-action="commands" hidden>›_ Terminal</button>
+    <dialog id="commands-dialog" aria-labelledby="commands-title">
+      <div
+        class="dialog-top"><h2 id="commands-title">Commands</h2><button type="button" data-close-modal aria-label="Close commands">×</button></div>
+      <form id="command-line"
+        hidden><label for="command-text">Ask your library</label><div class="prompt-line"><span aria-hidden="true">›</span><input id="command-text" maxlength="4000" autocomplete="off" required placeholder="What would you like to do?"><button type="submit" aria-label="Send command">↵</button></div></form>
+      <nav id="command-destinations" aria-label="Destinations"></nav>
+    </dialog>
+    <dialog id="library-action" aria-labelledby="action-title">
+      <div
+        class="dialog-top"><h2 id="action-title"></h2><button type="button" data-close-modal aria-label="Close action">×</button></div>
+      <div id="action-body"></div>
     </dialog>
     <div class="sr" id="announce" role="status"></div>
   </body>

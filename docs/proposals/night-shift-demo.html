@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#151619">
+    <title>Night Shift · Hoardarr</title>
+    <link rel="icon" href="../../deploy/board/favicon.svg" type="image/svg+xml">
+    <script>
+    try {
+      if (localStorage.getItem("nightshift.appearance") === "print") {
+        document.documentElement.dataset.theme = "print";
+      }
+    } catch { /* The default appearance also works without local storage. */ }
+    </script>
+    <link rel="preload" href="../../deploy/board/stock/fonts/instrument-serif-italic.woff2"
+      as="font"
+      type="font/woff2" crossorigin>
+    <link rel="preload" href="../../deploy/board/stock/fonts/barlow-condensed-semibold.woff2"
+      as="font"
+      type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="night-shift.css">
+    <link rel="stylesheet" href="night-shift-stats.css">
+    <link rel="stylesheet" href="../../deploy/board/plot.css">
+    <script src="night-shift-shell.js" defer></script>
+    <script src="night-shift-motion.js" defer></script>
+    <script src="night-shift-signal.js" defer></script>
+    <script src="night-shift.js" defer></script>
+    <script src="../../deploy/board/night-shift-chart.js" defer></script>
+    <script src="night-shift-stats.js" defer></script>
+  </head>
+  <body>
+    <a href="#feature-title" class="skip">Skip to content</a>
+    <header class="mast">
+      <div class="mast-inner">
+        <a class="brand" href="#library"
+          aria-label="Hoardarr library"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>hoardarr<span class="brand-dot">.</span></a>
+        <span class="edition">Night Shift</span>
+        <nav
+          aria-label="Workspace"><a href="#library" data-view="library">Library</a><a href="#stats" data-view="stats">Stats</a><a href="#activity-section" data-view="activity">Activity</a><button type="button" data-menu>Commands <kbd>⌘/Ctrl K</kbd></button></nav>
+        <div class="appearance" role="group" aria-label="Appearance">
+          <button type="button" data-appearance="night"
+            aria-pressed="true"><i aria-hidden="true"></i>Night</button>
+          <button type="button" data-appearance="print"
+            aria-pressed="false"><i aria-hidden="true"></i>Print</button>
+        </div>
+        <span class="demo-label"><i></i>Demo library</span>
+      </div>
+    </header>
+    <main id="library" class="workspace">
+      <div class="left-column">
+        <section class="feature" id="feature" data-art="signal" aria-labelledby="feature-title">
+          <div class="feature-image" aria-hidden="true">
+            <div class="optical-plate"><i></i></div>
+          </div>
+          <div class="feature-nav" role="group" aria-label="Browse collection titles">
+            <span id="title-position" aria-hidden="true">01 / 04</span>
+            <button type="button" data-step="-1"
+              aria-label="Previous title"><i aria-hidden="true"></i></button>
+            <button type="button" data-step="1"
+              aria-label="Next title"><i aria-hidden="true"></i></button>
+          </div>
+          <div class="feature-content">
+            <span class="feature-meta" id="feature-meta">Series · Season 01</span>
+            <h1 id="feature-title" tabindex="-1">Signal House</h1>
+            <p id="feature-genre">Coastal mystery</p>
+            <span class="feature-holdings" id="feature-holdings">7 of 8 on disk</span>
+          </div>
+          <div id="signal-instrument"></div>
+        </section>
+        <section id="detail" aria-label="Selected title controls"></section>
+        <section class="collection" id="collection" aria-labelledby="collection-title">
+          <div class="section-line">
+            <h2
+              id="collection-title">Your collection<span class="inline-count" id="shelf-count">4</span></h2>
+            <button class="add-button" type="button"
+              id="add-title"><b aria-hidden="true">＋</b> Add movie</button>
+          </div>
+          <div class="shelf-tools">
+            <div id="filters" class="filters" role="group"
+              aria-label="Filter titles"><button type="button" data-filter="all" aria-pressed="true">All titles</button><button type="button" data-filter="series">Series</button><button type="button" data-filter="movies">Movies</button></div>
+            <label
+              class="search-label"><i class="glass" aria-hidden="true"></i><input type="search" id="search" placeholder="Find a title…" aria-label="Find a title"></label>
+          </div>
+          <div id="shelf" class="shelf"></div>
+        </section>
+      </div>
+      <aside class="console" id="console" aria-label="Agent terminal">
+        <div
+          class="console-head"><span class="terminal-icon" aria-hidden="true">›<i></i></span><h2>Terminal</h2><button class="key-button" type="button" data-menu aria-label="Open command menu">⌘</button></div>
+        <div class="conversation">
+          <div id="reply" class="transcript" role="log" aria-label="Terminal history"
+            aria-live="off"></div>
+        </div>
+        <div class="input-area">
+          <div id="terminal-composer">
+            <div
+              class="scope-line"><span class="scope-glyph" aria-hidden="true">⌖</span><span id="prompt-context">Signal House / E08</span></div>
+            <form id="command-form">
+              <span aria-hidden="true" class="input-chevron">›</span>
+              <input id="prompt" type="text" aria-label="Library command" autocomplete="off"
+                placeholder="Tell your library what to do…">
+              <button type="submit" aria-label="Send command" title="Send command">↵</button>
+            </form>
+          </div>
+          <div
+            class="quick-actions"><button type="button" data-command="what arrived?">What arrived?</button><button type="button" id="batch-follow" data-command="Get the missing episodes and follow this series">Fill gaps + follow</button><button type="button" data-menu>All commands <span aria-hidden="true">↗</span></button></div>
+        </div>
+        <section id="activity-section" class="activity-section" aria-labelledby="activity-title">
+          <div
+            class="section-line"><h2 id="activity-title">Activity</h2><button type="button" class="arrivals-link" data-command="What arrived?" aria-label="Ask what arrived today"><b id="arrivals-count">2</b> arrivals today ↗</button><span class="sr-only" id="feed-count">3</span></div>
+          <div id="activity"></div>
+        </section>
+      </aside>
+    </main>
+    <main id="stats" class="stats-page" hidden aria-labelledby="stats-heading">
+      <header class="stats-header">
+        <div>
+          <h1 id="stats-heading" tabindex="-1">Library stats</h1>
+          <p id="stats-window" class="stats-window"></p>
+        </div>
+        <div class="range-picker" role="group" aria-label="Statistics time range">
+          <button data-range="1h" aria-label="Last hour" aria-pressed="false">1H</button>
+          <button data-range="24h" aria-label="Last 24 hours" aria-pressed="true">24H</button>
+          <button data-range="7d" aria-label="Last 7 days" aria-pressed="false">7D</button>
+        </div>
+      </header>
+      <div class="stats-reply" id="stats-reply" hidden>
+        <small id="stats-reply-time"></small>
+        <p id="stats-reply-text"></p>
+      </div>
+      <div class="stats-layout">
+        <div class="stats-primary">
+          <section class="history-panel stats-panel" aria-labelledby="history-heading">
+            <div
+              class="stats-section-heading"><h2 id="history-heading">Transfer history</h2><span class="stats-status" id="stats-status"></span></div>
+            <div class="history-metrics" role="group" aria-label="Chart metric">
+              <button type="button" data-metric="bytes"
+                aria-pressed="true"><span>Data received</span><strong id="received-value"></strong></button>
+              <button type="button" data-metric="transfers"
+                aria-pressed="false"><span>Verified transfers</span><strong id="transfers-value"></strong></button>
+              <button type="button" data-metric="activeMs"
+                aria-pressed="false"><span id="time-label">Transfer time</span><strong id="time-value"></strong></button>
+            </div>
+            <div id="history-chart"></div>
+            <p id="unmeasured-time" class="stats-empty"
+              hidden>These transfers have no recorded duration.</p>
+            <p id="metric-description" class="metric-description"></p>
+          </section>
+          <section class="stats-panel delivery-panel" aria-labelledby="receipts-heading">
+            <div
+              class="stats-section-heading"><h2 id="receipts-heading">Verified deliveries</h2><span id="receipts-tally"></span></div>
+            <div class="receipt-labels"
+              aria-hidden="true"><span>Title</span><span>Received</span><span>Transfer time</span><span>Verified</span><span></span></div>
+            <div id="stats-deliveries"></div>
+            <button type="button" id="more-deliveries" hidden>Show more deliveries</button>
+          </section>
+        </div>
+        <div class="stats-side">
+          <section class="stats-panel spotlight" aria-labelledby="spotlight-heading">
+            <div class="spotlight-jacket" id="spotlight-art">
+              <div class="spotlight-contents">
+                <h2 id="spotlight-heading">Latest delivery</h2>
+                <h3 id="spotlight-title"></h3>
+                <p id="spotlight-sub"></p>
+              </div>
+              <button id="open-featured" aria-label="Open featured title in library"
+                title="Open in library">↗</button>
+            </div>
+            <div id="stats-queue"></div>
+            <div class="stats-request"
+              id="stats-request"><div><small>Missing copy</small><span id="request-target"></span></div><button type="button" id="request-copy">Get copy <span aria-hidden="true">↓</span></button></div>
+          </section>
+          <section class="stats-panel coverage-panel" aria-labelledby="coverage-heading">
+            <div
+              class="stats-section-heading"><h2 id="coverage-heading">Library coverage</h2><span class="now-label">Now</span></div>
+            <strong id="coverage-value" class="coverage-value"></strong>
+            <div class="coverage-track" aria-hidden="true"><i id="coverage-fill"></i></div>
+            <p id="coverage-detail"></p>
+            <p id="on-disk-size"></p>
+          </section>
+        </div>
+      </div>
+      <p
+        class="stats-footnote">Demo history and simulated transfers · Times shown in your local time.</p>
+    </main>
+    <button type="button" id="mobile-terminal">›_ Terminal</button>
+    <div id="receipt-status" class="sr-only" role="status"></div>
+    <dialog id="palette" aria-labelledby="palette-title">
+      <div
+        class="dialog-head"><h2 id="palette-title">Commands</h2><button type="button" data-close aria-label="Close commands">×</button></div>
+      <div id="palette-input"></div>
+      <div id="palette-items"></div>
+    </dialog>
+    <dialog id="movie-dialog" aria-labelledby="add-heading">
+      <div
+        class="dialog-head"><h2 id="add-heading">Add a movie</h2><button type="button" data-close aria-label="Close add movie">×</button></div>
+      <form
+        id="movie-form"><label for="movie-name">Movie title</label><input id="movie-name" type="text" required maxlength="100" placeholder="Enter a title" autocomplete="off"><button type="submit" class="action-primary">Add to collection</button></form>
+    </dialog>
+  </body>
+</html>

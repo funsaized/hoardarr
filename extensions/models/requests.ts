@@ -1,11 +1,14 @@
+import { collectionRows, copyRequest, CopySelection, Label, Rename } from "./_lib/collection.ts";
 import { checkedAnswer, CuratorCase, Verdict } from "./_lib/identity_resolution.ts";
 import {
   Actor,
   claimMessage,
   Message,
   MessageId,
+  messageId,
   MessageInput,
   messageKey,
+  Proposal,
   putMessage,
   readMessage,
   Reply,
@@ -195,16 +198,58 @@ async function acceptResolved(args: z.infer<typeof Submit>, ctx: Context) {
   });
   return { dataHandles: [await ctx.writeResource("request", `request-${id}`, request)] };
 }
+const CopyCommand = z.object({ actor: Actor, key: z.uuid(), selection: CopySelection });
+const TitleCommand = z.object({
+  actor: Actor,
+  key: z.uuid(),
+  text: z.string().trim().min(1).max(4000),
+  proposal: Proposal,
+});
+async function acceptedTurn(
+  ctx: Context,
+  actor: string,
+  key: string,
+  id: string,
+  text: string,
+  subject?: string,
+) {
+  const mid = messageId(actor, key);
+  const prior = await ctx.readResource(mid);
+  if (prior) {
+    const msg = Message.parse(prior);
+    if (msg.requestId !== id || msg.input.text !== text) throw Error("Command key already used");
+    return await saveMessage(ctx, msg);
+  }
+  return await saveMessage(
+    ctx,
+    Message.parse({
+      id: mid,
+      actor,
+      input: { text, key, subject },
+      createdAt: new Date().toISOString(),
+      requestId: id,
+      reply: { kind: "answer", text: "Request accepted." },
+      claim: null,
+      answeredBy: null,
+      dispatch: "pending",
+    }),
+  );
+}
 export const model = {
   type: "@funsaized/hoardarr/requests",
-  version: "2026.11.18.1",
+  version: "2026.12.09.2",
   upgrades: [{
     toVersion: "2026.11.18.1",
     description: "Retain accepted requests",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: "2026.12.09.2",
+    description: "Keep existing records and enable scoped library controls",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: Globals,
   resources: {
+    displayLabel: resource(Label, "Owner display name for a stable catalog subject"),
     identitySuggestion: resource(
       z.object({ actor: Actor, verdict: Verdict }),
       "Adapter verdict bound to saved evidence",
@@ -224,6 +269,75 @@ export const model = {
     result: resource(z.object({ count: z.number() }), "Request intake summary", "30d"),
   },
   methods: {
+    renameSubject: {
+      description: "Set a library display name without changing provider identity or file paths.",
+      arguments: Rename.strip(),
+      execute: (args: z.infer<typeof Rename>, ctx: Context) =>
+        writable(ctx, async () => {
+          const rows = await collectionRows(ctx, args);
+          const first = rows[0];
+          let original = first?.[
+            args.subject.startsWith("s-")
+              ? "showName"
+              : args.subject.startsWith("e-")
+              ? "episodeTitle"
+              : "title"
+          ];
+          if (!first && args.subject.startsWith("s-")) {
+            const configured = (await ctx.readModelData(ctx.globalArgs.episodes, "showList"))
+              .flatMap((r) => r.attributes.shows as { tmdbId: number; name: string }[] || []);
+            original = configured.find((show) => "s-" + show.tmdbId === args.subject)?.name;
+          }
+          if (!first && original == null) throw Error("Unknown catalog subject");
+          const key = "label-" + args.subject;
+          const current = (await ctx.readResource(key))?.name ?? original ?? "";
+          if (current !== args.name && current !== args.previous) {
+            throw Error("Display name changed; refresh this title");
+          }
+          return {
+            dataHandles: [
+              await ctx.writeResource("displayLabel", key, {
+                subject: args.subject,
+                name: args.name,
+              }),
+            ],
+          };
+        }),
+    },
+    requestCopies: {
+      description:
+        "Queue a frozen set of missing copies under the existing media request dispatcher.",
+      arguments: CopyCommand,
+      execute: (args: z.infer<typeof CopyCommand>, ctx: Context) =>
+        writable(ctx, async () => {
+          const key = "copies/" + args.key, id = requestId(messageKey(messageId(args.actor, key)));
+          const existing = await ctx.readResource("request-" + id);
+          const request = existing ? RequestSchema.parse(existing) : copyRequest(
+            args.selection,
+            await collectionRows(ctx, args.selection),
+            id,
+            args.key,
+            new Date().toISOString(),
+          );
+          if (
+            request.copySelection?.subject !== args.selection.subject ||
+            request.copySelection.season !== args.selection.season
+          ) throw Error("Copy request key already used");
+          if (!existing) await ctx.writeResource("request", "request-" + id, request);
+          return await acceptedTurn(ctx, args.actor, key, id, request.text, args.selection.subject);
+        }),
+    },
+    requestTitle: {
+      description:
+        "Accept a selected title and schedule its existing scoped acquisition immediately.",
+      arguments: TitleCommand,
+      execute: (args: z.infer<typeof TitleCommand>, ctx: Context) =>
+        writable(ctx, async () => {
+          const key = "titles/" + args.key, idempotencyKey = messageKey(messageId(args.actor, key));
+          await acceptResolved({ ...args.proposal, idempotencyKey, text: args.text }, ctx);
+          return await acceptedTurn(ctx, args.actor, key, requestId(idempotencyKey), args.text);
+        }),
+    },
     putMessage: {
       description: "Save an owner message before acknowledging it",
       arguments: z.object({ actor: Actor, input: MessageInput }),
@@ -591,6 +705,25 @@ export const model = {
             await ctx.writeResource("request", `request-${request.id}`, request);
           }
           if (request.ingestedAt) continue;
+          if (request.copySelection) {
+            const frozen = Object.entries(request.copySelection.deliveries);
+            for (
+              const [prefix, model] of [["m-", ctx.globalArgs.movies], [
+                "e-",
+                ctx.globalArgs.episodes,
+              ]]
+            ) {
+              const copies = frozen.filter(([k]) => k.startsWith(prefix)).map((
+                [k, archivedAt],
+              ) => ({ id: Number(k.slice(2)), archivedAt }));
+              if (copies.length) await invoke(ctx, model, "restoreCopies", { copies });
+            }
+            await ctx.writeResource("request", "request-" + request.id, {
+              ...request,
+              ingestedAt: new Date().toISOString(),
+            });
+            continue;
+          }
           const targets = request.targets!.map((t) => {
             if (t.mediaKind !== "episode") return t;
             const catalogId = episodeAliases.get(t.tmdbEpisodeId);

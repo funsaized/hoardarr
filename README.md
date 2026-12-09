@@ -13,11 +13,11 @@ priority, then returns to the gaps in your collection. You decide how much work 
 run. A busy week of movie releases has its own allowance, so you can leave movie discovery on while
 working through a long TV backlog.
 
-You can also ask for one episode. Open Home on the native dashboard and tell your agent, "Download
-Severance (2022) season 1 episode 3." Pi records the request. You can close the conversation there.
-[Swamp](https://github.com/swamp-club/swamp) runs the schedule, and Torlink keeps downloading
-between runs. Routine processing uses no model calls. When the file is ready, Hoardarr checks its
-size and hash, records where it landed, and only then cleans up the staged copy.
+You can also ask for one episode. Open the Night Shift terminal on the native dashboard and tell
+your agent, "Download Severance (2022) season 1 episode 3." Pi records the request. You can close
+the conversation there. [Swamp](https://github.com/swamp-club/swamp) runs the schedule, and Torlink
+keeps downloading between runs. Routine processing uses no model calls. When the file is ready,
+Hoardarr checks its size and hash, records where it landed, and only then cleans up the staged copy.
 
 The native appliance keeps the VPN inside the VM. Your host keeps its own routes, including
 Tailscale, and you can still reach the guest through its management connection if the media VPN
@@ -706,17 +706,25 @@ Swamp listens on guest loopback 9090, Torlink on 9161. The host helper
 `~/.hoardarr-host/tools/bin/hoardarr-host-operator` can invoke the protected operator through its
 enrolled management transport.
 
-### Live queue board
+### Night Shift
 
-**Home** saves a message before the agent reads it. Open the saved conversation to answer a
-clarification or check which episodes have arrived. Pi streams its reply into the open conversation.
-You can close the browser while Swamp works. Pi handles the inbox by default. An external harness
-can use the same [agent interface](docs/how-to/library-agent.md).
+Open Night Shift to browse the shelf or ask the terminal for a movie, episode, season or series.
+Select a title to give the agent that context. To add a title, select a match from the title search.
+Rename changes the display label. Get copy requests a missing file. To remove local files, review
+the verified selection and confirm it. Earlier delivery receipts remain available. The board saves
+messages and streams Pi’s replies as they arrive.
+[Library agent interface](docs/how-to/library-agent.md)
+
+**Stats** shows received bytes, verified deliveries, active transfer minutes and the percentage of
+cataloged copies on disk. Choose the last hour, day or week, then select a reading to inspect its
+chart. Select a delivery to open that item. Bytes and active minutes accumulate from downloader
+observations. The page identifies gaps in that history, including when a fresh meter starts.
+Coverage describes current holdings in every time range.
 
 **Transfers** shows download progress, speed, queue position and seeding. Select a transfer to
 inspect its history.
 
-**Library** searches movie titles, shows, episode names and codes such as `S02E13`. Combine a media
+**Catalog** searches movie titles, shows, episode names and codes such as `S02E13`. Combine a media
 type with Wanted, Available locally or Archived. Open a show to browse its seasons.
 
 Open **All deliveries** for a dated history, including earlier copies of a movie. Select a delivery
@@ -752,10 +760,11 @@ configuration before generating the native units. Bind the reverse proxy to the 
 preserve the request Host and Origin headers. Everyone admitted by that network can start a command.
 The local SSH tunnel can also reach the board at `http://127.0.0.1:9184/`.
 
-Transfer readings refresh every 15 seconds while active or queued downloads exist and every minute
-when idle. The board streams Swamp service messages as they arrive and checks run history about
-every seven seconds while you are viewing it. Catalog readings refresh once a minute. Tabs share
-server-side caches.
+The board samples transfers about every five seconds during downloads and every 15 seconds when
+idle. An open dashboard receives fresh readings as they arrive. Catalog changes appear after
+actions, transfer state changes or the next catalog check, about every 20 seconds while the
+dashboard is open. The service feed streams messages and checks run history about every seven
+seconds. Tabs share readings.
 
 To open the board on an enrolled host with the standard inventory, install the user tunnel unit and
 select the enrolled VM. Run these commands on the host after provisioning the image.

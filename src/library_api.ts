@@ -1,11 +1,22 @@
+import { CopySelection, Rename } from "../extensions/models/_lib/collection.ts";
+import { Proposal } from "../extensions/models/_lib/inbox.ts";
 import { chatPublisher } from "./chat_stream.ts";
 import { Verdict } from "../extensions/models/_lib/identity_resolution.ts";
 import { HistoryLocator, historyRecord, HistorySearch, historySearch } from "./library_history.ts";
 import { catalog } from "../deploy/board/service.ts";
+import { readLibraryStats, statsAnswer } from "./library_stats.ts";
+import { ManageChoice, manageSelected, type SelectedSubject } from "./selected_management.ts";
 import { archiveCommand } from "./archive.ts";
 import { streamingSocketCall } from "../extensions/models/_lib/socket.ts";
 import { z } from "npm:zod@4.5.1";
-import { Actor, Message, MessageId, MessageInput, Reply } from "../extensions/models/_lib/inbox.ts";
+import {
+  Actor,
+  Message,
+  MessageId,
+  MessageInput,
+  Reply,
+  StatsView,
+} from "../extensions/models/_lib/inbox.ts";
 import {
   CandidateSchema,
   RequestId,
@@ -21,7 +32,17 @@ const Request = z.strictObject({
   op: z.string(),
   input: z.record(z.string(), z.unknown()).default({}),
 });
+// The enrolled origin and local operator may change holdings. External library adapters
+// retain their existing role and can submit natural-language requests through the inbox.
+const ownerOps = [
+  "titles.request",
+  "library.rename",
+  "copies.request",
+  "copies.preview",
+  "copies.remove",
+];
 const operations = [
+  ...ownerOps,
   "capabilities",
   "messages.put",
   "messages.list",
@@ -30,6 +51,7 @@ const operations = [
   "work.reply",
   "titles.resolve",
   "library.find",
+  "library.stats",
   "cases.get",
   "cases.pending",
   "cases.reply",
@@ -120,24 +142,57 @@ async function resolveTitle(repo: string, input: z.infer<typeof chooseTitle>) {
   );
 }
 const boardOps = new Set([
+  ...ownerOps,
+  "titles.resolve",
+  "follows.stop",
   "capabilities",
   "messages.get",
   "messages.list",
   "messages.put",
   "library.find",
+  "library.stats",
   "requests.get",
   "cases.get",
   "history.find",
 ]);
 async function caseReading(repo: string, id: string) {
-  const { rows } = await catalog(repo);
+  const { rows, shows } = await catalog(repo);
+  const series = shows.find((s: { id: unknown; key: string }) =>
+    s.key === id || "series:" + s.id === id
+  );
+  const episode = !series &&
+    rows.find((r) =>
+      "seriesKey" in r && r.seriesKey && (r.seriesKey === id || "series:" + r.showId === id)
+    );
+  if (series || (episode && "seriesKey" in episode)) {
+    const key = series?.key ?? episode.seriesKey, name = String(series?.name ?? episode.show);
+    const collection: SelectedSubject = {
+      key,
+      name,
+      seriesKey: key,
+      seriesName: name,
+      follows: series?.follows ?? episode.follows ?? [],
+    };
+    return { title: name, subject: id, collection };
+  }
   const row = rows.find((r) => String(r.id) === id || ("key" in r && r.key === id));
   if (!row) return null;
+  const collection: SelectedSubject | undefined = "key" in row && "delivered" in row
+    ? {
+      key: row.key,
+      name: row.key.startsWith("e-") ? String(row.episodeTitle ?? "") : String(row.title),
+      seriesKey: row.seriesKey,
+      seriesName: typeof row.show === "string" ? row.show : undefined,
+      season: typeof row.season === "number" ? row.season : undefined,
+      follows: row.follows ?? [],
+    }
+    : undefined;
   return {
     title: row.title,
     state: row.state,
     reason: row.reason,
     subject: id,
+    collection,
     ...("candidates" in row ? { candidates: row.candidates.slice(0, 12) } : {}),
     ...("delivered" in row ? { delivered: row.delivered, archived: row.archived } : {}),
   };
@@ -152,7 +207,9 @@ export async function libraryCall(
   Actor.parse(principal);
   const allowed = operations.filter((value) =>
     (principal !== "board" || boardOps.has(value)) &&
-    (!["archives.confirm", "follows.stop", "history.get"].includes(value) ||
+    (!ownerOps.includes(value) || ["board", "operator"].includes(principal)) &&
+    (value !== "follows.stop" || ["board", "operator"].includes(principal)) &&
+    (!["archives.confirm", "history.get"].includes(value) ||
       principal === "operator")
   );
   if (!allowed.includes(op)) throw Error("Operation unavailable to this connection");
@@ -164,6 +221,82 @@ export async function libraryCall(
         operations: allowed,
         scopes: ScopeSchema.shape.scope.options,
       };
+    case "titles.request": {
+      const { key, text, ...options } = z.strictObject({
+        key: z.uuid(),
+        text: z.string().trim().min(1).max(4000),
+        resolutionId: z.uuid(),
+        tmdbId: z.number().int().positive().optional(),
+        localId: z.uuid().optional(),
+        selection: ScopeSchema,
+        category: z.enum(["tv", "anime"]).optional(),
+      }).parse(input);
+      return publicMessage(
+        (await write(repo, "requestTitle", {
+          actor: principal,
+          key,
+          text,
+          proposal: Proposal.parse(options),
+        }))!,
+      );
+    }
+    case "library.rename": {
+      const args = Rename.parse(input);
+      await command(
+        ["behavior", "run", "requests", "renameSubject", "--stdin", "--json"],
+        repo,
+        JSON.stringify(args),
+      );
+      return { subject: args.subject, name: args.name };
+    }
+    case "copies.request": {
+      const { key, ...rest } = input;
+      const selection = CopySelection.parse(rest);
+      const m = (await write(repo, "requestCopies", {
+        key: z.uuid().parse(key),
+        selection,
+        actor: principal,
+      }))!;
+      const [r] = await query<{ count: number }>(
+        repo,
+        'modelName == "requests" && name == ' + JSON.stringify("request-" + m.requestId),
+        '{"count":size(attributes.targets)}',
+      );
+      return { id: m.requestId, count: r.count };
+    }
+    case "copies.preview": {
+      const owner = crypto.randomUUID(), catalogSelection = CopySelection.parse(input);
+      await command(
+        ["behavior", "run", "archives", "submit", "--stdin", "--json"],
+        repo,
+        JSON.stringify({ owner, catalogSelection, dryRun: true, verify: true }),
+      );
+      const [r] = await query<
+        {
+          previewId?: string;
+          fileCount: number;
+          bytes: number;
+          items: { title: string; outcome: string }[];
+        }
+      >(repo, 'modelName == "archives" && name == ' + JSON.stringify("archive-preview-" + owner));
+      return {
+        id: r.previewId ?? null,
+        files: r.fileCount,
+        bytes: r.bytes,
+        titles: r.items.filter((i) => i.outcome === "would-archive").map((i) => i.title),
+        needsReview: r.items.some((i) => i.outcome === "needs-review" || i.outcome === "skipped"),
+      };
+    }
+    case "copies.remove": {
+      const { id } = z.strictObject({ id: z.uuid() }).parse(input);
+      await command(["behavior", "get", "archives", "--json"], repo);
+      const result = z.object({
+        status: z.string(),
+        fileCount: z.number(),
+        bytesRemoved: z.number(),
+      }).parse(await archiveCommand(["archive", "confirm", "--id", id, "--json"], repo));
+      return result;
+    }
     case "follows.stop": {
       const args = z.strictObject({ id: RequestId, revision: z.iso.datetime() }).parse(input);
       await command(
@@ -241,6 +374,9 @@ export async function libraryCall(
     }
     case "work.reply": {
       const args = z.strictObject({ id: MessageId, token: z.uuid(), reply: Reply }).parse(input);
+      if (args.reply.kind === "answer" && args.reply.removal) {
+        throw Error("Only verified file evidence can attach a removal confirmation");
+      }
       return publicMessage((await write(repo, "replyMessage", { actor: principal, ...args }))!);
     }
     case "requests.accept":
@@ -249,6 +385,10 @@ export async function libraryCall(
       return await requestStatus(repo, config, z.strictObject({ id: RequestId }).parse(input).id);
     case "titles.resolve":
       return await resolveTitle(repo, chooseTitle.parse(input));
+    case "library.stats":
+      return await readLibraryStats(
+        z.strictObject({ range: StatsView.shape.range.default("24h") }).parse(input).range,
+      );
     case "library.find": {
       const { text } = z.strictObject({ text: z.string().trim().min(1).max(500) }).parse(input);
       const { rows } = await catalog(repo);
@@ -293,6 +433,8 @@ const AgentChoice = z.discriminatedUnion("kind", [
     choices: z.array(z.string().min(1).max(200)).max(20),
   }),
   z.strictObject({ kind: z.literal("find"), title: z.string().min(1).max(500) }),
+  StatsView.extend({ kind: z.literal("stats") }),
+  ManageChoice,
 ]);
 export async function processInbox(repo: string, config: Config) {
   const rows = await allMessages(repo);
@@ -392,18 +534,40 @@ export async function processInbox(repo: string, config: Config) {
     }
     const preview = channel.send;
     await preview("Reading your message");
+    const subject = m.input.subject ? await caseReading(repo, m.input.subject) : null;
     const interpretation = AgentChoice.parse(
       await streamingSocketCall("/run/hoardarr/inbox-agent.sock", {
         text: m.input.text,
         parent,
         conversation,
         stream: true,
-        subject: m.input.subject ? await caseReading(repo, m.input.subject) : null,
+        subject,
       }, (text) => preview("Writing a reply", text)),
     );
     let reply: z.infer<typeof Reply>;
     if (interpretation.kind === "question" || interpretation.kind === "answer") {
       reply = interpretation;
+    } else if (interpretation.kind === "stats") {
+      await preview("Reading library stats");
+      const { range, metric } = interpretation;
+      const reading = await readLibraryStats(range);
+      reply = { kind: "answer", text: statsAnswer(reading, metric), stats: { range, metric } };
+    } else if (interpretation.kind === "manage") {
+      await preview("Checking the selected title");
+      try {
+        reply = await manageSelected(
+          m,
+          subject?.collection,
+          interpretation,
+          (frame, principal) => libraryCall(repo, config, frame, principal),
+        );
+      } catch {
+        reply = {
+          kind: "answer",
+          text:
+            "I couldn't verify that change. Open the title's file record to check its current state.",
+        };
+      }
     } else if (interpretation.kind === "find") {
       await preview("Checking the library");
       const matches = await libraryCall(repo, config, {

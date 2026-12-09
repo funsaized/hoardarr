@@ -6,6 +6,72 @@ import {
   rejectionSummary,
   transfers,
 } from "../deploy/board/service.ts";
+import { boardChanges } from "../deploy/board/changes.ts";
+
+Deno.test("a slow board subscriber cannot block catalog and live updates for other clients", async () => {
+  const changes = boardChanges();
+  const connect = () => changes.stream({ "Cache-Control": "no-store" }).body!.getReader();
+  const left = connect(), right = connect(), slow = connect();
+  const next = async (reader: ReadableStreamDefaultReader<Uint8Array>) => {
+    const { value, done } = await reader.read();
+    if (done) throw Error("Change subscription closed");
+    const frame = new TextDecoder().decode(value);
+    const [id, data] = frame.trim().split("\n");
+    return { id, kind: JSON.parse(data.replace(/^data: /, "")).kind };
+  };
+  const [a, b] = await Promise.all([next(left), next(right)]);
+  if (!changes.watching || a.kind !== "sync" || a.id !== b.id) throw Error("Missing initial sync");
+  changes.publish("catalog");
+  const [one, two] = await Promise.all([next(left), next(right)]);
+  if (one.id !== two.id || one.id === a.id || one.kind !== "catalog" || two.kind !== "catalog") {
+    throw Error("Subscribers missed a revision");
+  }
+  if ((await next(slow)).kind !== "sync" || !(await slow.read()).done) {
+    throw Error("A lagging subscriber accumulated a backlog");
+  }
+  await left.cancel();
+  changes.publish("live");
+  const live = await next(right);
+  const returning = connect();
+  const sync = await next(returning);
+  if (live.kind !== "live" || live.id === one.id || sync.kind !== "sync" || sync.id !== live.id) {
+    throw Error("A reconnect did not receive the current revision");
+  }
+  await Promise.all([right.cancel(), returning.cancel()]);
+  if (changes.watching) throw Error("Disconnected clients still trigger catalog sampling");
+});
+
+Deno.test("invalidating an in-flight catalog read publishes only the new generation", async () => {
+  const oldRead = Promise.withResolvers<number[]>(), freshRead = Promise.withResolvers<number[]>();
+  const freshStarted = Promise.withResolvers<void>();
+  const committed: number[][] = [];
+  let calls = 0;
+  const read = cache(
+    () => {
+      if (++calls === 1) return oldRead.promise;
+      freshStarted.resolve();
+      return freshRead.promise;
+    },
+    () => 60000,
+    (value) => committed.push(value),
+  );
+  const pending = read();
+  await Promise.resolve();
+  read.invalidate();
+  read.invalidate();
+  oldRead.resolve([1]);
+  await freshStarted.promise;
+  const stale = await pending;
+  if (stale.observed || stale.revision || committed.length) {
+    throw Error("Published invalidated rows");
+  }
+  const other = read();
+  freshRead.resolve([2]);
+  const final = await other;
+  if (calls !== 2 || committed.flat().join() !== "2" || final.rows[0] !== 2 || !final.revision) {
+    throw Error("Invalidations did not share a fresh catalog read");
+  }
+});
 Deno.test("archiving and replacing a movie retains verified delivery IDs and dates", () => {
   const first = "2026-11-10T12:00:00Z", second = "2026-11-15T13:00:00Z";
   const original = deliveryEvents("m-42", { transferredAt: first })[0];
