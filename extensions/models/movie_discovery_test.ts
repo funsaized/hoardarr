@@ -229,8 +229,15 @@ Deno.test("nowPlaying fetches, writes one movie per id, and prefixes the instanc
   const result = await testing.executeNowPlaying(
     { region: "US", language: "en-US", limit: 5 },
     env.context,
-    { fetchImpl: env.fetchImpl },
+    { fetchImpl: env.fetchImpl, now: () => new Date("2026-01-12T23:59:59Z") },
   );
+  const query = new URL(env.fetchCalls[0]!).searchParams;
+  assertEquals(
+    query.get("release_date.gte"),
+    "2025-12-14",
+    "30 calendar days across year boundary",
+  );
+  assertEquals(query.get("release_date.lte"), "2026-01-12", "includes today");
   assertEquals(env.fetchCalls.length, 1, "exactly one fetch expected");
   assert(
     env.fetchCalls[0]!.includes("/discover/movie"),

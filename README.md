@@ -335,9 +335,10 @@ the writers have stopped before you [recover the run](#interrupted-processing).
 ### Discovery and backlog
 
 For movies, you set a weekly allowance. Hoardarr asks TMDB for digital releases
-(`with_release_type=4`) in your region and language, released on or before today. It works through
-up to ten pages in popularity order and skips IDs already in the catalog. A title from an earlier
-release week can qualify. Each new catalog entry uses one spot in the current UTC ISO week,
+(`with_release_type=4`) in your region and language, in the last 30 days, including today (UTC). It
+works through up to ten pages in popularity order and skips IDs already in the catalog. Configured
+movie release feeds use the same regional digital-release window. Older films can qualify when they
+get a new digital release. Each new catalog entry uses one spot in the current UTC ISO week,
 regardless of when a torrent becomes available.
 
 Once discovery finishes, Hoardarr records the week, region and language. Raising `interests.limit`

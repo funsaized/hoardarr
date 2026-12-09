@@ -1,3 +1,4 @@
+import { homeReleaseWindow } from "./home_release.ts";
 import { createHash } from "node:crypto";
 import { z } from "npm:zod@4.5.1";
 import { invoke, type Runtime } from "./runtime.ts";
@@ -46,7 +47,8 @@ export async function ingestReleaseFeeds(
   discovery: string,
   now = new Date(),
 ) {
-  const today = now.toISOString().slice(0, 10), week = weekStart(now);
+  const { start, end } = homeReleaseWindow(now);
+  const week = weekStart(now);
   const rows = (await ctx.readModelData(movies, "movie")).map((r) => r.attributes);
   const knownThisWeek = (await ctx.readModelData(discovery, "digitalReleaseMovie")).filter((r) =>
     r.attributes.region === region && String(r.attributes.discoveredAt).slice(0, 10) >= week
@@ -101,10 +103,10 @@ export async function ingestReleaseFeeds(
         continue;
       }
       const release = s.releases.find((r) =>
-        r.kind === "digital" && r.region === region && r.date <= today
+        r.kind === "digital" && r.region === region && r.date >= start && r.date <= end
       );
       if (!release) {
-        await review("Missing dated regional digital-release evidence");
+        await review("No regional digital release in the last 30 days");
         continue;
       }
       if (remaining <= 0) {

@@ -1,6 +1,6 @@
 manifestVersion: 1
 name: "@funsaized/hoardarr"
-version: 2026.12.03.1
+version: 2026.12.09.1
 description: Recoverable movie and TV automation with configurable Swamp providers
 license: MIT
 repository: https://github.com/funsaized/hoardarr
@@ -34,6 +34,7 @@ include:
   - _lib/episode_revision.ts
   - _lib/attention.ts
   - _lib/tracked_tv.ts
+  - _lib/home_release.ts
   - _lib/release_feed.ts
   - _lib/catalog_identity.ts
   - _lib/archive.ts

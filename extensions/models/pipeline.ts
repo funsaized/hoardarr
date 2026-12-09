@@ -817,7 +817,7 @@ async function ingestDiscoveries(
 }
 export const model = {
   type: "@funsaized/hoardarr/pipeline",
-  version: "2026.11.30.3",
+  version: "2026.12.09.1",
   upgrades: [{
     toVersion: "2026.11.11.1",
     description: "Preserve existing arguments; new native settings are optional or defaulted",
@@ -906,6 +906,10 @@ export const model = {
   }, {
     toVersion: "2026.11.30.3",
     description: "Preserve installed settings while adding saved archive previews",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: "2026.12.09.1",
+    description: "Limit automatic feed admissions to recent digital releases",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: Globals,

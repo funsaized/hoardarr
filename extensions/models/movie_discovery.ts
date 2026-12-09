@@ -1,3 +1,4 @@
+import { homeReleaseWindow } from "./_lib/home_release.ts";
 import { resolutionKey as trackedResolutionKey } from "./_lib/tracked_tv.ts";
 /** Weekly TMDB digital-release discovery extension for Hoardarr. @module */
 import { z } from "npm:zod@4.5.1";
@@ -328,7 +329,9 @@ async function tmdbNowPlaying(
   url.searchParams.set("region", region);
   url.searchParams.set("language", language);
   url.searchParams.set("with_release_type", "4");
-  url.searchParams.set("release_date.lte", new Date().toISOString().slice(0, 10));
+  const { start, end } = homeReleaseWindow(deps.now?.() ?? new Date());
+  url.searchParams.set("release_date.gte", start);
+  url.searchParams.set("release_date.lte", end);
   url.searchParams.set("sort_by", "popularity.desc");
   url.searchParams.set("page", String(page));
   const controller = new AbortController();
