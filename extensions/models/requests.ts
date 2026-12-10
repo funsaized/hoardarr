@@ -13,6 +13,7 @@ import {
   Proposal,
   putMessage,
   readMessage,
+  renewMessageClaim,
   Reply,
   replyMessage,
   saveMessage,
@@ -425,7 +426,7 @@ async function decideBrief(
 }
 export const model = {
   type: "@funsaized/hoardarr/requests",
-  version: "2026.12.09.3",
+  version: "2026.12.10.1",
   upgrades: [{
     toVersion: "2026.11.18.1",
     description: "Retain accepted requests",
@@ -437,6 +438,10 @@ export const model = {
   }, {
     toVersion: "2026.12.09.3",
     description: "Preserve request state and add owner briefs and artwork choices",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: "2026.12.10.1",
+    description: "Retain library conversations and allow verified movie batch reviews",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: Globals,
@@ -779,6 +784,12 @@ export const model = {
       arguments: z.object({ actor: Actor, id: MessageId.optional() }),
       execute: (args: { actor: string; id?: string }, ctx: Context) =>
         writable(ctx, () => claimMessage(ctx, args.actor, args.id)),
+    },
+    renewMessageClaim: {
+      description: "Extend an active inbox claim while evidence is being verified",
+      arguments: z.object({ actor: Actor, id: MessageId, token: z.uuid() }),
+      execute: (args: { actor: string; id: string; token: string }, ctx: Context) =>
+        writable(ctx, () => renewMessageClaim(ctx, args.actor, args.id, args.token)),
     },
     replyMessage: {
       description: "Record one proposal or clarification under a live claim",

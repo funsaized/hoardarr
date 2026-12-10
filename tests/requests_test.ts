@@ -752,12 +752,21 @@ Deno.test("message retries survive a lost reply, expired claims and competing cl
     const read = () => h.store("requests").get(id)!.attributes;
     const firstClaim = read().claim as { token: string; until: string };
     firstClaim.until = "2000-01-01T00:00:00.000Z";
+    await rejects(() =>
+      h.run("requests", "renewMessageClaim", { id, actor: "adapter", token: firstClaim.token })
+    );
     const reply = { kind: "question", text: "Which series?", choices: ["Fixture series"] };
     await rejects(() =>
       h.run("requests", "replyMessage", { id, actor: "adapter", token: firstClaim.token, reply })
     );
     await h.run("requests", "claimMessage", { actor: "pi", id });
-    const token = (read().claim as { token: string }).token;
+    const active = read().claim as { token: string; until: string };
+    const token = active.token;
+    active.until = new Date(Date.now() + 60_000).toISOString();
+    await rejects(() => h.run("requests", "renewMessageClaim", { id, actor: "adapter", token }));
+    await h.run("requests", "renewMessageClaim", { id, actor: "pi", token });
+    const renewed = read().claim as typeof active;
+    assert(renewed.token === token && renewed.until > active.until);
     await h.run("requests", "replyMessage", { id, actor: "pi", token, reply });
     await put("answer", "Fixture series", id);
     read().answeredBy = null; // Interruption before the parent link was committed.

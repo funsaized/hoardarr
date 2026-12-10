@@ -10,6 +10,7 @@ import { catalog } from "../deploy/board/service.ts";
 import { readLibraryStats, statsAnswer } from "./library_stats.ts";
 import { ManageChoice, manageSelected, type SelectedSubject } from "./selected_management.ts";
 import { archiveCommand } from "./archive.ts";
+import { movieArchiveIntent, movieArchiveReview } from "./movie_archive_review.ts";
 import { streamingSocketCall } from "../extensions/models/_lib/socket.ts";
 import { z } from "npm:zod@4.5.1";
 import {
@@ -694,6 +695,50 @@ export async function processInbox(repo: string, config: Config) {
       );
     }
     const preview = channel.send;
+    const archive = movieArchiveIntent(m, (id) => rows.find((row) => row.id === id));
+    if (archive) {
+      let reply;
+      if ("reply" in archive) reply = archive.reply;
+      else {
+        await preview("Verifying the movie batch for review");
+        const archiveOwner = libraryItemId("movie-archive-review", m.id);
+        const movies = await query<Record<string, unknown>>(
+          repo,
+          'modelName == "movie-catalog" && specName == "movie" && "transferredAt" in attributes',
+        );
+        let renewal: Promise<unknown> | undefined;
+        const keepClaim = setInterval(() => {
+          renewal ??= (async () => {
+            await write(repo, "renewMessageClaim", { actor, id: m.id, token: m.claim!.token });
+            await preview("Verifying the movie batch for review");
+          })().catch(() => console.error("Could not renew the archive review claim"))
+            .finally(() => renewal = undefined);
+        }, 60000);
+        try {
+          reply = await movieArchiveReview(
+            archive,
+            movies,
+            async (ids) => {
+              const [saved] = await query<unknown>(
+                repo,
+                'modelName == "archives" && name == ' +
+                  JSON.stringify("archive-preview-" + archiveOwner),
+              );
+              return saved ?? await archiveCommand(
+                ["archive", "preview", "--movies", ids.join(","), "--id", archiveOwner, "--json"],
+                repo,
+              );
+            },
+          );
+        } finally {
+          clearInterval(keepClaim);
+          await renewal;
+        }
+      }
+      return publicMessage(
+        (await write(repo, "replyMessage", { actor, id: m.id, token: m.claim!.token, reply }))!,
+      );
+    }
     await preview("Reading your message");
     const briefId = m.input.subject?.startsWith("brief:") ? m.input.subject.slice(6) : null;
     const selectedBrief = briefId && z.uuid().safeParse(briefId).success

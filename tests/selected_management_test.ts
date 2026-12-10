@@ -77,7 +77,10 @@ Deno.test("chat removal requires a verified preview; adapters cannot attach a fo
       return Promise.resolve({ id, files: 3, bytes: 99, needsReview: false });
     }),
   );
-  assert(reply.kind === "answer" && reply.removal?.id === id && reply.removal.subject === "e-31");
+  assert(
+    reply.kind === "answer" && reply.removal?.id === id && "subject" in reply.removal &&
+      reply.removal.subject === "e-31",
+  );
   try {
     await libraryCall("/tmp", nativeConfig("/tmp"), {
       version: 1,

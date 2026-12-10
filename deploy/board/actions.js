@@ -347,7 +347,10 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
         tag(
           "p",
           "",
-          preview.files + " files · " + Math.round(preview.bytes / 1048576).toLocaleString() +
+          (preview.titles?.length
+            ? preview.titles.length + (preview.titles.length === 1 ? " movie · " : " movies · ")
+            : "") +
+            preview.files + " files · " + Math.round(preview.bytes / 1048576).toLocaleString() +
             " MiB",
         ),
         preview.titles?.length && el(

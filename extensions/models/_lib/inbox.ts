@@ -7,12 +7,15 @@ export const StatsView = z.strictObject({
   range: z.enum(["1h", "24h", "7d"]),
   metric: z.enum(["summary", "bytes", "transfers", "activeMs", "coverage"]),
 });
-const RemovalPreview = z.strictObject({
+const RemovalReceipt = z.strictObject({
   id: z.uuid(),
   files: z.number().int().positive(),
   bytes: z.number().int().nonnegative(),
-  subject: z.string().regex(/^[mes]-[1-9]\d{0,15}$/),
 });
+const RemovalPreview = z.union([
+  RemovalReceipt.extend({ subject: z.string().regex(/^[mes]-[1-9]\d{0,15}$/) }),
+  RemovalReceipt.extend({ titles: z.array(z.string().min(1)).min(1) }),
+]);
 export const Actor = z.string().regex(/^[a-zA-Z0-9._-]{1,80}$/);
 export const MessageInput = z.strictObject({
   key: z.string().min(1).max(200),
@@ -134,6 +137,18 @@ export async function claimMessage(ctx: Context, actor: string, id?: string) {
   return await saveMessage(ctx, {
     ...m,
     claim: { actor, token: crypto.randomUUID(), until: new Date(now + 180000).toISOString() },
+  });
+}
+export async function renewMessageClaim(ctx: Context, actor: string, id: string, token: string) {
+  const m = await readMessage(ctx, id);
+  const now = Date.now();
+  if (m.reply || m.claim?.actor !== actor || m.claim.token !== token) {
+    throw Error("Reasoning claim changed");
+  }
+  if (Date.parse(m.claim.until) <= now) throw Error("Reasoning claim expired");
+  return await saveMessage(ctx, {
+    ...m,
+    claim: { ...m.claim, until: new Date(now + 180000).toISOString() },
   });
 }
 export async function replyMessage(
