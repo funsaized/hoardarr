@@ -77,6 +77,25 @@ async function hydratePublicTree(from: string, to: string): Promise<void> {
     }
   }
 }
+
+export async function hydratePublicExtensions(cache: string, repo: string, datastore: string) {
+  const lock = join(datastore, "config", "upstream_extensions.json");
+  const present = await exists(lock);
+  const installed = present ? JSON.parse(await Deno.readTextFile(lock)) : {};
+  const included = JSON.parse(await Deno.readTextFile(join(cache, "upstream_extensions.json")));
+  const missing = Object.entries(included).filter(([name]) => !Object.hasOwn(installed, name));
+  await hydratePublicTree(
+    join(cache, "pulled-extensions"),
+    join(repo, ".swamp/config/pulled-extensions"),
+  );
+  const files = join(cache, "additional-files");
+  if (await exists(files)) await hydratePublicTree(files, repo);
+  // An upgraded datastore already has a lock. Add the image's new packages after their files exist.
+  if (!present || missing.length) {
+    await durableJson(lock, { ...installed, ...Object.fromEntries(missing) });
+  }
+}
+
 export async function ensureIdle(repo: string): Promise<void> {
   if (!await exists(join(repo, ".swamp.yaml"))) return;
   const state = await jsonCommand<{ runs: unknown[] }>(["run", "history", "--active"], repo);
@@ -174,18 +193,7 @@ async function installUnlocked(
     // Credentials and behavior data are never part of this cache; their datastore stays on the share.
     const cache = "/opt/hoardarr-public-extensions";
     if (!pull && await exists(cache)) {
-      const lock = `${path}/config/upstream_extensions.json`;
-      if (!await exists(lock)) {
-        await durableJson(
-          lock,
-          JSON.parse(await Deno.readTextFile(`${cache}/upstream_extensions.json`)),
-        );
-      }
-      const cached = join(repo, ".swamp/config/pulled-extensions");
-      await hydratePublicTree(`${cache}/pulled-extensions`, cached);
-      if (await exists(`${cache}/additional-files`)) {
-        await hydratePublicTree(`${cache}/additional-files`, repo);
-      }
+      await hydratePublicExtensions(cache, repo, path);
     }
   }
   if (repo !== sourceRoot) {

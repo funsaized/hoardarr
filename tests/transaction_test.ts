@@ -1,7 +1,44 @@
 import { applyTransaction } from "../src/transaction.ts";
 import { RollbackError } from "../src/transaction.ts";
 import { recoverApplyTransaction } from "../src/transaction.ts";
+import { hydratePublicExtensions } from "../src/install.ts";
+import { deepStrictEqual, equal } from "node:assert/strict";
 import { assert, rejects, temporary } from "./helpers.ts";
+
+Deno.test("native upgrades enroll new image extensions in the existing datastore lock", () =>
+  temporary(async (root) => {
+    const cache = `${root}/image`, repo = `${root}/checkout`, datastore = `${root}/catalog`;
+    const lock = `${datastore}/config/upstream_extensions.json`;
+    const browser = "@mgreten/agent-browser-batch";
+    const old = {
+      "@funsaized/torlink": { version: "existing" },
+      "@local/custom": { version: "1" },
+    };
+    const newPackage = { version: "2026.11.03.1", checksum: "pinned" };
+    await Deno.mkdir(`${cache}/pulled-extensions/${browser}`, { recursive: true });
+    await Deno.mkdir(`${datastore}/config`, { recursive: true });
+    await Deno.writeTextFile(lock, JSON.stringify(old));
+    await Deno.writeTextFile(
+      `${cache}/upstream_extensions.json`,
+      JSON.stringify({
+        "@funsaized/torlink": { version: "image" },
+        [browser]: newPackage,
+      }),
+    );
+    await Deno.writeTextFile(
+      `${cache}/pulled-extensions/${browser}/manifest.yaml`,
+      "image extension",
+    );
+    await hydratePublicExtensions(cache, repo, datastore);
+    const updated = await Deno.readTextFile(lock);
+    deepStrictEqual(JSON.parse(updated), { ...old, [browser]: newPackage });
+    equal(
+      await Deno.readTextFile(`${repo}/.swamp/config/pulled-extensions/${browser}/manifest.yaml`),
+      "image extension",
+    );
+    await hydratePublicExtensions(cache, repo, datastore);
+    equal(await Deno.readTextFile(lock), updated);
+  }));
 Deno.test("failed configuration application restores definitions and state without touching other user files", () =>
   temporary(async (root) => {
     await Deno.mkdir(`${root}/models`, { recursive: true });
