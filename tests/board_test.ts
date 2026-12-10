@@ -7,6 +7,28 @@ import {
   transfers,
 } from "../deploy/board/service.ts";
 import { boardChanges } from "../deploy/board/changes.ts";
+import { awaitingLibrary, onDisk } from "../deploy/board/night-shift.js";
+
+Deno.test("a finished download keeps a visible handoff until its receipt arrives", () => {
+  const seeding = { key: "m-1", state: "seeding", live: true };
+  if (!awaitingLibrary(seeding) || onDisk(seeding)) {
+    throw Error("Downloaded media needs a visible library handoff");
+  }
+  if (!awaitingLibrary({ ...seeding, seed: true, state: "paused" })) {
+    throw Error("A completed payload remains visible while its seed is paused");
+  }
+  if (!awaitingLibrary({ key: seeding.key, state: "transfer-ready" })) {
+    throw Error("The catalog keeps the handoff visible after the downloader detaches");
+  }
+  const ready = { ...seeding, delivered: "2026-12-10T20:30:00Z" };
+  if (awaitingLibrary(ready) || !onDisk(ready)) {
+    throw Error("A verified file stays available while the downloader is seeding");
+  }
+  if (
+    awaitingLibrary({ ...seeding, catalogState: "failed" }) ||
+    awaitingLibrary({ ...seeding, archived: true })
+  ) throw Error("A failed or archived copy must not appear as awaiting delivery");
+});
 
 Deno.test("a slow board subscriber cannot block catalog and live updates for other clients", async () => {
   const changes = boardChanges();

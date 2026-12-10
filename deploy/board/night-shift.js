@@ -17,8 +17,29 @@ export function onDisk(r) {
   return !r.archived &&
     Boolean(r.delivered || ["transferred", "cleanup-pending"].includes(r.state));
 }
+export function awaitingLibrary(r) {
+  return Boolean(
+    r.key && !r.archived && !r.review && !onDisk(r) &&
+      !["failed", "blocked", "missing"].includes(r.catalogState) &&
+      (r.seed || ["seeding", "seed-stopped", "transfer-ready"].includes(r.state)),
+  );
+}
 export function frontShelf(
-  { el, tag, btn, draw, groups, catalog, delivered, selected, episode, season, owner, actions },
+  {
+    el,
+    tag,
+    btn,
+    draw,
+    groups,
+    catalog,
+    delivered,
+    selected,
+    episode,
+    season,
+    owner,
+    actions,
+    work,
+  },
 ) {
   const movies = catalog.filter((r) => !r.review && r.key?.startsWith("m-"));
   const titles = [...groups.values(), ...movies].sort((a, b) =>
@@ -64,7 +85,16 @@ export function frontShelf(
         r?.episodes
           ? r.episodes.filter(onDisk).length + " of " + r.episodes.length + " episodes on disk"
           : r
-          ? [r.year, onDisk(r) ? "On disk" : r.archived ? "Copy removed" : "Cataloged"].filter(
+          ? [
+            r.year,
+            onDisk(r)
+              ? "On disk"
+              : r.archived
+              ? "Copy removed"
+              : awaitingLibrary(r)
+              ? "Waiting for library"
+              : "Cataloged",
+          ].filter(
             Boolean,
           ).join(" · ")
           : "",
@@ -75,6 +105,7 @@ export function frontShelf(
   if (!r) {
     draw(
       "results",
+      work,
       hero,
       tag(
         "div",
@@ -179,6 +210,7 @@ export function frontShelf(
   );
   draw(
     "results",
+    work,
     hero,
     detail,
     tag(

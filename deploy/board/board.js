@@ -1,4 +1,4 @@
-import { frontShelf, jacket } from "./night-shift.js";
+import { awaitingLibrary, frontShelf, jacket, onDisk } from "./night-shift.js";
 import { briefShelf } from "./briefs.js";
 import { statsView } from "./stats.js";
 import { libraryActions } from "./actions.js";
@@ -7,18 +7,21 @@ const $ = (id) => document.getElementById(id);
 const views = {
   home: "Library",
   library: "Catalog",
+  transfers: "Transfers",
   briefs: "Briefs",
   stats: "Stats",
-  transfers: "Transfers",
   attention: "Attention",
   activity: "Activity",
   reference: "Reference",
 };
 const stages = {
+  all: ["All transfers"],
   downloading: ["Downloading", "↓", "receive"],
   queued: ["Waiting", "◷", "wait"],
+  finishing: ["Waiting for library", "◷", "wait"],
   seeding: ["Seeding", "↑", "send"],
 };
+const transferProblems = ["missing", "failed", "blocked"];
 const modes = {
   preview: ["Preview plan", "Calculate the next acquisitions and deliveries."],
   discover: ["Refresh discovery", "Refresh the catalog and tracked episode lists."],
@@ -177,7 +180,7 @@ function state() {
   return {
     view: Object.hasOwn(views, p.get("view")) ? p.get("view") : p.has("brief") ? "briefs" : "home",
     section: ["operations", "feed"].includes(p.get("section")) ? p.get("section") : "deliveries",
-    stage: Object.hasOwn(stages, p.get("stage")) ? p.get("stage") : "downloading",
+    stage: Object.hasOwn(stages, p.get("stage")) ? p.get("stage") : "all",
     id: p.get("item"),
     q: p.get("q") || "",
     page: Math.max(1, Number.parseInt(p.get("page"), 10) || 1),
@@ -255,7 +258,6 @@ window.addEventListener("popstate", () => {
   render();
   restore();
 });
-const deliveredState = (r) => ["transferred", "cleanup-pending"].includes(r.state);
 const isEpisode = (r) => r.showId != null;
 const code = (r) =>
   r.season != null && r.episode != null
@@ -275,6 +277,7 @@ function refreshRows() {
       ...t,
       id: String(c?.id ?? t.id),
       title: c?.title ?? t.title,
+      catalogState: c?.state,
       release: t.title,
       live: true,
     };
@@ -315,8 +318,10 @@ function refreshRows() {
   incoming = live.filter((r) => !r.archived);
   review = rows.filter((r) =>
     !r.archived &&
-    (r.review || ["paused", "missing", "failed", "blocked"].includes(r.state) ||
-      r.live && ["stall", "metadata-timeout"].includes(r.health?.decision))
+    (r.review || transferProblems.includes(r.state) || transferProblems.includes(r.catalogState) ||
+      r.recovery === "isolated" ||
+      !r.seed && (r.state === "paused" ||
+          r.live && ["stall", "metadata-timeout"].includes(r.health?.decision)))
   );
   delivered = cats.flatMap((r) => (r.deliveries ?? []).map((event) => ({ ...event, item: r })))
     .sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
@@ -338,6 +343,9 @@ function issue(r) {
   return "Transfer problems";
 }
 function condition(r) {
+  if (r.archived) return "Removed from this library";
+  if (r.review) return r.reviewKind === "provider" ? "Provider unavailable" : "Review needed";
+  if (onDisk(r)) return "Available locally";
   if (r.recovery === "isolated") return "Recovery needs attention";
   if (r.recovery === "starting") return "Checking resumed transfer";
   if (r.recovery === "pending") {
@@ -348,8 +356,10 @@ function condition(r) {
     }[r.recoveryBlock] || "Waiting to recover";
   }
   if (r.deferred) return "Deferred";
-  if (r.archived) return "Removed from this library";
-  if (r.review) return r.reviewKind === "provider" ? "Provider unavailable" : "Review needed";
+  if (r.live && transferProblems.includes(r.catalogState)) {
+    return label(r.catalogState);
+  }
+  if (awaitingLibrary(r)) return "Downloaded · waiting for library";
   if (
     r.state === "downloading" && r.health?.decision === "stall" && (r.bytes > 0 || r.progress > 0)
   ) return "Stalled with partial data";
@@ -364,10 +374,9 @@ function nextStep(r) {
   if (r.deferred) return r.eligibleAt ? "Eligible " + when(r.eligibleAt) : "Eligible next week";
   if (r.archived) return "The catalog retains this title’s delivery record.";
   if (r.review) return r.reason || "Compare the provider records below.";
-  if (deliveredState(r)) {
-    return r.state === "cleanup-pending"
-      ? "Delivery verified. Staging cleanup is pending."
-      : "The library received this title.";
+  if (onDisk(r)) return "The library received this title.";
+  if (awaitingLibrary(r)) {
+    return "Hoardarr will verify and add the file automatically.";
   }
   if (r.state === "wanted") {
     if (!r.search) return "No search recorded.";
@@ -440,8 +449,9 @@ function row(
     "aria-pressed": String(chosen),
   });
 }
+const transferStage = (r) => awaitingLibrary(r) ? "finishing" : r.seed ? "seeding" : r.state;
 function transferRow(r) {
-  const s = stages[r.state];
+  const s = stages[transferStage(r)];
   const moving = r.state === "downloading" && r.speed > 0 && !offline && !snapshot.live.stale;
   return row(r, {
     rowClass: "transfer-row " + (s?.[2] || "") + (moving ? " moving" : ""),
@@ -450,10 +460,11 @@ function transferRow(r) {
     sub: [
       context(r) || r.year,
       condition(r),
+      r.seed && onDisk(r) && (r.state === "paused" ? "Seeding paused" : "Seeding"),
       moving && bytes(r.speed) + "/s",
       moving && r.eta > 0 && duration(r.eta) + " left",
       r.health?.lastProgressAt && "Last growth " + when(r.health.lastProgressAt),
-      r.health && nextStep(r),
+      (r.health || awaitingLibrary(r)) && nextStep(r),
       r.rank && "Queue #" + r.rank,
     ].filter(Boolean).join(
       " · ",
@@ -469,7 +480,7 @@ function nav(s) {
   draw(
     "views",
     Object.entries(views).filter(([id]) =>
-      ["home", "library", "briefs", "stats", "activity"].includes(id)
+      ["home", "library", "transfers", "briefs", "stats", "activity"].includes(id)
     ).map((
       [id, name],
     ) =>
@@ -502,26 +513,27 @@ function transfers(s) {
     isolated &&
     isolated + (isolated === 1 ? " transfer needs attention" : " transfers need attention"),
   ].filter(Boolean).join(" · ");
-  const filtered = incoming.filter((r) => r.state === s.stage).sort((a, b) =>
-    (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.title.localeCompare(b.title)
-  );
+  const active = [...incoming, ...rows.filter((r) => !r.live && awaitingLibrary(r))];
+  const filtered = active.filter((r) => s.stage === "all" || transferStage(r) === s.stage).sort((
+    a,
+    b,
+  ) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.title.localeCompare(b.title));
   draw(
     "tools",
     titlebar("Transfers", recoverySummary),
     tag(
       "div",
-      "stage-grid",
-      Object.entries(stages).map(([id, [name, sign, kind]]) =>
-        btn("stage", [
-          glyph(sign, kind),
-          el("small", {}, name),
-          el(
-            "strong",
-            {},
-            snapshot.live.observed ? String(incoming.filter((r) => r.state === id).length) : "—",
-          ),
-        ], { "data-id": id, "aria-pressed": String(s.stage === id) })
-      ),
+      "chips",
+      Object.entries(stages).map(([id, [name]]) => {
+        const count = id === "all"
+          ? active.length
+          : active.filter((r) => transferStage(r) === id).length;
+        return btn("stage", [name, snapshot.live.observed && tag("span", "count", String(count))], {
+          "data-id": id,
+          "data-key": "transfer-stage-" + id,
+          "aria-pressed": String(s.stage === id),
+        });
+      }),
     ),
   );
   draw(
@@ -529,7 +541,9 @@ function transfers(s) {
     field(
       stages[s.stage][0],
       filtered.length ? filtered.map(transferRow) : empty(
-        snapshot.live.observed ? "No transfers in this stage." : "Waiting for the downloader.",
+        snapshot.live.observed
+          ? s.stage === "all" ? "No active transfers." : "No transfers in this stage."
+          : "Waiting for the downloader.",
       ),
     ),
     tag(
@@ -546,7 +560,7 @@ const isWanted = (r) =>
     .includes(r.state);
 function matchesStatus(r, f) {
   return f === "all" || (f === "wanted" && isWanted(r)) ||
-    (f === "available" && !r.archived && deliveredState(r)) || (f === "archived" && r.archived);
+    (f === "available" && onDisk(r)) || (f === "archived" && r.archived);
 }
 const opts = (values, value) =>
   values.map(([id, name]) => el("option", { value: id, selected: id === value }, name));
@@ -1096,19 +1110,29 @@ function home() {
   );
   const children = new Set(inboxRows.map(preceding).filter(Boolean));
   const recent = inboxRows.filter((m) => !children.has(m.id)).slice(0, 12);
+  const inProgress = rows.filter((r) =>
+    r.key && !r.archived && !r.review && !onDisk(r) &&
+    (awaitingLibrary(r) || ["downloading", "queued"].includes(r.state))
+  ).sort((a, b) => Number(awaitingLibrary(b)) - Number(awaitingLibrary(a)));
+  const work = inProgress.length > 0 && field(
+    "In progress",
+    inProgress.slice(0, 3).map(transferRow),
+    btn("view", "View transfers", { "data-id": "transfers", class: "text-link" }),
+  );
   frontShelf({
     el,
     tag,
     btn,
     draw,
     groups: series,
-    catalog: snapshot.catalog.rows,
+    catalog: rows,
     delivered,
     selected: state().feature,
     episode: state().episode,
     season: state().season,
     owner: canOperate(),
     actions: actions.controls,
+    work,
   });
   if (state().id) return;
   arrivalShelf();
@@ -2025,6 +2049,7 @@ function candidate(c, r) {
 }
 function itemContents(r) {
   const h = r.health || {}, search = r.search || {}, sw = r.releaseSwitch || {};
+  const canResume = r.state === "paused" && r.key && canOperate();
   const reason = r.reason?.split(", ").map((v) => words[v] || v).join(" · ");
   const details = [
     ["Catalog reference", r.id],
@@ -2036,6 +2061,7 @@ function itemContents(r) {
     ["Alternate hash", sw.newHash],
     ["Alternate rank", sw.rank],
     ["Raw state", r.state],
+    ["Staging cleanup", when(r.cleaned)],
     [
       "Provider references",
       r.candidates?.map((c) => c.provider + " " + c.id).join(", ") || r.providers,
@@ -2056,14 +2082,10 @@ function itemContents(r) {
     !r.review && r.key &&
     actions.controls(r, isEpisode(r) ? series.get(groupId(r.showId)) : null, r.season, false),
     review.some((item) => item.id === r.id) && guidance(r),
-    r.key && r.live && ["stall", "metadata-timeout"].includes(h.decision) && canOperate() &&
+    r.key && r.live && !r.seed && ["stall", "metadata-timeout"].includes(h.decision) &&
+    canOperate() &&
     resolutionButton("recheck", "Recheck transfer health", r),
-    r.state === "paused" && r.key && canOperate() &&
-    resolutionButton(
-      r.seed ? "reseed" : "resume",
-      r.seed ? "Resume seeding" : "Resume download",
-      r,
-    ),
+    canResume && !r.seed && resolutionButton("resume", "Resume download", r),
     r.key && ["wanted", "failed"].includes(r.state) &&
     ["authentication-error", "provider-error", "no-match", "no-releases"].includes(
       search.outcome,
@@ -2131,7 +2153,6 @@ function itemContents(r) {
       ["Last successful search", when(search.lastSuccessfulAt)],
       ["Release change", sw.phase && label(sw.phase)],
       ["Verified delivery", when(r.delivered)],
-      ["Staging cleanup", when(r.cleaned)],
       ["Search details", r.review ? null : reason],
       ...(r.identityLinks ?? []).map(
         (link) => [
@@ -2149,6 +2170,7 @@ function itemContents(r) {
       { "data-key": "tech" },
       el("summary", {}, "Technical details"),
       facts(details),
+      canResume && r.seed && resolutionButton("reseed", "Resume seeding", r),
       btn("copy", "Copy references", { class: "small" }),
     ),
     !r.review && r.live !== true && state().view !== "library" &&
