@@ -5,10 +5,11 @@ export function boardChanges() {
   let revision = 0;
   function frame(kind: string) {
     return encoder.encode(
-      "id: " + boot + ":" + revision + "\ndata: " + JSON.stringify({ kind }) + "\n\n",
+      "id: " + boot + ":" + revision + "\ndata: " +
+        JSON.stringify({ kind, revision: boot + ":" + revision }) + "\n\n",
     );
   }
-  function publish(kind: "catalog" | "live") {
+  function publish(kind: "catalog" | "live" | "briefs" | "arrivals") {
     revision++;
     const event = frame(kind);
     for (const client of clients) {

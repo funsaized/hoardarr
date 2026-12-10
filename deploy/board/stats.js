@@ -1,5 +1,6 @@
 import "./night-shift-chart.js";
-import { stock } from "./night-shift.js";
+import { statsReadings } from "./stats-readings.js";
+import { jacket } from "./night-shift.js";
 
 const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
@@ -54,7 +55,15 @@ function value(id, reading) {
 export function statsView(
   { navigate, state, byKey, byId, owner, requestCopy, missing, el, tag, draw, btn },
 ) {
-  let data, loading, timer, failed = false, limit = 6, feature, previousRange;
+  let limit = 6, feature, previousRange, chartReading, chartMetric;
+  const rangeLabel = { "1h": "last hour", "24h": "last 24 hours", "7d": "last 7 days" };
+  const readings = statsReadings(async (range, signal) => {
+    const response = await fetch("/api/stats?range=" + range, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+    });
+    if (!response.ok) throw Error("Stats unavailable");
+    return response.json();
+  }, paint);
   const root = $("stats");
   const match = (row) => row && (byKey(row.key) || byId(row.id));
   const heading = (row) => {
@@ -67,16 +76,13 @@ export function statsView(
       ? [r.title?.split(" · ").at(-1), r.episodeTitle].filter(Boolean).join(" · ")
       : row?.episodeTitle || "";
   };
-  const art = (row) => {
-    const r = match(row);
-    return stock(
-      r?.seriesKey || r?.showId && "series:" + r.showId || r?.key || row?.key || row?.id,
-    );
-  };
   function paint() {
     if (root.hidden) return;
     const s = state(), range = rangeOf(s), metric = metricOf(s);
-    const d = data?.range === range ? data : null;
+    const d = readings.shown, current = readings.latest, failed = readings.failed;
+    const switching = Boolean(d && d.range !== range);
+    root.dataset.range = range;
+    $("history-chart").setAttribute("aria-busy", String(!failed && (!d || switching)));
     root.querySelectorAll("[data-range]").forEach((b) =>
       b.setAttribute("aria-pressed", String(b.dataset.range === range))
     );
@@ -86,7 +92,10 @@ export function statsView(
     text(
       "stats-window",
       d
-        ? stamp.formatRange(d.start, d.end)
+        ? switching
+          ? (failed ? "Couldn’t load " : "Loading ") + range.toUpperCase() + " · Showing " +
+            rangeLabel[d.range]
+          : stamp.formatRange(d.start, d.end)
         : failed
         ? "Stats unavailable · reconnecting"
         : "Reading your library…",
@@ -96,49 +105,56 @@ export function statsView(
     value("time-value", minutes(d?.activeMs));
     value("transfers-value", metrics.transfers[1](d?.transfers));
     text("time-label", d?.partialHistory ? "Observed transfer time" : "Transfer time");
-    const readings = (d?.buckets || []).map((b) => ({
-      start: b.start,
-      end: b.end,
-      value: b[metric],
-    }));
-    const peak = Math.max(0, ...readings.map((p) => p.value ?? 0));
-    window.NightShiftChart.draw($("history-chart"), {
-      points: readings,
-      range,
-      label: labels[0],
-      formatValue: labels[1],
-      bars: metric === "transfers",
-      unitStep: metric === "bytes"
-        ? peak >= GiB ? GiB : peak >= 1048576 ? 1048576 : peak >= 1024 ? 1024 : 1
-        : metric === "activeMs"
-        ? peak >= 60000 ? 60000 : 1000
-        : 1,
-      minimumStep: metric === "transfers" ? 1 : 0,
-    });
+    if (chartReading !== d || chartMetric !== metric) {
+      chartReading = d;
+      chartMetric = metric;
+      const points = (d?.buckets || []).map((b) => ({
+        start: b.start,
+        end: b.end,
+        value: b[metric],
+      }));
+      const peak = Math.max(0, ...points.map((p) => p.value ?? 0));
+      window.NightShiftChart.draw($("history-chart"), {
+        points,
+        range: d?.range ?? range,
+        label: labels[0],
+        formatValue: labels[1],
+        bars: metric === "transfers",
+        unitStep: metric === "bytes"
+          ? peak >= GiB ? GiB : peak >= 1048576 ? 1048576 : peak >= 1024 ? 1024 : 1
+          : metric === "activeMs"
+          ? peak >= 60000 ? 60000 : 1000
+          : 1,
+        minimumStep: metric === "transfers" ? 1 : 0,
+      });
+    }
     const partial = d?.partialHistory && metric !== "transfers"
       ? " Gaps have no recorded samples."
       : "";
     text(
       "metric-description",
-      (failed ? "Connection lost. Showing the last reading. " : "") + labels[2] + partial,
+      (failed && d && !switching ? "Connection lost. Showing the last reading. " : "") + labels[2] +
+        partial,
     );
     text(
       "coverage-value",
-      Number.isFinite(d?.coveragePct) ? number.format(d.coveragePct) + "%" : "—",
+      Number.isFinite(current?.coveragePct) ? number.format(current.coveragePct) + "%" : "—",
     );
-    $("coverage-fill").style.width = (d?.coveragePct ?? 0) + "%";
+    $("coverage-fill").style.width = (current?.coveragePct ?? 0) + "%";
     text(
       "coverage-detail",
-      d?.totalCopies != null
-        ? d.localCopies + " of " + d.totalCopies + " cataloged copies on disk"
+      current?.totalCopies != null
+        ? current.localCopies + " of " + current.totalCopies + " cataloged copies on disk"
         : "Waiting for the catalog.",
     );
     text(
       "on-disk-size",
-      d?.localBytes != null ? size(d.localBytes) + " stored locally" : "Stored size unavailable",
+      current?.localBytes != null
+        ? size(current.localBytes) + " stored locally"
+        : "Stored size unavailable",
     );
-    const active = d?.active || [], recent = d?.recent || [];
-    const stale = failed || d?.liveStale || d?.catalogStale;
+    const active = current?.active || [], recent = d?.recent || [];
+    const stale = failed || current?.liveStale || current?.catalogStale;
     text(
       "stats-status",
       stale
@@ -157,7 +173,7 @@ export function statsView(
     );
     text("spotlight-title", heading(feature));
     text("spotlight-sub", description(feature));
-    $("spotlight-art").className = "spotlight-jacket art-" + art(feature);
+    draw("spotlight-art", jacket(el, match(feature), "spotlight-image"));
     $("open-featured").hidden = !feature;
     draw(
       "stats-queue",
@@ -217,7 +233,7 @@ export function statsView(
             tag(
               "span",
               "receipt-identity",
-              tag("i", "receipt-thumb art-" + art(r)),
+              jacket(el, match(r), "receipt-thumb"),
               tag(
                 "span",
                 "receipt-caption",
@@ -242,66 +258,39 @@ export function statsView(
     );
     $("more-deliveries").hidden = limit >= recent.length;
   }
-  async function refresh() {
-    if (root.hidden || document.hidden) return;
-    const range = rangeOf(state());
-    if (loading?.range === range) return;
-    loading?.controller.abort();
-    clearTimeout(timer);
-    const controller = new AbortController();
-    loading = { range, controller };
-    try {
-      const response = await fetch("/api/stats?range=" + range, {
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),
-      });
-      if (!response.ok) throw Error();
-      const result = await response.json();
-      if (controller.signal.aborted || result.range !== range) return;
-      data = result;
-      failed = false;
-    } catch {
-      if (!controller.signal.aborted) failed = true;
-    } finally {
-      if (loading?.controller === controller) {
-        loading = null;
-        paint();
-        timer = setTimeout(refresh, failed || data?.active?.length ? 5000 : 15000);
-      }
-    }
-  }
   root.addEventListener("click", (e) => {
     const b = e.target.closest("button");
     if (!b) return;
-    if (b.dataset.range) navigate({ range: b.dataset.range });
-    else if (b.dataset.metric) navigate({ metric: b.dataset.metric });
-    else if (b.id === "more-deliveries") {
+    if (b.dataset.range) {
+      if (b.dataset.range !== rangeOf(state())) navigate({ range: b.dataset.range });
+    } else if (b.dataset.metric) {
+      if (b.dataset.metric !== metricOf(state())) navigate({ metric: b.dataset.metric });
+    } else if (b.id === "more-deliveries") {
       limit += 10;
       paint();
     } else if (b.id === "request-copy" && missing()) requestCopy(missing());
     else if (b.id === "open-featured" || b.dataset.action === "stats-open") {
       const id = b.id === "open-featured" ? feature?.id : b.dataset.id;
-      const r = byId(id) || match([...data.active, ...data.recent].find((e) => e.id === id));
+      const r = byId(id) ||
+        match(
+          [...(readings.latest?.active || []), ...(readings.shown?.recent || [])].find((e) =>
+            e.id === id
+          ),
+        );
       if (r) navigate({ view: r.key ? "library" : "transfers", item: r.id }, { reset: true });
     }
   });
-  document.addEventListener("nightshift:reading", refresh);
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) void refresh();
-  });
+  document.addEventListener("nightshift:reading", readings.invalidate);
+  function selectVisible() {
+    readings.select(root.hidden || document.hidden ? null : rangeOf(state()));
+  }
+  document.addEventListener("visibilitychange", selectVisible);
   return (s) => {
-    const entering = root.hidden && s.view === "stats";
     root.hidden = s.view !== "stats";
-    if (root.hidden) {
-      clearTimeout(timer);
-      loading?.controller.abort();
-      loading = null;
-      return;
-    }
-    if (previousRange !== rangeOf(s)) {
-      limit = 6;
-      previousRange = rangeOf(s);
-      void refresh();
-    } else if (entering) void refresh();
+    selectVisible();
+    if (root.hidden) return;
+    if (previousRange !== rangeOf(s)) limit = 6;
+    previousRange = rangeOf(s);
     paint();
   };
 }

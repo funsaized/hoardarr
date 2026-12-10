@@ -1,3 +1,5 @@
+import { ArtworkAsset, ArtworkRecord } from "../../extensions/models/_lib/artwork.ts";
+import { briefReads, briefWriteOps } from "../../extensions/models/_lib/briefs.ts";
 import { boardChanges } from "./changes.ts";
 import { chatSocket, ChatStreams } from "../../src/chat_stream.ts";
 import { socketCall } from "../../extensions/models/_lib/socket.ts";
@@ -7,7 +9,7 @@ import { reviewRows, trackedIncidents } from "./reviews.ts";
 import { byteCount, libraryStats, TransferMeter, validRange } from "./stats.ts";
 // The browser only sees these projections. Provider responses can include private locators.
 export const catalogPredicate =
-  '(modelName == "requests" && specName == "displayLabel") || (modelName == "requests" && specName == "request" && attributes.intent.selection.scope in ["follow","through-finale"] && (!("endedAt" in attributes) || attributes.endedAt == null)) || (modelName == "requests" && specName == "request" && attributes.intent.selection.scope == "movie" && attributes.targets != null && size(attributes.targets) == 1) || (modelName == "movie-catalog" && specName == "movie") || (modelName == "episode-catalog" && specName in ["episode", "showList"]) || (modelName == "pipeline" && specName in ["archive","operatorDecision","transferObservation", "catalogIdentity", "searchState", "releaseSwitch", "episodeReview", "identityReview"] && (!("resolved" in attributes) || !attributes.resolved)) || (modelName == "pipeline" && specName == "feedReview" && attributes.state in ["pending","deferred"]) || (modelName == "tracked-tv" && (specName in ["episodeList","seriesDecision"] || (specName == "refreshStatus" && attributes.state != "ready")))';
+  '(modelName == "artwork" && specName == "artwork") || (modelName == "requests" && specName == "displayLabel") || (modelName == "requests" && specName == "request" && attributes.intent.selection.scope in ["follow","through-finale"] && (!("endedAt" in attributes) || attributes.endedAt == null)) || (modelName == "requests" && specName == "request" && attributes.intent.selection.scope == "movie" && attributes.targets != null && size(attributes.targets) == 1) || (modelName == "movie-catalog" && specName == "movie") || (modelName == "episode-catalog" && specName in ["episode", "showList"]) || (modelName == "pipeline" && specName in ["archive","operatorDecision","transferObservation", "catalogIdentity", "searchState", "releaseSwitch", "episodeReview", "identityReview"] && (!("resolved" in attributes) || !attributes.resolved)) || (modelName == "pipeline" && specName == "feedReview" && attributes.state in ["pending","deferred"]) || (modelName == "tracked-tv" && (specName in ["episodeList","seriesDecision"] || (specName == "refreshStatus" && attributes.state != "ready")))';
 const catalogFields = [
   "catalogId",
   "localId",
@@ -35,9 +37,9 @@ const catalogFields = [
   "localCleanedAt",
   "replacementRequestedAt",
 ];
-export const catalogProjection =
+export const catalogProjection = 'specName == "artwork" ? {"imageRecord":attributes} : ' +
   'specName == "displayLabel" ? {"labelKey":attributes.subject, "label":attributes.name} : ' +
-  'specName == "request" && attributes.intent.selection.scope in ["follow","through-finale"] ? {"followId":attributes.id,"series":"tmdbId" in attributes.intent.media ? attributes.intent.media.tmdbId : attributes.intent.media.catalogId,"revision":attributes.expandedAt != null ? attributes.expandedAt : attributes.acceptedAt} : ' +
+  'specName == "request" && attributes.intent.selection.scope in ["follow","through-finale"] ? {"followId":attributes.id,"series":"tmdbId" in attributes.intent.media ? attributes.intent.media.tmdbId : attributes.intent.media.catalogId,"revision":attributes.expandedAt != null ? attributes.expandedAt : attributes.acceptedAt,"scope":attributes.intent.selection.scope,"season":"season" in attributes.intent.selection ? attributes.intent.selection.season : null} : ' +
   'specName == "request" ? {"requestId": attributes.id, "movieId": "catalogId" in attributes.targets[0] ? attributes.targets[0].catalogId : attributes.targets[0].tmdbId} : ' +
   'specName == "operatorDecision" ? {"operatorDecision": attributes} : ' +
   'specName == "seriesDecision" ? {"decisionKey": name, "revision": attributes.revision} : ' +
@@ -245,13 +247,37 @@ export async function catalog(repo?: string) {
   for (const row of results) {
     if (row.catalogKey) identities.set(row.catalogKey, row.localId);
   }
+  const artwork = new Map<string, zArtwork>();
+  type zArtwork = ReturnType<typeof ArtworkRecord.parse>;
+  for (const row of results) {
+    if (row.imageRecord) {
+      const image = ArtworkRecord.parse(row.imageRecord);
+      artwork.set(image.subject, image);
+    }
+  }
+  const art = (key: string) => {
+    const image = artwork.get(key);
+    return image
+      ? {
+        thumbnail: "/api/artwork/" + image.thumbnail,
+        full: "/api/artwork/" + image.digest,
+        width: image.width,
+        height: image.height,
+        attribution: image.attribution,
+        creditUrl: image.creditUrl,
+      }
+      : undefined;
+  };
   const labels = new Map<string, string>();
-  const followBySeries = new Map<number, { id: string; revision: string }[]>();
+  const followBySeries = new Map<
+    number,
+    { id: string; revision: string; scope: string; season?: number }[]
+  >();
   for (const r of results) {
     if (r.labelKey) labels.set(r.labelKey, r.label);
     if (r.followId) {
       const list = followBySeries.get(r.series) ?? [];
-      list.push({ id: r.followId, revision: r.revision });
+      list.push({ id: r.followId, revision: r.revision, scope: r.scope, season: r.season });
       followBySeries.set(r.series, list);
     }
   }
@@ -261,6 +287,7 @@ export async function catalog(repo?: string) {
     key: "s-" + s.tmdbId,
     name: labels.get("s-" + s.tmdbId) ?? s.name,
     providerName: s.name,
+    artwork: art("s-" + s.tmdbId),
     follows: followBySeries.get(s.tmdbId) ?? [],
   }));
   const observations = new Map<string, Record<string, unknown>>();
@@ -307,7 +334,8 @@ export async function catalog(repo?: string) {
     rows: [
       ...reviewRows(results),
       ...results.filter((r: Record<string, unknown>) =>
-        !r.labelKey && !r.followId && !r.operatorDecision && !r.decisionKey && !r.trackedList &&
+        !r.imageRecord && !r.labelKey && !r.followId && !r.operatorDecision && !r.decisionKey &&
+        !r.trackedList &&
         !r.switchKey && !r.reviewKey &&
         !r.requestId && !r.archiveKey && !r.searchAttempts &&
         !r.shows && !r.observationKey && !r.catalogKey
@@ -315,6 +343,9 @@ export async function catalog(repo?: string) {
         r: Record<string, unknown>,
       ) => ({
         key: (r.showName ? "e-" : "m-") + (r.catalogId ?? r.tmdbEpisodeId ?? r.tmdbId),
+        artwork: art((r.showName ? "e-" : "m-") + (r.catalogId ?? r.tmdbEpisodeId ?? r.tmdbId)) ??
+          (r.showName ? art("s-" + (r.seriesCatalogId ?? r.showTmdbId)) : undefined),
+        seriesArtwork: r.showName ? art("s-" + (r.seriesCatalogId ?? r.showTmdbId)) : undefined,
         id: r.localId ??
           identities.get(
             r.showName ? `e-${r.catalogId ?? r.tmdbEpisodeId}` : `m-${r.catalogId ?? r.tmdbId}`,
@@ -421,6 +452,7 @@ export function cache<T>(
   load: () => Promise<T>,
   interval: (value: T) => number,
   changed?: (value: T, previous: T | undefined) => void,
+  equal?: (a: T, b: T) => boolean,
 ) {
   let generation = 0;
   let data: T | undefined,
@@ -437,12 +469,15 @@ export function cache<T>(
           const value = await load();
           if (generation !== startedAtGeneration) return;
           const previous = data;
-          data = value;
-          revision = crypto.randomUUID();
+          const changedReading = previous === undefined || !equal?.(previous, value);
+          if (changedReading) {
+            data = value;
+            revision = crypto.randomUUID();
+          }
           observed = Date.now();
           stale = false;
           next = observed + interval(value);
-          changed?.(value, previous);
+          if (changedReading) changed?.(value, previous);
         } catch {
           stale = true;
           next = Date.now() + 15000;
@@ -512,6 +547,7 @@ if (import.meta.main) {
     catalog,
     () => changes.watching ? 20000 : 60000,
     () => changes.publish("catalog"),
+    (a, b) => JSON.stringify(a) === JSON.stringify(b),
   );
   const readLive = cache(
     () => live(meter),
@@ -554,7 +590,15 @@ if (import.meta.main) {
       ],
       ["/operations.json", "operations.json", "application/json"],
       ["/reference.js", "reference.js", "text/javascript"],
-      ...["appearance.js", "night-shift.js", "actions.js", "stats.js", "night-shift-chart.js"].map((
+      ...[
+        "appearance.js",
+        "briefs.js",
+        "night-shift.js",
+        "actions.js",
+        "stats.js",
+        "stats-readings.js",
+        "night-shift-chart.js",
+      ].map((
         file,
       ) => ["/" + file, file, "text/javascript"]),
       ...["night-shift.css", "stats.css", "plot.css"].map((file) => ["/" + file, file, "text/css"]),
@@ -673,6 +717,38 @@ if (import.meta.main) {
     };
     const url = new URL(req.url);
     const route = url.pathname;
+    const artworkMatch = /^\/api\/artwork\/([a-f0-9]{64})$/.exec(route);
+    if (artworkMatch && req.method === "GET") {
+      const digest = artworkMatch[1];
+      const query = await new Deno.Command("/usr/local/bin/swamp", {
+        args: [
+          "data",
+          "query",
+          'modelName == "artwork" && specName == "image" && name == "image-' + digest + '"',
+          "--limit",
+          "1",
+          "--select",
+          "content",
+          "--json",
+        ],
+        stderr: "null",
+        signal: AbortSignal.timeout(8000),
+      }).output().catch(() => null);
+      const raw = query?.success
+        ? JSON.parse(new TextDecoder().decode(query.stdout)).results?.[0]
+        : null;
+      const asset = ArtworkAsset.safeParse(raw);
+      if (!asset.success || asset.data.digest !== digest) {
+        return new Response(null, { status: 404, headers });
+      }
+      return new Response(Uint8Array.fromBase64(asset.data.jpeg), {
+        headers: {
+          ...headers,
+          "Content-Type": "image/jpeg",
+          "Cache-Control": "private, max-age=31536000, immutable",
+        },
+      });
+    }
     if (route.startsWith("/api/library/live/") && req.method === "GET") {
       const match = /^\/api\/library\/live\/(msg-[a-f0-9]{64})(\/stream)?$/.exec(route);
       if (!commandOrigin(req.headers, Deno.args[1]) || !match) {
@@ -713,9 +789,15 @@ if (import.meta.main) {
         if (
           !frame || frame.version !== 1 ||
           ![
+            ...briefReads,
+            ...Object.keys(briefWriteOps),
             "titles.resolve",
             "titles.request",
             "library.rename",
+            "artwork.change",
+            "arrivals.get",
+            "arrivals.ack",
+            "files.get",
             "copies.request",
             "copies.preview",
             "copies.remove",
@@ -735,6 +817,8 @@ if (import.meta.main) {
           ["library.rename", "copies.request", "copies.remove", "titles.request", "follows.stop"]
             .includes(frame.op)
         ) readCatalog.invalidate();
+        if (Object.hasOwn(briefWriteOps, frame.op)) changes.publish("briefs");
+        if (frame.op === "arrivals.ack") changes.publish("arrivals");
         return Response.json(value, { headers });
       } catch {
         return Response.json(
@@ -877,7 +961,14 @@ if (import.meta.main) {
     if (route === "/api/board") {
       const [live, catalog] = await Promise.all([readLive(), readCatalog(false)]);
       return Response.json({
-        live,
+        live: live.revision && live.revision === url.searchParams.get("live")
+          ? {
+            revision: live.revision,
+            observed: live.observed,
+            stale: live.stale,
+            refreshing: live.refreshing,
+          }
+          : live,
         catalog: catalogResponse(catalog, url.searchParams.get("catalog")),
         operation,
         history,

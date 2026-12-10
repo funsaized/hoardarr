@@ -44,5 +44,21 @@
   "nordvpn": {
     "version": "6.0.2",
     "debSha256": "81df7907ca8cd54e0ed08b5221dd6be2bc2aac9c47300625bf9494a8dea943e1"
+  },
+  "agentBrowser": {
+    "version": "0.44.0",
+    "source": "https://github.com/vercel-labs/agent-browser/tree/v0.44.0",
+    "archive": "agent-browser-cli-linux-x64-gnu-0.44.0.tgz",
+    "archiveSha256": "bd27c036feb38847397d1957a9b589cf8ee3c72676f41b3d19903a1b7a3c1890",
+    "wrapperArchive": "agent-browser-0.44.0.tgz",
+    "wrapperArchiveSha256": "5c26522e4876d5517a12aa878f357dda535396782b425380bc23149e5c85cc0c",
+    "binarySha256": "d37c722d7424055d7f352c4be35a94249e3dc712906516d82f2650fce6789c54",
+    "swampIntegration": "2026.11.03.1"
+  },
+  "chromium": {
+    "version": "160.0.8195.19",
+    "archive": "chrome-headless-shell-linux64.zip",
+    "source": "https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.19/linux64/chrome-headless-shell-linux64.zip",
+    "archiveSha256": "0809928b7d89fff5fbb0f135afd93b950be8d4260631eda83f9ab7bda23e5e2b"
   }
 }

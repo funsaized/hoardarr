@@ -390,6 +390,20 @@ async function installUnlocked(
     definition: requestSupported ? "request-metadata" : actual.discovery,
     descriptor: selected.discovery,
   });
+  await define("artwork", "@funsaized/hoardarr/artwork", {
+    tmdb: config.providers.discovery === "tmdb",
+  });
+  if (config.guest) {
+    await define("research-browser", "@mgreten/agent-browser-batch", {
+      binaryPath: "/usr/local/libexec/hoardarr-browser-batch",
+      defaultTimeoutMs: 21000,
+    });
+  }
+  await define("brief-research", "@funsaized/hoardarr/brief-research", {
+    fixture: config.profile === "demo",
+    browser: Boolean(config.guest),
+    feeds: config.movieReleaseFeeds ?? [],
+  });
   await define("requests", "@funsaized/hoardarr/requests", {
     supported: requestSupported,
     resolveMethod: selected.discovery.methods.resolveTitle ?? "resolveTitle",
@@ -485,6 +499,8 @@ async function installUnlocked(
       ...(config.guest && config.providers.downloader === "torlink"
         ? ["hoardarr-transfer-sampling"]
         : []),
+      "hoardarr-artwork",
+      "hoardarr-briefs",
       "hoardarr-observation",
       "hoardarr-discovery",
       "hoardarr-acquisition",

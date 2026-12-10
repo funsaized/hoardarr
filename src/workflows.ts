@@ -620,6 +620,35 @@ export function workflowDefinitions(config: Config, ids: Record<string, string>)
           : {}),
       }]
       : []),
+    {
+      ...base("hoardarr-artwork", [job([method("cache-artwork", "artwork", "refresh")])], {
+        type: "object",
+        properties: {},
+      }),
+      ...(native && config.schedule.enabled
+        ? { trigger: { schedule: "*/5 * * * *", inputs: {}, catchUp: { policy: "none" } } }
+        : {}),
+    },
+    {
+      ...base("hoardarr-briefs", [job([
+        method("due", "requests", "dueBrief"),
+        skip(
+          method("collect", "brief-research", "collect", {
+            run: expr("steps.due.outputs.run"),
+          }, "due"),
+          'steps.due.outputs.run == ""',
+        ),
+        skip(
+          method("publish", "requests", "publishBrief", {
+            run: expr("steps.due.outputs.run"),
+          }, "collect"),
+          'steps.due.outputs.run == ""',
+        ),
+      ])], { type: "object", properties: {} }),
+      ...(native
+        ? { trigger: { schedule: "* * * * *", inputs: {}, catchUp: { policy: "none" } } }
+        : {}),
+    },
     base("hoardarr-observation", [job(observation)]),
     base("hoardarr-discovery", [job(discovery)]),
     base("hoardarr-acquisition", [job(acquisition)]),

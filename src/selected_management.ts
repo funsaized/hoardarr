@@ -15,7 +15,7 @@ export type SelectedSubject = {
   seriesKey?: string;
   seriesName?: string;
   season?: number;
-  follows: { id: string; revision: string }[];
+  follows: { id: string; revision: string; scope?: string; season?: number }[];
 };
 type Frame = { version: 1; op: string; input: Record<string, unknown> };
 type Answer = Extract<z.infer<typeof Reply>, { kind: "answer" }>;
@@ -83,14 +83,17 @@ export async function manageSelected(
     );
   }
   if (intent.action === "stop-follow") {
-    if (season !== undefined || selected.follows.length > 1) {
+    const matches = selected.follows.filter((rule) =>
+      season === undefined || rule.scope === "through-finale" && rule.season === season
+    );
+    if (matches.length > 1) {
       return question("Open the series and choose the specific follow to end.");
     }
-    if (!selected.follows.length) return answer(`The catalog has no active follow for ${name}.`);
-    const rule = selected.follows[0];
+    if (!matches.length) return answer(`The catalog has no active follow for ${label}.`);
+    const rule = matches[0];
     const observed = z.object({
       requests: z.array(z.object({ id: z.string(), following: z.boolean() })),
-    }).parse(await op("follows.stop", rule));
+    }).parse(await op("follows.stop", { id: rule.id, revision: rule.revision }));
     if (!observed.requests.some((r) => r.id === rule.id && !r.following)) {
       throw Error("Follow change unconfirmed");
     }

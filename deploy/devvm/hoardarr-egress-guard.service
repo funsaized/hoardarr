@@ -1,8 +1,8 @@
 [Unit]
 Description=Independent Hoardarr guest application egress guard
 DefaultDependencies=no
-Requires=hoardarragent.slice
-After=local-fs.target hoardarragent.slice
+Requires=hoardarragent.slice hoardarrresearch.slice
+After=local-fs.target hoardarragent.slice hoardarrresearch.slice
 Before=network-pre.target hoardarr-torlink.service hoardarr-swamp.service
 Wants=network-pre.target
 

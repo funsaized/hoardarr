@@ -116,6 +116,13 @@ export const RequestSchema = ExpansionInput.extend({
   error: z.string().nullable(),
   nextResolutionAt: z.iso.datetime().nullable(),
   endedAt: z.iso.datetime().optional(),
+  discovery: z.object({
+    brief: z.uuid(),
+    run: z.string().regex(/^[a-f0-9]{64}$/),
+    revision: z.number().int().positive(),
+    pick: z.string().regex(/^[a-f0-9]{64}$/),
+    automatic: z.boolean(),
+  }).optional(),
   copySelection: z.object({
     subject: z.string(),
     season: z.number().int().nonnegative().optional(),

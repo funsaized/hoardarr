@@ -42,13 +42,28 @@ if sys.argv[1] in grp.getgrnam('nordvpn').gr_mem:
 PY
 # No account was provisioned in this image. A remake rehydrates encrypted recovery state separately.
 sudo rm -rf /var/lib/nordvpn /root/.config/nordvpn
-sudo install -m 755 "$hoardarr_layer_tmp/runtime/bin/"{node,deno,swamp} /usr/local/bin/
+sudo install -m 755 "$hoardarr_layer_tmp/runtime/bin/"{node,deno,swamp,agent-browser} /usr/local/bin/
 sudo install -m 644 "$hoardarr_layer_tmp/runtime/swamp-source.tar.gz" /opt/hoardarr-swamp-source.tar.gz
 sudo install -d -m 755 /usr/share/hoardarr
 sudo cp -a "$hoardarr_layer_tmp/runtime/licenses" /usr/share/hoardarr/licenses
 sudo chown -R root:root /usr/share/hoardarr/licenses
 sudo chmod -R a+rX,go-w /usr/share/hoardarr/licenses
 sudo cp -a "$hoardarr_layer_tmp/runtime/torlink" /opt/torlink
+# Use Ubuntu's existing Chrome AppArmor attachment path for the Chromium sandbox.
+test -r /etc/apparmor.d/chrome
+sudo install -d -m 755 /opt/google
+sudo cp -a "$hoardarr_layer_tmp/runtime/chromium" /opt/google/chrome
+sudo mv /opt/google/chrome/chrome-headless-shell /opt/google/chrome/chrome
+sudo chown -R root:root /opt/google/chrome
+sudo chmod -R a+rX,go-w /opt/google/chrome
+sudo ln -s /opt/google/chrome/chrome /usr/local/bin/hoardarr-chromium
+sudo install -m 755 /dev/stdin /usr/local/bin/hoardarr-browser <<'SH'
+#!/bin/sh
+export AGENT_BROWSER_EXECUTABLE_PATH=/opt/google/chrome/chrome
+exec /usr/local/bin/agent-browser "$@"
+SH
+/usr/local/bin/hoardarr-chromium --version
+/usr/local/bin/agent-browser --version
 sudo cp -a "$hoardarr_layer_tmp/runtime/hoardarr" /opt/hoardarr
 sudo cp -a "$hoardarr_layer_tmp/runtime/public-extensions" /opt/hoardarr-public-extensions
 sudo cp -a "$hoardarr_layer_tmp/runtime/deno-cache" /opt/hoardarr-cache
@@ -67,7 +82,8 @@ sudo install -m 755 /opt/hoardarr/deploy/devvm/provision.py /usr/local/sbin/hoar
 sudo install -m 755 /opt/hoardarr/deploy/devvm/commission.py /usr/local/sbin/hoardarr-commission
 sudo install -m 755 /opt/hoardarr/deploy/devvm/rehydrate.py /usr/local/sbin/hoardarr-rehydrate
 sudo install -m 755 /opt/hoardarr/deploy/devvm/native_operator.py /usr/local/sbin/hoardarr-operator
-sudo install -m 644 /opt/hoardarr/deploy/devvm/hoardarragent.slice /etc/systemd/system/
+sudo install -m 755 /opt/hoardarr/deploy/devvm/browser-worker.py /usr/local/libexec/hoardarr-browser-batch
+sudo install -m 644 /opt/hoardarr/deploy/devvm/{hoardarragent,hoardarrresearch}.slice /etc/systemd/system/
 sudo install -m 644 /opt/hoardarr/deploy/devvm/hoardarr-egress-guard.service /etc/systemd/system/
 sudo install -D -m 644 /opt/hoardarr/deploy/devvm/nordvpnd-killswitch-ordering.conf /etc/systemd/system/nordvpnd-killswitch.service.d/hoardarr-ordering.conf
 sudo mkdir -p /etc/hoardarr

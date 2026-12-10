@@ -1,4 +1,5 @@
-import { frontShelf, stock } from "./night-shift.js";
+import { frontShelf, jacket } from "./night-shift.js";
+import { briefShelf } from "./briefs.js";
 import { statsView } from "./stats.js";
 import { libraryActions } from "./actions.js";
 import { commandGroups, stepDescriptions, workflowDescriptions } from "./reference.js";
@@ -126,8 +127,12 @@ function patch(parent, children) {
       for (const a of next.attributes) {
         if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value);
       }
+      if (next.onclick) old.onclick = next.onclick;
+      if (next.onsubmit) old.onsubmit = next.onsubmit;
       if (old.id !== "chat-log") patch(old, [...next.childNodes]);
-      if (old.tagName === "SELECT" && old.value !== next.value) old.value = next.value;
+      if (old.tagName === "SELECT" && !old.closest(".brief-form") && old.value !== next.value) {
+        old.value = next.value;
+      }
       if (old.tagName === "INPUT" && old.type === "search" && old.value !== next.value) {
         old.value = next.value;
       }
@@ -219,6 +224,13 @@ function navigate(changes, { replace = false, reset = false } = {}) {
     "",
     url,
   );
+  if (
+    from.view === "stats" && !reset &&
+    Object.keys(changes).every((k) => k === "range" || k === "metric")
+  ) {
+    stats(state());
+    return;
+  }
   message = "";
   render();
   if (from.id !== state().id) {
@@ -279,10 +291,17 @@ function refreshRows() {
     if (c.review || !isEpisode(c)) continue;
     const id = groupId(c.showId);
     if (!series.has(id)) {
-      series.set(id, { id, key: c.seriesKey, name: c.show || "Untitled series", episodes: [] });
+      series.set(id, {
+        id,
+        key: c.seriesKey,
+        name: c.show || "Untitled series",
+        episodes: [],
+        artwork: c.seriesArtwork,
+      });
     }
     series.get(id).key ||= c.seriesKey;
     series.get(id).follows ||= c.follows;
+    series.get(id).artwork ||= c.seriesArtwork;
     series.get(id).episodes.push(byId.get(String(c.id)));
   }
   for (const s of series.values()) {
@@ -669,7 +688,7 @@ function library(s) {
               tag(
                 "span",
                 "library-kind",
-                tag("i", "catalog-thumb art-" + stock(r.seriesKey || r.key || r.id)),
+                jacket(el, r, "catalog-thumb"),
                 tag("small", "", type),
               ),
               tag("span", "rowtext", tag("b", "", name), detail && tag("small", "", detail)),
@@ -718,6 +737,133 @@ async function libraryCall(op, input = {}) {
     );
   }
   return await response.json();
+}
+const briefs = briefShelf({
+  el,
+  draw,
+  call: libraryCall,
+  selected: () => params().get("brief"),
+  select: (id) => {
+    const url = new URL(location.href);
+    url.searchParams.set("brief", id);
+    history.replaceState(history.state, "", url);
+  },
+  titleFor: (key) => catalogByKey.get(key),
+  terminal: (id) => {
+    navigate({ subject: "brief:" + id, message: null });
+    commands();
+  },
+  openTitle: (key) => {
+    const title = catalogByKey.get(key);
+    if (title) navigate({ view: "library", item: title.id, receipt: null });
+  },
+});
+let arrivalsReading, arrivalsPending, arrivalsChecked = 0, displayedArrivals = [];
+const files = new Map();
+async function readArrivals(force = false) {
+  if (arrivalsPending || (!force && Date.now() - arrivalsChecked < 30000)) return;
+  arrivalsPending = true;
+  try {
+    arrivalsReading = await libraryCall("arrivals.get");
+    arrivalsChecked = Date.now();
+    arrivalShelf();
+  } catch {
+    /* Keep the previous reading. */
+  } finally {
+    arrivalsPending = false;
+  }
+}
+function arrivalShelf() {
+  const panel = $("arrivals-panel");
+  if (state().view !== "home" || state().id || !canOperate() || !arrivalsReading) {
+    panel.hidden = true;
+    return;
+  }
+  const known = new Set(arrivalsReading.seen);
+  displayedArrivals = delivered.filter((entry) =>
+    !entry.removedAt &&
+    entry.at > (arrivalsReading.through || "") && !known.has(entry.id)
+  ).slice(0, 4);
+  panel.hidden = !displayedArrivals.length;
+  if (panel.hidden) return;
+  draw(
+    "arrivals-panel",
+    field(
+      "New arrivals",
+      displayedArrivals.map(({ item, at, id }) =>
+        row(item, {
+          action: "arrival-open",
+          key: "arrival:" + id,
+          id,
+          symbol: "✓",
+          kind: "done",
+          sub: "Verified " + when(at),
+        })
+      ),
+      btn("arrivals-seen", "Mark all seen", { class: "small" }),
+    ),
+  );
+}
+async function acknowledge(arrivals, batch) {
+  try {
+    arrivalsReading = await libraryCall("arrivals.ack", {
+      receipts: arrivals.map((a) => ({ subject: a.item.key, verifiedAt: a.at })),
+      batch,
+    });
+    arrivalShelf();
+  } catch {
+    $("announce").textContent = "Could not acknowledge the delivery.";
+  }
+}
+function fileHistory(r) {
+  if (!r.deliveries?.length || !canOperate()) return null;
+  const at = params().get("receipt");
+  const key = [r.key, at, r.delivered, r.removedAt].join("|");
+  if (!files.has(key)) {
+    if (files.size > 100) files.clear();
+    files.set(key, null);
+    void libraryCall("files.get", { subject: r.key, verifiedAt: at || undefined }).then((value) => {
+      files.set(key, value);
+      if (state().id === r.id) render();
+    }).catch(() => {
+      files.set(key, false);
+      if (state().id === r.id) render();
+    });
+  }
+  const reading = files.get(key);
+  return field(
+    "Verified files",
+    reading === null ? el("p", {}, "Reading the delivery receipt…") : null,
+    reading === false
+      ? btn("file-retry", "Retry file record", { "data-id": key, class: "small" })
+      : null,
+    reading?.length === 0 ? el("p", {}, "This delivery predates retained file manifests.") : null,
+    Array.isArray(reading) && reading.map((record) => {
+      const event = r.deliveries.find((d) => d.at === record.verifiedAt);
+      return el(
+        "details",
+        {
+          open: !!at || record.verifiedAt === r.delivered,
+          "data-key": "files-" + record.verifiedAt,
+        },
+        el("summary", {}, when(record.verifiedAt) + (event?.removedAt ? " · Copy archived" : "")),
+        record.dir && el("p", {}, record.dir),
+        el(
+          "ul",
+          {},
+          record.files.map((file) =>
+            el(
+              "li",
+              {},
+              el("strong", {}, file.path),
+              " · " + bytes(file.bytes),
+              el("code", { class: "file-digest" }, file.sha256),
+            )
+          ),
+        ),
+      );
+    }),
+  );
 }
 const preceding = (m) => m?.parent || m?.previous;
 function conversationFor(id, rows = inboxRows) {
@@ -943,6 +1089,13 @@ function home() {
     actions: actions.controls,
   });
   if (state().id) return;
+  arrivalShelf();
+  if (canOperate()) void readArrivals();
+  $("brief-panel").hidden = !canOperate();
+  if (canOperate()) {
+    briefs.render();
+    void briefs.read();
+  }
   draw(
     "inspector",
     canOperate() && chat,
@@ -1927,6 +2080,7 @@ function itemContents(r) {
           : items.map((c) => candidate(c, r));
       }),
     ),
+    fileHistory(r),
     itemTimeline(r),
     facts([
       ["Progress", r.progress != null ? r.progress + "%" : null],
@@ -2330,7 +2484,10 @@ $("command-line").addEventListener("submit", (e) => {
   const input = $("command-text"), q = input.value.trim();
   if (!q || !canOperate() || sending) return;
   commandDialog.close();
-  if (state().view !== "home" || !$("library-text")) navigate({ view: "home" }, { reset: true });
+  if (state().view !== "home" || state().id || !$("library-text")) {
+    const subject = byId.get(state().id)?.key || params().get("subject");
+    navigate({ view: "home", subject }, { reset: true });
+  }
   input.value = "";
   $("library-text").value = q;
   $("library-form").requestSubmit();
@@ -2350,7 +2507,9 @@ function render() {
     }
   }
   nav(s);
-  $("mobile-prompt").hidden = !canOperate() || !!s.id;
+  $("mobile-prompt").hidden = !canOperate();
+  $("arrivals-panel").hidden = s.view !== "home" || !!s.id || !canOperate();
+  $("brief-panel").hidden = s.view !== "home" || !!s.id || !canOperate();
   const showingStats = s.view === "stats";
   workspace.hidden = showingStats;
   document.querySelector(".skip-content").href = showingStats ? "#stats-heading" : "#workspace";
@@ -2373,7 +2532,7 @@ function render() {
     draw("results", empty(offline ? "Board unavailable. Reconnecting…" : "Tuning in…"));
     return;
   }
-  const stamp = JSON.stringify([s, snapshot.catalog.revision, snapshot.catalog.observed]);
+  const stamp = JSON.stringify([s, snapshot.catalog.revision]);
   const catalogList = s.view === "library" || (s.view === "activity" && s.section === "deliveries");
   if (!catalogList || stamp !== listStamp) {
     ({ home, transfers, attention, library, activity }[s.view])(s);
@@ -2429,7 +2588,13 @@ function watchReadings() {
   } else if (!changes) {
     changes = new EventSource("/api/changes");
     changes.onopen = scheduleReading;
-    changes.onmessage = scheduleReading;
+    changes.onmessage = ({ data }) => {
+      const { kind } = JSON.parse(data);
+      if (kind === "briefs" && state().view === "home" && canOperate()) void briefs.read(true);
+      else if (kind === "arrivals" && state().view === "home" && canOperate()) {
+        void readArrivals(true);
+      } else if (kind !== "briefs" && kind !== "arrivals") scheduleReading();
+    };
   }
 }
 document.addEventListener("visibilitychange", watchReadings);
@@ -2446,6 +2611,7 @@ async function update() {
     try {
       const url = new URL("/api/board", location.href);
       if (snapshot?.catalog.revision) url.searchParams.set("catalog", snapshot.catalog.revision);
+      if (snapshot?.live.revision) url.searchParams.set("live", snapshot.live.revision);
       const response = await fetch(url, { signal: AbortSignal.timeout(55000) });
       if (!response.ok) throw Error();
       const board = await response.json();
@@ -2455,9 +2621,13 @@ async function update() {
         board.catalog.decisions = snapshot.catalog.decisions;
         board.catalog.incidents = snapshot.catalog.incidents;
       }
+      if (!("rows" in board.live)) board.live.rows = snapshot.live.rows;
+      const changed = !snapshot || snapshot.catalog.revision !== board.catalog.revision ||
+        snapshot.live.revision !== board.live.revision ||
+        snapshot.catalog.observed == null && board.catalog.observed != null;
       snapshot = board;
       offline = false;
-      refreshRows();
+      if (changed) refreshRows();
       recordSpeed();
     } catch {
       offline = true;
@@ -2652,9 +2822,24 @@ document.addEventListener("click", async (event) => {
     case "clear":
       navigate({ view: "library" }, { reset: true });
       break;
+    case "arrival-open": {
+      const receipt = displayedArrivals.find((entry) => entry.id === id);
+      if (receipt) {
+        navigate({ view: "library", item: receipt.item.id, receipt: receipt.at });
+        void acknowledge([receipt], false);
+      }
+      break;
+    }
+    case "arrivals-seen":
+      if (displayedArrivals.length) void acknowledge(displayedArrivals, true);
+      break;
+    case "file-retry":
+      files.delete(id);
+      render();
+      break;
     case "item":
     case "run-detail":
-      navigate({ item: id, parent: null });
+      navigate({ item: id, parent: null, receipt: null });
       break;
     case "episode":
       navigate({ item: id, parent: s.id });
@@ -2764,5 +2949,5 @@ update();
 setInterval(freshness, 5000);
 
 setInterval(() => {
-  if (!document.hidden && snapshot && !feedPaused) render();
+  if (!document.hidden && snapshot && !feedPaused && state().view !== "stats") render();
 }, 7000);

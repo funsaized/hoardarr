@@ -308,17 +308,31 @@
       inspectPoint();
     });
     new ResizeObserver(paint).observe(host);
+    let outgoing;
     return (next) => {
       const changed = lastRange !== next.range || options?.label !== next.label;
       if (changed) {
+        outgoing?.remove();
+        outgoing = null;
+        ink.getAnimations().forEach((a) => a.cancel());
+        if (bounds && !reducedMotion.matches && !document.hidden) {
+          const previous = ink.cloneNode(true);
+          ink.before(previous);
+          outgoing = previous;
+          const fade = previous.animate([{ opacity: 1 }, { opacity: 0 }], {
+            duration: 150,
+            easing: "ease-out",
+            fill: "forwards",
+          });
+          fade.onfinish = () => previous.remove();
+        }
         inspecting = control.matches(":focus-visible");
         selected = 0;
       }
       options = next;
       paint();
       if (changed && lastRange && !reducedMotion.matches && !document.hidden && ink.animate) {
-        ink.getAnimations().forEach((a) => a.cancel());
-        ink.animate([{ opacity: .45 }, { opacity: 1 }], { duration: 180, easing: "ease-out" });
+        ink.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: "ease-out" });
       }
       lastRange = next.range;
     };

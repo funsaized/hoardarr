@@ -68,6 +68,27 @@ with tarfile.open(verified("node.tar.xz",pins["node"]["archiveSha256"])) as arch
     member = archive.getmember("node-v" + pins["node"]["version"] + "-linux-x64/bin/node")
     with archive.extractfile(member) as inp, (runtime / "bin/node").open("wb") as out:
         shutil.copyfileobj(inp,out)
+browser = pins["agentBrowser"]
+with tarfile.open(verified(browser["archive"], browser["archiveSha256"])) as archive:
+    with archive.extractfile("package/bin/agent-browser") as inp, (runtime / "bin/agent-browser").open("wb") as out:
+        shutil.copyfileobj(inp, out)
+with (runtime / "bin/agent-browser").open("rb") as stream:
+    if hashlib.file_digest(stream, "sha256").hexdigest() != browser["binarySha256"]:
+        raise RuntimeError("agent-browser executable differs from its published pin")
+with tarfile.open(verified(browser["wrapperArchive"], browser["wrapperArchiveSha256"])) as archive:
+    with archive.extractfile("package/LICENSE") as inp, (runtime / "licenses/agent-browser-LICENSE").open("wb") as out:
+        shutil.copyfileobj(inp, out)
+chromium = pins["chromium"]
+with zipfile.ZipFile(verified(chromium["archive"], chromium["archiveSha256"])) as archive:
+    for name in archive.namelist():
+        relative = Path(name)
+        if relative.is_absolute() or ".." in relative.parts or relative.parts[:1] != ("chrome-headless-shell-linux64",):
+            raise RuntimeError("Unexpected Chromium archive path")
+    archive.extractall(runtime)
+(runtime / "chrome-headless-shell-linux64").rename(runtime / "chromium")
+(runtime / "chromium/chrome-headless-shell").chmod(0o755)
+if not (runtime / "chromium/LICENSE.headless_shell").is_file():
+    raise RuntimeError("Chromium notices are required")
 for file in (runtime / "bin").iterdir():
     file.chmod(0o755)
 app = runtime / "hoardarr"

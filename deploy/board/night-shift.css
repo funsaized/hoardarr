@@ -827,3 +827,77 @@ dialog::backdrop {
   color: var(--muted);
   border-radius: 12px;
 }
+
+#brief-panel {
+  margin-block: 1.5rem;
+}
+#brief-panel > p:empty {
+  display: none;
+}
+.brief-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  gap: .65rem;
+  margin-block: .65rem;
+}
+.brief-form label {
+  display: grid;
+  gap: .25rem;
+}
+.brief-form input,
+.brief-form select,
+.brief-form textarea {
+  width: 100%;
+  min-width: 0;
+}
+.brief-pick {
+  display: grid;
+  grid-template-columns: 3rem minmax(0, 1fr);
+  gap: .85rem;
+  padding-block: .8rem;
+  border-top: 1px solid currentColor;
+}
+.brief-pick h3,
+.brief-pick p {
+  margin: 0 0 .35rem;
+}
+.brief-jacket {
+  display: grid;
+  place-items: center;
+  align-self: start;
+  aspect-ratio: 2 / 3;
+  border: 1px solid currentColor;
+  font-variant-numeric: tabular-nums;
+}
+.brief-detail {
+  margin-block-start: 1rem;
+}
+
+img.jacket-art {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 42%;
+}
+img.catalog-thumb,
+img.brief-jacket {
+  width: 100%;
+  object-fit: cover;
+}
+img.catalog-thumb {
+  width: 40px;
+  height: 32px;
+}
+img.brief-jacket {
+  height: auto;
+}
+.art-credit {
+  display: inline-block;
+  margin-block-start: .5rem;
+  font-size: .75rem;
+}
+
+.file-digest {
+  display: block;
+  overflow-wrap: anywhere;
+}

@@ -41,6 +41,14 @@ Also download the official Deno Linux x86-64 zip as `deno.zip` and Node Linux x6
 source contains the modified Swamp source and build tasks. Its patch is also in
 `deploy/devvm/patches`.
 
+Find the browser inputs under `agentBrowser` and `chromium` in
+[`pins.json`](../../deploy/devvm/pins.json). Download the two versioned agent-browser npm archives
+and the Linux Chromium headless shell archive into the same artifacts directory. Keep the original
+filenames. The layer verifies each archive and retains its license notices.
+
+Use `hoardarr-browser --session board-qa` for dashboard qualification. Research runs launch in their
+own service with a fresh browser home and reach approved public sites through the VPN.
+
 ## 3. Acquire OS packages
 
 Acquire the OS packages listed in `deploy/devvm/package-checks.json` from authenticated Ubuntu and

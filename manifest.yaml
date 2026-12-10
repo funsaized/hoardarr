@@ -1,6 +1,6 @@
 manifestVersion: 1
 name: "@funsaized/hoardarr"
-version: 2026.12.09.2
+version: 2026.12.09.3
 description: Recoverable movie and TV automation with configurable Swamp providers
 license: MIT
 repository: https://github.com/funsaized/hoardarr
@@ -10,6 +10,8 @@ models:
   - pipeline.ts
   - archives.ts
   - requests.ts
+  - artwork.ts
+  - brief_research.ts
   - request_metadata.ts
   - movie_discovery.ts
   - local_destination.ts
@@ -47,6 +49,9 @@ include:
   - _lib/inbox.ts
   - _lib/collection.ts
   - _lib/requests.ts
+  - _lib/arrivals.ts
+  - _lib/artwork.ts
+  - _lib/briefs.ts
   - _lib/metadata_retry.ts
   - _lib/switch_pipeline.ts
   - _lib/switch_release.ts

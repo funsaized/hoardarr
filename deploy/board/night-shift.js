@@ -1,8 +1,17 @@
-// House jackets belong to a stable catalog identity, including after a display-name edit.
-export function stock(id) {
-  let hash = 0;
-  for (const c of String(id)) hash = (Math.imul(hash, 31) + c.charCodeAt(0)) | 0;
-  return ["signal", "atlas", "orbit", "violet"][hash >>> 0 & 3];
+// An image is resolved by catalog identity. The title and year remain visible without art.
+export function jacket(el, row, klass, full = false) {
+  const artwork = row?.artwork;
+  return artwork
+    ? el("img", {
+      class: klass,
+      src: full ? artwork.full : artwork.thumbnail,
+      alt: "",
+      width: artwork.width,
+      height: artwork.height,
+      loading: full ? "eager" : "lazy",
+      decoding: "async",
+    })
+    : null;
 }
 export function onDisk(r) {
   return !r.archived &&
@@ -13,6 +22,8 @@ export function frontShelf(
 ) {
   const movies = catalog.filter((r) => !r.review && r.key?.startsWith("m-"));
   const titles = [...groups.values(), ...movies].sort((a, b) =>
+    Number(Boolean(b.selected)) - Number(Boolean(a.selected)) ||
+    String(b.delivered ?? "").localeCompare(String(a.delivered ?? "")) ||
     (a.name || a.title).localeCompare(b.name || b.title, undefined, { numeric: true })
   );
   const last = delivered[0]?.item;
@@ -28,11 +39,11 @@ export function frontShelf(
   const hero = el(
     "section",
     {
-      class: "sleeve art-" + stock(r?.key || r?.id || "home"),
+      class: "sleeve",
       "data-key": "sleeve:" + (r?.id || "home"),
       "aria-labelledby": "sleeve-title",
     },
-    tag("div", "jacket-art"),
+    jacket(el, r, "jacket-art", true),
     tag(
       "div",
       "sleeve-nav",
@@ -138,20 +149,29 @@ export function frontShelf(
           .filter(Boolean).join(" · "),
       ),
     actions(unit || r, r, pickedSeason),
+    (unit?.artwork ?? r.artwork) && el("a", {
+      class: "art-credit",
+      href: (unit?.artwork ?? r.artwork).creditUrl,
+      rel: "noopener noreferrer",
+      target: "_blank",
+    }, "Artwork from " + (unit?.artwork ?? r.artwork).attribution),
   );
   // Keep the first shelf useful for a collection with thousands of titles. Browse exposes every entry.
-  const featured = titles.slice(0, 8);
-  if (!featured.includes(r)) featured[featured.length - 1] = r;
+  const featured = titles.filter((title) => title.id !== r.id).slice(0, 8);
   const cards = el(
     "div",
     { class: "jacket-grid" },
     featured.map((t) =>
       btn("feature", [
-        tag("span", "jacket-art"),
-        tag("span", "card-type", t.episodes ? "Series" : "Movie"),
+        jacket(el, t, "jacket-art"),
+        tag(
+          "span",
+          "card-type",
+          [t.year, t.episodes ? "Series" : "Movie"].filter(Boolean).join(" · "),
+        ),
         tag("strong", "", t.name || t.title),
       ], {
-        class: "jacket-card art-" + stock(t.key || t.id),
+        class: "jacket-card",
         "data-id": t.id,
         "aria-pressed": String(t.id === r.id),
       })

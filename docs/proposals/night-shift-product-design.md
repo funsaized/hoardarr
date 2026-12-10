@@ -17,6 +17,10 @@ records share state in the browser. You can also add a movie by name, change its
 preview the removal of a copy. The built-in command interpreter and timed transfers simulate the
 experience. [Open Night Shift](night-shift-demo.html)
 
+The [product architecture and rollout](browser-discovery.md) carries this study into the appliance.
+It covers the returning owner, discovery briefs, title-specific artwork and the checks for a live
+release.
+
 ## The first minute and the return visit
 
 **A new owner.** Start with one question, “What belongs on your shelf?” Give the prompt focus on

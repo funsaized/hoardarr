@@ -1,0 +1,7 @@
+[Unit]
+Description=Isolated Hoardarr public-source Chromium sessions
+DefaultDependencies=no
+
+[Slice]
+MemoryMax=1G
+TasksMax=128

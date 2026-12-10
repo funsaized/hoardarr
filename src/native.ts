@@ -323,6 +323,18 @@ export async function guestAssets(config: Config, repo: string, output?: string)
     join(path, "hoardarr-swamp-feed@.service"),
     "[Unit]\nDescription=Follow Swamp service messages\n[Service]\nDynamicUser=yes\nSupplementaryGroups=systemd-journal\nNoNewPrivileges=yes\nProtectSystem=strict\nProtectHome=yes\nPrivateTmp=yes\nStandardInput=socket\nStandardOutput=socket\nStandardError=journal\nExecStart=/usr/bin/journalctl --follow --no-pager --quiet --lines=80 --unit=hoardarr-swamp.service --output=json --output-fields=MESSAGE,PRIORITY,_SYSTEMD_UNIT\n",
   );
+  await Deno.writeTextFile(
+    join(path, "hoardarr-research-browser.socket"),
+    `[Unit]\nPartOf=hoardarr-swamp.service\n[Socket]\nListenStream=/run/hoardarr/research-browser.sock\nAccept=yes\nSocketUser=${g.user}\nSocketMode=0600\nMaxConnections=1\n`,
+  );
+  await Deno.writeTextFile(
+    join(path, "hoardarr-research-browser@.service"),
+    `[Unit]\nRequires=hoardarr-egress-guard.service\nAfter=hoardarr-egress-guard.service\nPartOf=hoardarr-swamp.service\n[Service]\nType=exec\nDynamicUser=yes\nSlice=hoardarrresearch.slice\nPrivateTmp=yes\nPrivateDevices=yes\nProtectHome=yes\nProtectSystem=strict\nProtectProc=invisible\nNoNewPrivileges=yes\nCapabilityBoundingSet=\nRestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK\nInaccessiblePaths=-/run/hoardarr -/run/hoardarr-board -/mnt -/media -/etc/hoardarr/instance.json ${
+      q(repo)
+    } ${
+      q(g.projectRoot)
+    }\nBindReadOnlyPaths=/etc/hoardarr/resolv.conf:/etc/resolv.conf\nStandardInput=socket\nStandardOutput=socket\nStandardError=journal\nRuntimeMaxSec=22\nKillMode=control-group\nExecStart=/usr/local/libexec/hoardarr-browser-batch serve\n`,
+  );
   for (const [socket, command] of [["library", "adapter-call"], ["board-library", "board-call"]]) {
     await Deno.writeTextFile(
       join(path, "hoardarr-" + socket + ".socket"),
@@ -417,7 +429,7 @@ export async function guestAssets(config: Config, repo: string, output?: string)
     // A failed initial downloader preflight must not cancel the control server's
     // start job. Each service retries its own protected VPN/storage preflight.
     const dependency = name === "hoardarr-swamp"
-      ? `Wants=${after} hoardarr-board.service hoardarr-library.socket hoardarr-board-library.socket hoardarr-inbox.timer${
+      ? `Wants=${after} hoardarr-board.service hoardarr-library.socket hoardarr-board-library.socket hoardarr-research-browser.socket hoardarr-inbox.timer${
         g.inboxAgent !== "external" ? " hoardarr-inbox-agent.socket" : ""
       }${g.identityAgent !== false ? " hoardarr-identity-agent.socket" : ""}\n`
       : `Requires=${after}\n`;

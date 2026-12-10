@@ -227,6 +227,8 @@ export const commandGroups = [
 ];
 
 export const workflowDescriptions = {
+  "hoardarr-artwork": "Cache posters and episode stills from confirmed identities.",
+  "hoardarr-briefs": "Research due owner briefs and publish evidence-backed picks.",
   media: "Coordinates each media run, including online searches and sequential library deliveries.",
   "hoardarr-observation":
     "Compares the catalog with downloader state and prepares completed transfers for delivery.",
@@ -241,6 +243,10 @@ export const workflowDescriptions = {
 };
 
 export const stepDescriptions = {
+  "cache-artwork": "Refresh a bounded batch of artwork.",
+  due: "Queue due brief occurrences.",
+  collect: "Commit bounded release evidence.",
+  publish: "Publish picks and apply current acquisition choices.",
   "coordinator.acquire": "Reserve the installation for this run.",
   "coordinator.release": "Release ownership for the next run.",
   "coordinator.assert": "Verify that the interrupted run still owns the installation.",

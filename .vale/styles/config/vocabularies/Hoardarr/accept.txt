@@ -40,3 +40,4 @@ polkit
 tbhb
 IMDb
 TVmaze
+Plex

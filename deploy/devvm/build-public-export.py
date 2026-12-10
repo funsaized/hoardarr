@@ -58,7 +58,7 @@ def main():
     run([args.swamp.resolve(), 'repo', 'init', repo, '--no-vault', '--tool', 'none', '--json'])
     run([args.swamp.resolve(), 'datastore', 'setup', 'filesystem', '--path', work / 'datastore', '--json'], repo)
     run([args.swamp.resolve(), 'datastore', 'config', 'migrate', '--json'], repo)
-    for package, version in {'@funsaized/torlink': '2026.11.05.1', '@keeb/mms': '2026.07.18.1', '@whyvez/disk-usage': '2026.05.28.1'}.items():
+    for package, version in {'@funsaized/torlink': '2026.11.05.1', '@keeb/mms': '2026.07.18.1', '@whyvez/disk-usage': '2026.05.28.1', '@mgreten/agent-browser-batch': pins['agentBrowser']['swampIntegration']}.items():
         run([args.swamp.resolve(), 'extension', 'pull', package + '@' + version, '--yes', '--json'], repo)
     extensions = public / 'public-extensions'; extensions.mkdir()
     config = repo / '.swamp/config'

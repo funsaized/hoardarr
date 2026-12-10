@@ -87,6 +87,9 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
         "select",
         { name: "scope" },
         ...[["episode", "One episode"], ["season", "One season"], ["series", "Whole series"], [
+          "through-finale",
+          "Through the season finale",
+        ], [
           "follow",
           "Follow new episodes",
         ]].map(([value, title]) =>
@@ -119,9 +122,22 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
           value: defaults.episode || 1,
         }),
       );
+      const finale = el(
+        "label",
+        {},
+        "Final episode number, if known",
+        el("input", { name: "finalEpisode", type: "number", min: 1, max: 10000 }),
+      );
+      const preview = el("p", { role: "status" });
       const setScope = () => {
-        season.hidden = !["season", "episode"].includes(scope.value);
+        season.hidden = !["season", "episode", "through-finale"].includes(scope.value);
         episode.hidden = scope.value !== "episode";
+        finale.hidden = scope.value !== "through-finale";
+        preview.textContent = scope.value === "through-finale"
+          ? "Request this season’s aired episodes and add later episodes through its finale. Leave the finale blank if you don’t know it."
+          : scope.value === "follow"
+          ? "Request aired episodes and follow new episodes in future seasons."
+          : "";
       };
       scope.addEventListener("change", setScope);
       setScope();
@@ -131,14 +147,19 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
         media === "tv" && el("label", {}, "Request", scope),
         media === "tv" && season,
         media === "tv" && episode,
+        media === "tv" && finale,
+        media === "tv" && preview,
         submit("Send request"),
       ], async (input, seq) => {
         const selected = result.candidates[Number(input.get("candidate"))],
           selection = { scope: media === "movie" ? "movie" : scope.value };
-        if (["episode", "season"].includes(selection.scope)) {
+        if (["episode", "season", "through-finale"].includes(selection.scope)) {
           selection.season = Number(input.get("season"));
         }
         if (selection.scope === "episode") selection.episode = Number(input.get("episode"));
+        if (selection.scope === "through-finale" && input.get("finalEpisode")) {
+          selection.finalEpisode = Number(input.get("finalEpisode"));
+        }
         const identity = selected.localId
           ? { localId: selected.localId }
           : { tmdbId: selected.tmdbId };
@@ -161,17 +182,11 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
     if (!owner() || !row) return;
     const group = !!row.episodes, name = row.name || row.episodeTitle || row.title;
     const subject = row.key;
-    if (type === "follow") {
+    if (type === "follow" || type === "through-finale") {
       add({
         name: row.providerName || (group ? row.name : row.show || row.title),
         media: group || row.show ? "tv" : "movie",
-        scope: type === "follow"
-          ? "follow"
-          : group
-          ? season != null ? "season" : "series"
-          : row.show
-          ? "episode"
-          : "movie",
+        scope: type,
         season: season ?? row.season,
         episode: row.episode,
       });
@@ -179,6 +194,24 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
     }
     if (!subject) return;
     const target = season != null ? { subject, season } : { subject };
+    if (type === "artwork") {
+      open("Change artwork");
+      const f = form([
+        textField("JPEG URL from TVmaze or TMDB", "source"),
+        textField("Artwork credit", "attribution"),
+        submit("Pin artwork"),
+      ], async (v, seq) => {
+        await call("artwork.change", {
+          subject,
+          source: v.get("source"),
+          attribution: v.get("attribution"),
+        });
+        success(seq, "Artwork choice saved. The next refresh will fetch the image.");
+      });
+      show(f);
+      f.querySelector("input").focus();
+      return;
+    }
     if (type === "rename") {
       open("Rename " + (group ? "series" : row.show ? "episode" : "movie"));
       const previous = group ? row.name : row.show ? row.episodeTitle || "" : row.title;
@@ -216,7 +249,15 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
     }
     if (type === "stop-follow") {
       open("Stop following");
-      const choices = (row.follows || []).map((r) => el("option", { value: r.id }, r.id));
+      const choices = (row.follows || []).map((r) =>
+        el(
+          "option",
+          { value: r.id },
+          r.scope === "through-finale"
+            ? "Season " + r.season + " through its finale"
+            : "Future seasons",
+        )
+      );
       show(
         form([
           el("p", {}, name),
@@ -224,7 +265,7 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
           submit("Stop following"),
         ], async (f, seq) => {
           const follow = row.follows.find((v) => v.id === f.get("id"));
-          await call("follows.stop", follow);
+          await call("follows.stop", { id: follow.id, revision: follow.revision });
           success(seq, "Follow ended. Existing files are still on disk.");
         }),
       );
@@ -334,6 +375,7 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
     }
     const more = [];
     if (row.key) {
+      more.push(action("artwork", "Change artwork…", row));
       more.push(
         action("rename", "Rename " + (isGroup ? "series" : row.show ? "episode" : "movie"), row),
       );
@@ -343,12 +385,25 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
     }
     if (group?.episodes && group.key) {
       if (row.id !== group.id) more.push(action("rename", "Rename series", group));
-      if (group.follows?.length) more.push(action("stop-follow", "Stop following", group));
-      else more.push(action("follow", "Follow new episodes", group));
+      if (group.follows?.length) more.push(action("stop-follow", "Stop following…", group));
+      if (!group.follows?.some((request) => request.scope === "follow")) {
+        more.push(action("follow", "Follow new episodes", group));
+      }
       if (group.episodes.some((e) => e.archived || !e.delivered)) {
         more.push(action("get", "Fill series gaps", group));
       }
       if (season != null) {
+        if (
+          !group.follows?.some((request) =>
+            request.scope === "through-finale" && request.season === season
+          )
+        ) {
+          more.push(
+            action("through-finale", "Get through the season finale", group, {
+              "data-season": season,
+            }),
+          );
+        }
         const members = group.episodes.filter((e) => e.season === season);
         if (members.some((e) => !e.delivered || e.archived)) {
           more.push(action("get", "Fill season gaps", group, { "data-season": season }));

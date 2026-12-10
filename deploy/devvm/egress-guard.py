@@ -21,8 +21,17 @@ if interface not in ("nordlynx", "nordtun"):
 if not isinstance(uid, int) or isinstance(uid, bool) or uid <= 0:
     sys.exit("Refusing invalid application UID")
 rules = f"""table inet hoardarr {{
+  chain research_output {{
+    oifname "lo" tcp dport 32768-65535 counter accept
+    oifname "lo" ct state established tcp sport 32768-65535 counter accept
+    ip daddr {{ 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 }} counter reject
+    ip6 daddr {{ ::1/128, fc00::/7, fe80::/10 }} counter reject
+    oifname "{interface}" counter accept
+    counter reject with icmpx type admin-prohibited
+  }}
   chain application_output {{
     type filter hook output priority -20; policy accept;
+    socket cgroupv2 level 1 "hoardarrresearch.slice" jump research_output
     socket cgroupv2 level 1 "hoardarragent.slice" return
     meta skuid != {uid} return
     oifname "{interface}" counter accept

@@ -773,3 +773,36 @@ Deno.test("message retries survive a lost reply, expired claims and competing cl
     await h.run("requests", "putMessage", { actor: "board", input: continuation });
     await rejects(() => h.run("requests", "putMessage", { actor: "other", input: continuation }));
   }));
+
+Deno.test("Pausing a brief mid-research preserves its picks and prevents automatic demand", () =>
+  temporary(async (root) => {
+    const h = harness(root), id = crypto.randomUUID();
+    const settings = { text: "Find one film", cadence: "friday", acquisition: "automatic" };
+    await h.run("requests", "saveBrief", { id, revision: 0, settings });
+    const key = crypto.randomUUID();
+    await h.run("requests", "runBrief", { id, revision: 1, key });
+    await h.run("requests", "dueBrief");
+    const run = String(h.store("requests").get("brief-work-current")!.attributes.run);
+    await h.run("requests", "pauseBrief", { id, revision: 1, key: crypto.randomUUID() });
+    h.store("brief-research").set("observations-" + run, {
+      spec: "observations",
+      attributes: {
+        id: run,
+        sightings: [{
+          title: "The Unseen Film",
+          year: 2026,
+          imdbId: "tt98765003",
+          release: { region: "US", date: "2026-06-01" },
+          evidence: [{
+            url: "https://example.test/film",
+            retrievedAt: "2026-12-01T00:00:00Z",
+            claims: ["identity", "home-release"],
+          }],
+        }],
+      },
+    });
+    await h.run("requests", "publishBrief", { run });
+    await h.run("requests", "publishBrief", { run });
+    deepStrictEqual(h.store("requests").get("brief-run-" + run)?.attributes.state, "complete");
+    assert([...h.store("requests").values()].every((entry) => entry.spec !== "request"));
+  }));

@@ -1,3 +1,5 @@
+import { Acknowledge, ArrivalReading } from "./_lib/arrivals.ts";
+import { ArtworkChoice } from "./_lib/artwork.ts";
 import { collectionRows, copyRequest, CopySelection, Label, Rename } from "./_lib/collection.ts";
 import { checkedAnswer, CuratorCase, Verdict } from "./_lib/identity_resolution.ts";
 import {
@@ -17,8 +19,23 @@ import {
 } from "./_lib/inbox.ts";
 import { episodeCatalogId } from "./_lib/catalog_identity.ts";
 /** Durable user intent; only the owned media workflow may ingest acquisition targets. */
-import { movieCatalogId } from "./_lib/catalog_identity.ts";
+import { libraryItemId, movieCatalogId } from "./_lib/catalog_identity.ts";
 import { z } from "npm:zod@4.5.1";
+import {
+  Brief,
+  BriefCommand,
+  BriefDecision,
+  BriefObservation,
+  BriefRun,
+  canonical,
+  Decision,
+  decisionName,
+  digest,
+  friday,
+  rank,
+  SaveBrief,
+} from "./_lib/briefs.ts";
+import { CandidateSchema } from "./_lib/requests.ts";
 import {
   assertAdmission,
   assertLease,
@@ -69,6 +86,7 @@ const Submit = z.object({
   category: z.enum(["tv", "anime"]).default("tv"),
   idempotencyKey: z.string().min(1).max(200),
   text: z.string().max(4000),
+  discovery: RequestSchema.shape.discovery,
 });
 const resource = (schema: z.ZodType, description: string, lifetime = "infinite") => ({
   schema,
@@ -188,6 +206,7 @@ async function acceptResolved(args: z.infer<typeof Submit>, ctx: Context) {
     fingerprint: fingerprint(intent),
     intent,
     text: args.text,
+    discovery: args.discovery,
     resolutionId: args.resolutionId,
     acceptedAt,
     targets: target ? [target] : null,
@@ -235,9 +254,178 @@ async function acceptedTurn(
     }),
   );
 }
+async function queueBrief(ctx: Context, brief: z.infer<typeof Brief>, occurrence: string) {
+  const id = digest([brief.id, occurrence]);
+  const name = "brief-run-" + id;
+  const prior = await ctx.readResource(name);
+  if (prior) return BriefRun.parse(prior);
+  const now = Date.now();
+  const run = BriefRun.parse({
+    id,
+    brief,
+    occurrence,
+    createdAt: new Date(now).toISOString(),
+    deadline: new Date(now + 30 * 60 * 1000).toISOString(),
+    state: "queued",
+    picks: [],
+  });
+  await ctx.writeResource("briefRun", name, run);
+  return run;
+}
+async function editBrief(
+  ctx: Context,
+  args: z.infer<typeof BriefCommand>,
+  paused: boolean,
+) {
+  const name = "brief-" + args.id;
+  const brief = Brief.parse(await ctx.readResource(name));
+  if (brief.revision === args.revision + 1 && brief.paused === paused) {
+    return { dataHandles: [await ctx.writeResource("brief", name, brief)] };
+  }
+  if (brief.revision !== args.revision) throw Error("Brief changed; refresh before editing");
+  const next = {
+    ...brief,
+    paused,
+    revision: brief.revision + 1,
+    changedAt: new Date().toISOString(),
+  };
+  await ctx.writeResource("briefRevision", name + "-r" + next.revision, next);
+  return { dataHandles: [await ctx.writeResource("brief", name, next)] };
+}
+async function decideBrief(
+  ctx: Context,
+  args: z.infer<typeof BriefDecision>,
+  automatic = false,
+) {
+  const run = BriefRun.parse(await ctx.readResource("brief-run-" + args.run));
+  const pick = run.picks.find((p) => p.id === args.pick);
+  if (run.state !== "complete" || !pick) throw Error("Unknown published pick");
+  const name = decisionName(run.brief.id, pick.id);
+  const saved = await ctx.readResource(name);
+  const prior = saved ? Decision.parse(saved) : undefined;
+  if (prior?.requestId && args.decision === "get") return prior;
+  const key = "brief/" + run.brief.id + "/" + pick.id;
+  const idempotencyKey = messageKey(messageId("operator", key));
+  const requestKey = requestId(idempotencyKey);
+  if (args.decision === "get") {
+    const recorded = await ctx.readResource("request-" + requestKey);
+    if (recorded) {
+      const request = RequestSchema.parse(recorded);
+      if (request.discovery?.brief !== run.brief.id || request.discovery.pick !== pick.id) {
+        throw Error("Existing request provenance differs");
+      }
+      await acceptedTurn(ctx, "operator", key, request.id, request.text);
+      return Decision.parse({
+        brief: run.brief.id,
+        run: request.discovery.run,
+        pick: pick.id,
+        decision: "get",
+        revision: (prior?.revision ?? 0) + 1,
+        requestId: request.id,
+        subject: "m-" + movieCatalogId(request.intent.media),
+        changedAt: request.acceptedAt,
+      });
+    }
+  }
+
+  if (automatic) {
+    const current = Brief.parse(await ctx.readResource("brief-" + run.brief.id));
+    if (
+      current.paused || current.revision !== run.brief.revision ||
+      current.settings.acquisition !== "automatic" || !pick.eligible ||
+      prior?.decision === "pass" || Date.parse(run.deadline) < Date.now()
+    ) return;
+  } else {
+    if (prior?.decision === args.decision && prior.run === run.id) return prior;
+    if ((prior?.revision ?? 0) !== args.revision) {
+      throw Error("Pick changed; refresh before acting");
+    }
+  }
+  let accepted = prior?.requestId, subject = prior?.subject;
+  if (args.decision === "get") {
+    if (!pick.eligible) throw Error("Verify the evidence before requesting this pick");
+    const movies = (await ctx.readModelData(ctx.globalArgs.movies, "movie")).map((r) =>
+      r.attributes
+    );
+    const [current] = rank(
+      [pick],
+      movies,
+      run.brief.settings,
+      new Date().toISOString().slice(0, 10),
+    );
+    if (current.local && automatic) return;
+    if (current.local) throw Error("This title already has a verified file");
+    if (!current.eligible) throw Error("Catalog evidence changed; run the brief again");
+    const sameTitle = (await all(ctx)).map((r) => r.intent.media).find((m) =>
+      m.mediaKind === "movie" && m.year === current.year &&
+      canonical(m.title) === canonical(current.title)
+    );
+    if (sameTitle?.imdbId && current.imdbId && sameTitle.imdbId !== current.imdbId) {
+      throw Error("Another request claims this title and year with a different identity");
+    }
+    const resolutionId = libraryItemId(run.brief.id, "pick:" + pick.id);
+    const media = CandidateSchema.parse(
+      sameTitle ?? {
+        mediaKind: "movie",
+        title: current.title,
+        year: current.year,
+        imdbId: current.imdbId,
+        tmdbId: current.tmdbId,
+        localId: current.localId ??
+          (current.tmdbId ? undefined : libraryItemId("brief-movies", pick.id)),
+        catalogId: current.catalogId ??
+          (current.tmdbId ? undefined : 2 ** 52 + parseInt(pick.id.slice(0, 12), 16)),
+        url: current.evidence.find((s) => s.claims.includes("identity"))?.url,
+      },
+    );
+    await ctx.writeResource(
+      "resolution",
+      "resolution-" + resolutionId,
+      ResolutionSchema.parse({
+        resolutionId,
+        query: media.title,
+        mediaKind: "movie",
+        year: media.year,
+        checkedAt: new Date().toISOString(),
+        candidates: [media],
+      }),
+    );
+    const text = "Get " + pick.title + " (" + pick.year + ")";
+    await acceptResolved({
+      localId: media.localId,
+      tmdbId: media.localId ? undefined : media.tmdbId,
+      selection: { scope: "movie" },
+      resolutionId,
+      idempotencyKey,
+      category: "tv",
+      text,
+      discovery: {
+        brief: run.brief.id,
+        run: run.id,
+        revision: run.brief.revision,
+        pick: pick.id,
+        automatic,
+      },
+    }, ctx);
+    accepted = requestKey;
+    subject = "m-" + movieCatalogId(media);
+    await acceptedTurn(ctx, "operator", key, accepted, text);
+  }
+  const decision = Decision.parse({
+    brief: run.brief.id,
+    run: run.id,
+    pick: pick.id,
+    revision: (prior?.revision ?? 0) + 1,
+    decision: args.decision,
+    requestId: accepted,
+    subject,
+    changedAt: new Date().toISOString(),
+  });
+  return decision;
+}
 export const model = {
   type: "@funsaized/hoardarr/requests",
-  version: "2026.12.09.2",
+  version: "2026.12.09.3",
   upgrades: [{
     toVersion: "2026.11.18.1",
     description: "Retain accepted requests",
@@ -246,9 +434,24 @@ export const model = {
     toVersion: "2026.12.09.2",
     description: "Keep existing records and enable scoped library controls",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: "2026.12.09.3",
+    description: "Preserve request state and add owner briefs and artwork choices",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: Globals,
   resources: {
+    brief: resource(Brief, "Current owner brief"),
+    briefRevision: resource(Brief, "Frozen owner instruction"),
+    briefWork: resource(
+      z.object({ run: z.string() }),
+      "Next occurrence for the research workflow",
+      "1d",
+    ),
+    briefRun: resource(BriefRun, "Scheduled occurrence and its published picks"),
+    briefDecision: resource(Decision, "Owner decision scoped to a brief and film"),
+    arrivalReading: resource(ArrivalReading, "Owner acknowledgment of verified delivery records"),
+    artworkChoice: resource(ArtworkChoice, "Owner-selected artwork for an exact catalog subject"),
     displayLabel: resource(Label, "Owner display name for a stable catalog subject"),
     identitySuggestion: resource(
       z.object({ actor: Actor, verdict: Verdict }),
@@ -269,6 +472,233 @@ export const model = {
     result: resource(z.object({ count: z.number() }), "Request intake summary", "30d"),
   },
   methods: {
+    saveBrief: {
+      description: "Create or revise one owner brief and queue its first occurrence.",
+      arguments: SaveBrief.strip(),
+      execute: (args: z.infer<typeof SaveBrief>, ctx: Context) =>
+        writable(ctx, async () => {
+          const name = "brief-" + args.id;
+          const saved = await ctx.readResource(name);
+          const prior = saved && Brief.parse(saved);
+          if (
+            prior && prior.revision !== args.revision &&
+            !(prior.revision === args.revision + 1 &&
+              JSON.stringify(prior.settings) === JSON.stringify(args.settings))
+          ) {
+            throw Error("Brief changed; refresh before editing");
+          }
+          if (!prior && args.revision !== 0) throw Error("Unknown brief");
+          const brief = prior && prior.revision !== args.revision ? prior : Brief.parse({
+            id: args.id,
+            owner: "installation",
+            revision: args.revision + 1,
+            changedAt: new Date().toISOString(),
+            paused: prior?.paused ?? false,
+            settings: args.settings,
+          });
+          await ctx.writeResource("briefRevision", name + "-r" + brief.revision, brief);
+          const handle = await ctx.writeResource("brief", name, brief);
+          if (!args.revision && brief.settings.cadence === "once") {
+            await queueBrief(ctx, brief, "first");
+          }
+          return { dataHandles: [handle] };
+        }),
+    },
+    pauseBrief: {
+      description: "Pause scheduling and future automatic acquisitions for a brief.",
+      arguments: BriefCommand.strip(),
+      execute: (args: z.infer<typeof BriefCommand>, ctx: Context) =>
+        writable(ctx, () => editBrief(ctx, args, true)),
+    },
+    resumeBrief: {
+      description: "Resume scheduling for a brief.",
+      arguments: BriefCommand.strip(),
+      execute: (args: z.infer<typeof BriefCommand>, ctx: Context) =>
+        writable(ctx, () => editBrief(ctx, args, false)),
+    },
+    runBrief: {
+      description: "Queue an occurrence without waiting for evidence.",
+      arguments: BriefCommand.strip(),
+      execute: (args: z.infer<typeof BriefCommand>, ctx: Context) =>
+        writable(ctx, async () => {
+          const brief = Brief.parse(await ctx.readResource("brief-" + args.id));
+          const occurrence = "manual-" + args.key;
+          const existing = await ctx.readResource("brief-run-" + digest([brief.id, occurrence]));
+          if (existing) return { outputs: { run: BriefRun.parse(existing).id }, dataHandles: [] };
+          if (brief.revision !== args.revision || brief.paused) {
+            throw Error("Brief changed or paused");
+          }
+          return {
+            outputs: { run: (await queueBrief(ctx, brief, occurrence)).id },
+            dataHandles: [],
+          };
+        }),
+    },
+    dueBrief: {
+      description: "Find a queued occurrence and record due Friday occurrences.",
+      arguments: z.object({}),
+      execute: (_: unknown, ctx: Context) =>
+        writable(ctx, async () => {
+          const now = new Date();
+          for (const { attributes } of await ctx.readModelData("requests", "brief")) {
+            const brief = Brief.parse(attributes);
+            const date = friday(brief.settings, now);
+            if (date && !brief.paused) await queueBrief(ctx, brief, "friday-" + date);
+          }
+          const pending = (await ctx.readModelData("requests", "briefRun"))
+            .map((r) => BriefRun.parse(r.attributes)).filter((r) =>
+              r.state === "queued" ||
+              (r.state === "complete" && r.brief.settings.acquisition === "automatic" &&
+                !r.automaticDone)
+            )
+            .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+          for (const run of pending) {
+            if (Date.parse(run.deadline) >= +now) {
+              return {
+                dataHandles: [
+                  await ctx.writeResource("briefWork", "brief-work-current", { run: run.id }),
+                ],
+              };
+            }
+            await ctx.writeResource("briefRun", "brief-run-" + run.id, {
+              ...run,
+              ...(run.state === "complete" ? { automaticDone: true } : {
+                state: "failed",
+                finishedAt: now.toISOString(),
+                note: "Research deadline expired",
+              }),
+            });
+          }
+          return {
+            dataHandles: [await ctx.writeResource("briefWork", "brief-work-current", { run: "" })],
+          };
+        }),
+    },
+    publishBrief: {
+      description: "Rank committed observations and recheck authority before automatic requests.",
+      arguments: z.object({ run: BriefRun.shape.id }),
+      execute: ({ run: id }: { run: string }, ctx: Context) =>
+        writable(ctx, async () => {
+          const name = "brief-run-" + id;
+          let run = BriefRun.parse(await ctx.readResource(name));
+          if (run.state === "failed") return { dataHandles: [] };
+          if (run.state === "queued") {
+            const observations = BriefObservation.parse(
+              (await ctx.readModelData("brief-research", "observations")).find((r) =>
+                r.name === "observations-" + id
+              )?.attributes,
+            );
+            const movies = (await ctx.readModelData(ctx.globalArgs.movies, "movie")).map((r) =>
+              r.attributes
+            );
+            const picks = rank(
+              observations.sightings,
+              movies,
+              run.brief.settings,
+              new Date().toISOString().slice(0, 10),
+            );
+            const permitted = picks.filter((p) => p.eligible && !p.local).slice(
+              0,
+              run.brief.settings.limit,
+            )
+              .map((p) => p.id);
+            run = BriefRun.parse({
+              ...run,
+              state: "complete",
+              finishedAt: new Date().toISOString(),
+              note: observations.note,
+              picks: picks.filter((p) => !p.eligible || p.local || permitted.includes(p.id)),
+            });
+            await ctx.writeResource("briefRun", name, run);
+          }
+          const handles = [];
+          if (run.brief.settings.acquisition === "automatic" && !run.automaticDone) {
+            for (const pick of run.picks.filter((p) => p.eligible && !p.local)) {
+              const decision = await decideBrief(ctx, {
+                run: id,
+                pick: pick.id,
+                decision: "get",
+                revision: 0,
+              }, true);
+              if (decision) {
+                handles.push(
+                  await ctx.writeResource(
+                    "briefDecision",
+                    decisionName(run.brief.id, pick.id),
+                    decision,
+                  ),
+                );
+              }
+            }
+          }
+          if (!run.automaticDone) {
+            await ctx.writeResource("briefRun", name, { ...run, automaticDone: true });
+          }
+          return { dataHandles: handles };
+        }),
+    },
+    decideBrief: {
+      description: "Save, pass, undo, acknowledge, or acquire an exact published pick.",
+      arguments: BriefDecision.strip(),
+      execute: (args: z.infer<typeof BriefDecision>, ctx: Context) =>
+        writable(ctx, async () => {
+          const decision = (await decideBrief(ctx, args))!;
+          return {
+            dataHandles: [
+              await ctx.writeResource(
+                "briefDecision",
+                decisionName(decision.brief, decision.pick),
+                decision,
+              ),
+            ],
+          };
+        }),
+    },
+    acknowledgeArrivals: {
+      description: "Acknowledge an exact delivery or the displayed arrivals batch.",
+      arguments: Acknowledge.strip(),
+      execute: (args: z.infer<typeof Acknowledge>, ctx: Context) =>
+        writable(ctx, async () => {
+          const name = "arrivals-owner";
+          const prior = ArrivalReading.parse(
+            await ctx.readResource(name) ?? { through: null, seen: [] },
+          );
+          const receipts = new Set((await ctx.readModelData("pipeline", "deliveryReceipt")).map(
+            ({ attributes }) =>
+              attributes.item + "@" + (attributes.receipt as { verifiedAt: string }).verifiedAt,
+          ));
+          if (args.receipts.some((r) => !receipts.has(r.subject + "@" + r.verifiedAt))) {
+            throw Error("Unknown verified delivery");
+          }
+          const through = args.batch
+            ? [prior.through ?? "", ...args.receipts.map((r) => r.verifiedAt)].sort().at(-1)!
+            : prior.through;
+          const seen = [
+            ...new Set([
+              ...prior.seen,
+              ...args.receipts.map((r) => r.subject + "@" + r.verifiedAt),
+            ]),
+          ]
+            .filter((id) => id.split("@")[1] > (through ?? "")).slice(-500);
+          return {
+            dataHandles: [await ctx.writeResource("arrivalReading", name, { through, seen })],
+          };
+        }),
+    },
+    changeArtwork: {
+      description: "Pin a poster or still to a stable catalog subject.",
+      arguments: ArtworkChoice.strip(),
+      execute: (args: z.infer<typeof ArtworkChoice>, ctx: Context) =>
+        writable(ctx, async () => {
+          const rows = await collectionRows(ctx, args);
+          if (!rows.length) throw Error("Unknown catalog subject");
+          return {
+            dataHandles: [
+              await ctx.writeResource("artworkChoice", "artwork-choice-" + args.subject, args),
+            ],
+          };
+        }),
+    },
     renameSubject: {
       description: "Set a library display name without changing provider identity or file paths.",
       arguments: Rename.strip(),

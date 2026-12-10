@@ -28,6 +28,26 @@ conversations. Allow server-sent events on `GET /api/library/live/<message-id>/s
 replies and on `GET /api/changes` for dashboard updates. Set `guest.boardOrigin` to the dashboard’s
 HTTPS origin and keep the proxy on the private network.
 
+## Create a discovery brief
+
+Open **Discovery briefs** on the Library page to enter the search and choose a cadence. A Friday
+brief runs at 10 AM in its selected time zone. **Run now** queues a separate occurrence. **Ask
+terminal** opens the selected brief so you can change its cadence, pause it, or run it again in
+plain language.
+
+A new brief suggests picks for review. Choose automatic requests in the brief when you want it to
+acquire eligible picks. Pausing or editing the brief ends its previous revision's authority to
+request new copies. Accepted requests stay in the library queue.
+
+Open **Why this?** to review the source links and outstanding facts. **Save** keeps a pick in the
+brief's collection and **Get** requests a copy. **Pass** dismisses a pick for the brief and **Undo**
+restores it. When the title has a verified copy, **View file** opens its receipt and file manifest.
+
+From an operator terminal, use the same JSON interface with `briefs.list`, `briefs.get`,
+`briefs.save`, `briefs.run`, `briefs.pause`, `briefs.resume`, and `briefs.decide`. Use the current
+revision for changes, the run and pick IDs for decisions, and the same command key after an
+interrupted run request.
+
 ## Connect a harness
 
 Set `guest.inboxAgent` to `external` in the installation configuration to let your harness claim

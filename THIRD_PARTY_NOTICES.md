@@ -21,3 +21,9 @@ Native runtime archives contain OS packages and dependency trees. Keep their pac
 licenses and corresponding source obligations when redistributing a bundle. The native build guide
 uses locally acquired inputs; this release does not republish a credential-bearing VM disk or a
 cached vendor package collection.
+
+The native runtime includes [Vercel agent-browser](https://github.com/vercel-labs/agent-browser)
+under Apache 2.0 and the
+[Chromium headless shell](https://developer.chrome.com/docs/chromium/headless) from Chrome for
+Testing. The image retains `agent-browser-LICENSE`, `ABOUT` and `LICENSE.headless_shell` from the
+upstream archives. See [`deploy/devvm/pins.json`](deploy/devvm/pins.json) for the exact builds.
