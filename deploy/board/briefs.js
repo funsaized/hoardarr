@@ -5,16 +5,40 @@ const format = (date) =>
     timeStyle: "short",
   });
 const tags = (text) => text.split(",").map((value) => value.trim()).filter(Boolean);
+const requestStates = {
+  queued: "Queued",
+  "waiting-for-metadata": "Waiting for title metadata",
+  active: "Acquisition in progress",
+  partial: "Partially delivered",
+  fulfilled: "Delivered",
+  blocked: "Needs attention",
+  unavailable: "Unavailable",
+};
 
-export function briefShelf({ el, draw, call, openTitle, selected, select, titleFor, terminal }) {
+export function briefShelf({
+  el,
+  draw,
+  call,
+  openTitle,
+  selected,
+  select,
+  tracked,
+  track,
+  titleFor,
+  terminal,
+  online,
+}) {
   let items, detail, pending, working = false, editing = false, notice = "", failure = "";
-  let lastRead = 0, draftId;
+  let lastRead = 0, readSelection, draftId;
+  let statusReading;
   const commandKeys = new Map();
 
   async function read(force = false) {
-    if (pending) return pending;
-    if (!force && Date.now() - lastRead < 15000) return;
+    if (!online()) return;
     const current = selected();
+    if (pending) return current === readSelection ? pending : pending.then(() => read(force));
+    if (!force && current === readSelection && Date.now() - lastRead < 15000) return;
+    readSelection = current;
     pending = (async () => {
       try {
         const listed = await call("briefs.list");
@@ -45,6 +69,8 @@ export function briefShelf({ el, draw, call, openTitle, selected, select, titleF
       notice = result;
       editing = false;
       draftId = undefined;
+      if (operation === "briefs.save" && input.revision === 0) select(input.id);
+      await pending;
       await read(true);
     } catch {
       notice = "Could not confirm the change. Retry the same action or refresh your brief.";
@@ -61,6 +87,7 @@ export function briefShelf({ el, draw, call, openTitle, selected, select, titleF
   }
   function form(brief) {
     const settings = brief?.settings ?? {};
+    const timezone = settings.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
     const field = (label, name, attrs) =>
       el("label", {}, label, el("input", { name, value: settings[name], ...attrs }));
     const choices = (name, options, initial) =>
@@ -71,9 +98,11 @@ export function briefShelf({ el, draw, call, openTitle, selected, select, titleF
           el("option", { value, selected: (settings[name] ?? initial) === value }, label)
         ),
       );
+    const schedule = (cadence, zone) =>
+      cadence === "friday" ? "Every Friday at 10:00 a.m. · " + zone : "Runs once after saving.";
     const node = el(
       "form",
-      { class: "brief-form", "data-key": "brief-form" },
+      { class: "brief-form", "data-key": "brief-form-" + (brief?.id ?? "new") },
       el(
         "label",
         {},
@@ -95,24 +124,12 @@ export function briefShelf({ el, draw, call, openTitle, selected, select, titleF
         ),
         field("Time zone", "timezone", {
           required: true,
-          value: settings.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone,
+          value: timezone,
         }),
         field("Home region", "region", {
           required: true,
           pattern: "[A-Za-z]{2}",
           value: settings.region || "US",
-        }),
-        field("Original language", "language", { maxlength: 60 }),
-        field("Maximum minutes", "maxMinutes", { type: "number", min: 1, max: 600 }),
-        field("Genres", "genres", { value: settings.genres?.join(", ") }),
-        field("Prefer", "preferences", { value: settings.preferences?.join(", ") }),
-        field("Exclude", "exclude", { value: settings.exclude?.join(", ") }),
-        field("New picks per run", "limit", {
-          type: "number",
-          min: 1,
-          max: 12,
-          required: true,
-          value: settings.limit || 3,
         }),
         el(
           "label",
@@ -122,6 +139,28 @@ export function briefShelf({ el, draw, call, openTitle, selected, select, titleF
             ["suggestions", "Suggest for review"],
             ["automatic", "Request eligible picks automatically"],
           ], "suggestions"),
+        ),
+      ),
+      el("p", { id: "brief-schedule", role: "status" }, schedule(settings.cadence, timezone)),
+      el(
+        "details",
+        { "data-key": "brief-criteria" },
+        el("summary", {}, "More criteria"),
+        el(
+          "div",
+          { class: "brief-fields" },
+          field("Original language", "language", { maxlength: 60 }),
+          field("Maximum minutes", "maxMinutes", { type: "number", min: 1, max: 600 }),
+          field("Genres", "genres", { value: settings.genres?.join(", ") }),
+          field("Prefer", "preferences", { value: settings.preferences?.join(", ") }),
+          field("Exclude", "exclude", { value: settings.exclude?.join(", ") }),
+          field("New picks per run", "limit", {
+            type: "number",
+            min: 1,
+            max: 12,
+            required: true,
+            value: settings.limit || 3,
+          }),
         ),
       ),
       el(
@@ -135,6 +174,14 @@ export function briefShelf({ el, draw, call, openTitle, selected, select, titleF
         }),
       ),
     );
+    node.addEventListener("input", (event) => {
+      if (!["cadence", "timezone"].includes(event.target.name)) return;
+      const { cadence, timezone } = event.currentTarget.elements;
+      event.currentTarget.querySelector("#brief-schedule").textContent = schedule(
+        cadence.value,
+        timezone.value.trim(),
+      );
+    });
     node.onsubmit = (event) => {
       event.preventDefault();
       const fields = new FormData(event.currentTarget);
@@ -237,13 +284,22 @@ export function briefShelf({ el, draw, call, openTitle, selected, select, titleF
           "div",
           { class: "item-actions" },
           subject && title
-            ? button(disk ? "View file" : "View title", () => openTitle(subject))
+            ? button(disk ? "View file" : "View title", () => openTitle(subject, disk))
+            : null,
+          !disk && decision?.requestId
+            ? button("Track request", () => track(run.brief.id, decision.requestId), {
+              class: "primary",
+              "data-key": "track-" + pick.id,
+              "data-request": decision.requestId,
+              "aria-pressed": String(tracked() === decision.requestId),
+            })
             : null,
           disk && decision?.decision !== "useful" ? action("Mark useful", "useful") : null,
           !disk && !decision?.requestId && pick.eligible && decision?.decision !== "pass"
             ? action("Get", "get")
             : null,
-          !disk && decision?.decision !== "save" && decision?.decision !== "pass"
+          !disk && !decision?.requestId && decision?.decision !== "save" &&
+            decision?.decision !== "pass"
             ? action("Save", "save")
             : null,
           !disk && !decision?.requestId && decision?.decision !== "pass"
@@ -257,21 +313,96 @@ export function briefShelf({ el, draw, call, openTitle, selected, select, titleF
     );
   }
 
+  function requestPanel(brief, picks, decisions) {
+    const id = tracked();
+    if (!id) return null;
+    const decision = [...decisions.values()].find((entry) => entry.requestId === id);
+    if (!decision) return null;
+    const pick = picks.get(decision.pick)?.[0];
+    if (statusReading?.id !== id) statusReading = { id };
+    const reading = statusReading;
+    if (online() && !reading.pending && Date.now() - (reading.checked ?? 0) >= 15000) {
+      reading.pending = true;
+      void call("requests.get", { id }).then((response) => {
+        reading.status = response?.requests?.find((request) => request.id === id);
+        reading.error = !reading.status;
+      }).catch(() => {
+        reading.error = true;
+      }).finally(() => {
+        reading.pending = false;
+        reading.checked = Date.now();
+        if (tracked() === id) render();
+      });
+    }
+    const status = reading.status;
+    const subject = decision.subject || status?.items?.[0]?.key || pick?.subject;
+    const title = subject && titleFor(subject);
+    const onDisk = title?.delivered && !title.archived;
+    return el(
+      "section",
+      {
+        class: "brief-request",
+        "data-key": "request-" + id,
+        "aria-labelledby": "brief-request-heading",
+      },
+      el(
+        "div",
+        { class: "shelf-heading" },
+        el(
+          "h4",
+          { id: "brief-request-heading", tabindex: -1 },
+          "Request for " + (pick?.title || title?.title || status?.media?.title || "this pick"),
+        ),
+        button("Close request", () => track(brief.id, null), {
+          class: "small",
+          "data-key": "close-request",
+        }),
+      ),
+      el(
+        "p",
+        { role: "status" },
+        onDisk
+          ? "Verified file on disk"
+          : status
+          ? requestStates[status.status] || "Request accepted"
+          : reading.error
+          ? "Request accepted. Progress is temporarily unavailable."
+          : "Reading request progress…",
+      ),
+      reading.error && status ? el("p", {}, "Showing the last request reading.") : null,
+      !onDisk && status?.error ? el("p", {}, status.error) : null,
+      !onDisk && status?.items?.[0]?.nextSearchAt
+        ? el("p", {}, "Next search " + format(status.items[0].nextSearchAt))
+        : null,
+      onDisk ? button("View file", () => openTitle(subject, true), { class: "primary" }) : null,
+    );
+  }
+
   function render() {
-    const brief = detail?.brief;
-    const latest = detail?.runs[0],
-      shortlist = detail?.runs.find((run) =>
-        run.state === "complete" && (run.picks.length || !run.note)
-      );
-    const decisions = new Map(detail?.decisions.map((item) => [item.pick, item]));
-    const saved = new Map();
-    for (const run of detail?.runs || []) {
+    const current = selected();
+    const shown = current && items?.some((item) => item.id === current) &&
+        detail?.brief.id !== current
+      ? null
+      : detail;
+    const brief = shown?.brief, latest = shown?.runs[0];
+    const shortlist = shown?.runs.find((run) =>
+      run.state === "complete" && (run.picks.length || !run.note)
+    );
+    const decisions = new Map(shown?.decisions.map((item) => [item.pick, item]));
+    const picks = new Map(), inShortlist = new Set(shortlist?.picks.map((pick) => pick.id));
+    for (const run of shown?.runs || []) {
       for (const pick of run.picks) {
-        if (decisions.get(pick.id)?.decision === "save" && !saved.has(pick.id)) {
-          saved.set(pick.id, [pick, run]);
-        }
+        if (!picks.has(pick.id)) picks.set(pick.id, [pick, run]);
       }
     }
+    const earlier = [...picks.values()].filter(([pick]) => !inShortlist.has(pick.id));
+    const saved = earlier.filter(([pick]) => {
+      const decision = decisions.get(pick.id);
+      return decision?.decision === "save" && !decision.requestId;
+    });
+    const requested = earlier.filter(([pick]) => decisions.get(pick.id)?.requestId);
+    const pickCards = (entries) =>
+      entries.map(([pick, run]) => card(pick, run, decisions.get(pick.id)));
     const start = (value) => {
       editing = value;
       render();
@@ -345,6 +476,7 @@ export function briefShelf({ el, draw, call, openTitle, selected, select, titleF
             }),
           ),
           editing === "edit" ? form(brief) : null,
+          requestPanel(brief, picks, decisions),
           latest?.state === "queued"
             ? el("p", {}, "Research queued · " + format(latest.createdAt))
             : null,
@@ -362,12 +494,20 @@ export function briefShelf({ el, draw, call, openTitle, selected, select, titleF
                 : el("p", {}, "No eligible films found. Edit a constraint or try another run."),
             )
             : null,
-          saved.size
+          saved.length
             ? el(
               "section",
               { "data-key": "saved-picks" },
-              el("h4", {}, "Saved picks"),
-              [...saved.values()].map(([pick, run]) => card(pick, run, decisions.get(pick.id))),
+              el("h4", {}, "Saved from earlier runs"),
+              pickCards(saved),
+            )
+            : null,
+          requested.length
+            ? el(
+              "section",
+              { "data-key": "requested-picks" },
+              el("h4", {}, "Requested in earlier runs"),
+              pickCards(requested),
             )
             : null,
         )

@@ -176,24 +176,35 @@ const boardOps = new Set([
   "history.find",
 ]);
 async function readBrief(repo: string, id: string) {
-  const [briefs, runs, decisions] = await Promise.all([
-    query(repo, 'modelName == "requests" && name == ' + JSON.stringify("brief-" + id)),
-    query(
-      repo,
-      'modelName == "requests" && specName == "briefRun" && attributes.brief.id == ' +
-        JSON.stringify(id),
-    ),
-    query(
-      repo,
-      'modelName == "requests" && specName == "briefDecision" && attributes.brief == ' +
-        JSON.stringify(id),
-    ),
-  ]);
+  const quoted = JSON.stringify(id);
+  const rows = await query<{ spec: string; data: unknown }>(
+    repo,
+    'modelName == "requests" && (name == ' + JSON.stringify("brief-" + id) +
+      ' || (specName == "briefRun" && attributes.brief.id == ' + quoted +
+      ') || (specName == "briefDecision" && attributes.brief == ' + quoted + "))",
+    '{"spec": specName, "data": attributes}',
+  );
+  const decisions = rows.filter((r) => r.spec === "briefDecision").map((r) =>
+    Decision.parse(r.data)
+  );
+  const retained = new Map<string, Set<string>>();
+  for (const decision of decisions) {
+    if (decision.decision !== "save" && !decision.requestId) continue;
+    const picks = retained.get(decision.run) ?? new Set();
+    picks.add(decision.pick);
+    retained.set(decision.run, picks);
+  }
+  const runs = rows.filter((r) => r.spec === "briefRun").map((r) => BriefRun.parse(r.data))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return {
-    brief: Brief.parse(briefs[0]),
-    runs: runs.map((r) => BriefRun.parse(r)).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .slice(0, 20),
-    decisions: decisions.map((d) => Decision.parse(d)),
+    brief: Brief.parse(rows.find((r) => r.spec === "brief")?.data),
+    runs: runs.slice(0, 20).concat(
+      runs.slice(20).flatMap((run) => {
+        const picks = retained.get(run.id);
+        return picks ? [{ ...run, picks: run.picks.filter((pick) => picks.has(pick.id)) }] : [];
+      }),
+    ),
+    decisions,
   };
 }
 async function editBrief(repo: string, op: keyof typeof briefWriteOps, input: unknown) {

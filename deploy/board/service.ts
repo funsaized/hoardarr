@@ -1,4 +1,6 @@
-import { ArtworkAsset, ArtworkRecord } from "../../extensions/models/_lib/artwork.ts";
+import { ArtworkRecord } from "../../extensions/models/_lib/artwork.ts";
+import { artworkCache } from "./artwork-cache.ts";
+import { librarySocket } from "./library-socket.ts";
 import { briefReads, briefWriteOps } from "../../extensions/models/_lib/briefs.ts";
 import { boardChanges } from "./changes.ts";
 import { chatSocket, ChatStreams } from "../../src/chat_stream.ts";
@@ -543,6 +545,40 @@ if (import.meta.main) {
     meter = new TransferMeter();
   }
   const changes = boardChanges();
+  const artwork = artworkCache(journal ? journal + ".artwork" : undefined, async (digests) => {
+    const query = await new Deno.Command("/usr/local/bin/swamp", {
+      args: [
+        "data",
+        "query",
+        'modelName == "artwork" && specName == "image" && name in ' +
+        JSON.stringify(digests.map((digest) => "image-" + digest)),
+        "--limit",
+        String(digests.length),
+        "--select",
+        "content",
+        "--json",
+      ],
+      stderr: "null",
+      signal: AbortSignal.timeout(8000),
+    }).output();
+    if (!query.success) throw Error("Artwork data query failed");
+    return JSON.parse(new TextDecoder().decode(query.stdout)).results;
+  });
+  const libraryReads = new Set([
+    ...briefReads,
+    "arrivals.get",
+    "files.get",
+    "messages.get",
+    "messages.list",
+    "requests.get",
+    "library.find",
+    "library.stats",
+    "history.find",
+    "cases.get",
+  ]);
+  const callLibrary = librarySocket((frame: unknown) =>
+    socketCall("/run/hoardarr/board-library.sock", frame)
+  );
   const readCatalog = cache(
     catalog,
     () => changes.watching ? 20000 : 60000,
@@ -719,35 +755,19 @@ if (import.meta.main) {
     const route = url.pathname;
     const artworkMatch = /^\/api\/artwork\/([a-f0-9]{64})$/.exec(route);
     if (artworkMatch && req.method === "GET") {
-      const digest = artworkMatch[1];
-      const query = await new Deno.Command("/usr/local/bin/swamp", {
-        args: [
-          "data",
-          "query",
-          'modelName == "artwork" && specName == "image" && name == "image-' + digest + '"',
-          "--limit",
-          "1",
-          "--select",
-          "content",
-          "--json",
-        ],
-        stderr: "null",
-        signal: AbortSignal.timeout(8000),
-      }).output().catch(() => null);
-      const raw = query?.success
-        ? JSON.parse(new TextDecoder().decode(query.stdout)).results?.[0]
-        : null;
-      const asset = ArtworkAsset.safeParse(raw);
-      if (!asset.success || asset.data.digest !== digest) {
-        return new Response(null, { status: 404, headers });
+      try {
+        const bytes = await artwork(artworkMatch[1]);
+        if (!bytes) return new Response(null, { status: 404, headers });
+        return new Response(bytes, {
+          headers: {
+            ...headers,
+            "Content-Type": "image/jpeg",
+            "Cache-Control": "private, max-age=31536000, immutable",
+          },
+        });
+      } catch {
+        return new Response(null, { status: 503, headers: { ...headers, "Retry-After": "5" } });
       }
-      return new Response(Uint8Array.fromBase64(asset.data.jpeg), {
-        headers: {
-          ...headers,
-          "Content-Type": "image/jpeg",
-          "Cache-Control": "private, max-age=31536000, immutable",
-        },
-      });
     }
     if (route.startsWith("/api/library/live/") && req.method === "GET") {
       const match = /^\/api\/library\/live\/(msg-[a-f0-9]{64})(\/stream)?$/.exec(route);
@@ -812,7 +832,7 @@ if (import.meta.main) {
             "cases.get",
           ].includes(frame.op) || JSON.stringify(frame).length > 12000
         ) return new Response(null, { status: 400, headers });
-        const value = await socketCall("/run/hoardarr/board-library.sock", frame);
+        const value = await callLibrary(frame, libraryReads.has(frame.op));
         if (
           ["library.rename", "copies.request", "copies.remove", "titles.request", "follows.stop"]
             .includes(frame.op)

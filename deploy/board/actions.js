@@ -248,8 +248,14 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
       return;
     }
     if (type === "stop-follow") {
+      const following = (row.follows || []).filter((request) =>
+        season == null
+          ? request.scope === "follow"
+          : request.scope === "through-finale" && request.season === season
+      );
+      if (!following.length) return;
       open("Stop following");
-      const choices = (row.follows || []).map((r) =>
+      const choices = following.map((r) =>
         el(
           "option",
           { value: r.id },
@@ -264,7 +270,7 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
           el("label", {}, "Follow request", el("select", { name: "id" }, choices)),
           submit("Stop following"),
         ], async (f, seq) => {
-          const follow = row.follows.find((v) => v.id === f.get("id"));
+          const follow = following.find((v) => v.id === f.get("id"));
           await call("follows.stop", { id: follow.id, revision: follow.revision });
           success(seq, "Follow ended. Existing files are still on disk.");
         }),
@@ -290,6 +296,7 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
       const count = Array.isArray(preview.files) ? preview.files.length : preview.files;
       show(
         form([
+          el("p", {}, name + (season != null ? " · Season " + season : "")),
           tag(
             "p",
             "",
@@ -355,6 +362,34 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
       }),
     );
   }
+  const action = (kind, title, row, extra = {}) =>
+    btn("manage", title, { "data-kind": kind, "data-id": row.id, class: "small", ...extra });
+  const hasCopy = (row) => row.delivered && !row.archived;
+  function scope(label, buttons, removal) {
+    return el(
+      "fieldset",
+      { class: "manage-scope", "data-key": "scope-" + label },
+      el("legend", {}, label),
+      tag("div", "manage-items", buttons),
+      removal ? tag("div", "manage-removal", removal) : null,
+    );
+  }
+  function seasonControls(group, season) {
+    if (!owner() || !group?.key || season == null) return null;
+    const options = { "data-season": season };
+    const members = group.episodes.filter((episode) => episode.season === season);
+    const following = group.follows?.some((request) =>
+      request.scope === "through-finale" && request.season === season
+    );
+    return scope("Season " + season, [
+      following
+        ? action("stop-follow", "Stop following season…", group, options)
+        : action("through-finale", "Follow through the finale", group, options),
+      members.some((episode) => !hasCopy(episode))
+        ? action("get", "Fill season gaps", group, options)
+        : null,
+    ], members.some(hasCopy) ? action("remove", "Remove season files…", group, options) : null);
+  }
   function controls(row, group, season, record = true) {
     if (!row) return null;
     const tools = record
@@ -364,8 +399,6 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
     if (row.key) {
       tools.push(btn("ask-agent", "Ask terminal", { "data-id": row.key, class: "small" }));
     }
-    const action = (kind, title, r, extra = {}) =>
-      btn("manage", title, { "data-kind": kind, "data-id": r.id, class: "small", ...extra });
     const isGroup = !!row.episodes;
     if (!isGroup && row.archived) {
       tools.unshift(action("get", "Get copy", row, { class: "primary" }));
@@ -373,56 +406,34 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
     if (!isGroup && !row.archived && !row.delivered && !row.live) {
       tools.unshift(action("get", "Request copy", row, { class: "primary" }));
     }
-    const more = [];
-    if (row.key) {
-      more.push(action("artwork", "Change artwork…", row));
-      more.push(
-        action("rename", "Rename " + (isGroup ? "series" : row.show ? "episode" : "movie"), row),
-      );
-      if (!isGroup && !row.archived && row.delivered) {
-        more.push(action("remove", "Remove this copy…", row));
-      }
+    const sections = [];
+    if (row.key && !isGroup) {
+      const media = row.show ? "episode" : "movie";
+      sections.push(scope(row.show ? "Episode" : "Movie", [
+        action("artwork", "Change artwork…", row),
+        action("rename", "Rename " + media, row),
+      ], hasCopy(row) ? action("remove", "Remove this copy…", row) : null));
     }
     if (group?.episodes && group.key) {
-      if (row.id !== group.id) more.push(action("rename", "Rename series", group));
-      if (group.follows?.length) more.push(action("stop-follow", "Stop following…", group));
-      if (!group.follows?.some((request) => request.scope === "follow")) {
-        more.push(action("follow", "Follow new episodes", group));
-      }
-      if (group.episodes.some((e) => e.archived || !e.delivered)) {
-        more.push(action("get", "Fill series gaps", group));
-      }
-      if (season != null) {
-        if (
-          !group.follows?.some((request) =>
-            request.scope === "through-finale" && request.season === season
-          )
-        ) {
-          more.push(
-            action("through-finale", "Get through the season finale", group, {
-              "data-season": season,
-            }),
-          );
-        }
-        const members = group.episodes.filter((e) => e.season === season);
-        if (members.some((e) => !e.delivered || e.archived)) {
-          more.push(action("get", "Fill season gaps", group, { "data-season": season }));
-        }
-        if (members.some((e) => e.delivered && !e.archived)) {
-          more.push(action("remove", "Remove season files…", group, { "data-season": season }));
-        }
-      }
-      if (group.episodes.some((e) => e.delivered && !e.archived)) {
-        more.push(action("remove", "Remove series files…", group));
-      }
+      if (season != null) sections.push(seasonControls(group, season));
+      sections.push(scope("Series", [
+        isGroup ? action("artwork", "Change artwork…", group) : null,
+        action("rename", "Rename series", group),
+        group.follows?.some((request) => request.scope === "follow")
+          ? action("stop-follow", "Stop following series…", group)
+          : action("follow", "Follow new episodes", group),
+        group.episodes.some((episode) => !hasCopy(episode))
+          ? action("get", "Fill series gaps", group)
+          : null,
+      ], group.episodes.some(hasCopy) ? action("remove", "Remove series files…", group) : null));
     }
-    if (more.length) {
+    if (sections.length) {
       tools.push(
         el(
           "details",
-          { class: "manage-menu" },
+          { class: "manage-menu", "data-key": "manage-" + row.id },
           el("summary", {}, "Manage"),
-          tag("div", "manage-items", more),
+          tag("div", "manage-scopes", sections),
         ),
       );
     }
@@ -442,5 +453,5 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
       );
     }
   });
-  return { controls, manage, savedRemoval };
+  return { controls, seasonControls, manage, savedRemoval };
 }

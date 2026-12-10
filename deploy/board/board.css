@@ -807,7 +807,7 @@ footer {
     padding: 12px;
     overscroll-behavior: contain;
   }
-  .inspecting #inspector section {
+  .inspecting #inspector > section {
     min-height: calc(100dvh - 24px);
   }
   .facts {

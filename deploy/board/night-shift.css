@@ -435,6 +435,7 @@ button.small {
   flex-wrap: wrap;
 }
 .manage-menu {
+  flex-basis: 100%;
   margin: 0;
   padding: 0;
   border: 0;
@@ -448,6 +449,24 @@ button.small {
 }
 .manage-items {
   padding: 6px 0;
+}
+.manage-scope {
+  margin: 6px 0;
+  min-width: 0;
+  padding: 0 8px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+.manage-scope legend {
+  color: var(--muted);
+  padding: 0 4px;
+}
+.manage-removal {
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.manage-removal button {
+  color: var(--hot);
 }
 .jacket-grid {
   display: grid;
@@ -701,15 +720,15 @@ dialog::backdrop {
     order: 5;
     width: 100%;
     margin: 0;
-    gap: 18px;
-    flex-wrap: nowrap;
-    justify-content: start;
+    justify-content: space-between;
+    gap: 0 6px;
+    flex-wrap: wrap;
   }
-  #views button {
-    min-height: 32px;
+  #views button, #views button[aria-current=page] {
+    min-height: 44px;
   }
   #views .commands-key {
-    margin-left: auto;
+    margin-left: 0;
   }
   #views kbd {
     display: none;
@@ -770,9 +789,6 @@ dialog::backdrop {
   .mast {
     gap: 3px 6px;
   }
-  #views {
-    gap: 12px;
-  }
 }
 #mobile-prompt {
   display: none;
@@ -829,7 +845,24 @@ dialog::backdrop {
 }
 
 #brief-panel {
-  margin-block: 1.5rem;
+  margin-block: 0 1.5rem;
+}
+#workspace[data-view=briefs] {
+  grid-template-columns: minmax(0, 1fr);
+}
+#workspace[data-view=briefs] #listing {
+  max-width: 62rem;
+}
+.brief-request {
+  margin-block: 1rem;
+  padding: .85rem;
+  border: 1px solid var(--line);
+}
+.brief-request h4 {
+  margin: 0;
+}
+.brief-form details {
+  margin-block: .6rem;
 }
 #brief-panel > p:empty {
   display: none;
@@ -878,6 +911,9 @@ img.jacket-art {
   height: 100%;
   object-fit: cover;
   object-position: center 42%;
+}
+img[data-artwork-failed] {
+  visibility: hidden;
 }
 img.catalog-thumb,
 img.brief-jacket {

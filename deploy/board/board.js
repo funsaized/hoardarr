@@ -6,9 +6,10 @@ import { commandGroups, stepDescriptions, workflowDescriptions } from "./referen
 const $ = (id) => document.getElementById(id);
 const views = {
   home: "Library",
+  library: "Catalog",
+  briefs: "Briefs",
   stats: "Stats",
   transfers: "Transfers",
-  library: "Catalog",
   attention: "Attention",
   activity: "Activity",
   reference: "Reference",
@@ -120,7 +121,11 @@ function patch(parent, children) {
     if (old.nodeType === 3) { if (old.data !== next.data) old.data = next.data; }
     else {
       for (const a of [...old.attributes]) {
-        if (!next.hasAttribute(a.name) && !(old.tagName === "DETAILS" && a.name === "open")) {
+        if (
+          !next.hasAttribute(a.name) && !(old.tagName === "DETAILS" && a.name === "open") &&
+          !(a.name === "data-artwork-failed" &&
+            old.getAttribute("src") === next.getAttribute("src"))
+        ) {
           old.removeAttribute(a.name);
         }
       }
@@ -129,7 +134,7 @@ function patch(parent, children) {
       }
       if (next.onclick) old.onclick = next.onclick;
       if (next.onsubmit) old.onsubmit = next.onsubmit;
-      if (old.id !== "chat-log") patch(old, [...next.childNodes]);
+      if (!["chat-log", "brief-schedule"].includes(old.id)) patch(old, [...next.childNodes]);
       if (old.tagName === "SELECT" && !old.closest(".brief-form") && old.value !== next.value) {
         old.value = next.value;
       }
@@ -170,7 +175,7 @@ const params = () => new URLSearchParams(location.search);
 function state() {
   const p = params();
   return {
-    view: Object.hasOwn(views, p.get("view")) ? p.get("view") : "home",
+    view: Object.hasOwn(views, p.get("view")) ? p.get("view") : p.has("brief") ? "briefs" : "home",
     section: ["operations", "feed"].includes(p.get("section")) ? p.get("section") : "deliveries",
     stage: Object.hasOwn(stages, p.get("stage")) ? p.get("stage") : "downloading",
     id: p.get("item"),
@@ -463,7 +468,9 @@ function titlebar(title, n) {
 function nav(s) {
   draw(
     "views",
-    Object.entries(views).filter(([id]) => ["home", "stats", "activity"].includes(id)).map((
+    Object.entries(views).filter(([id]) =>
+      ["home", "library", "briefs", "stats", "activity"].includes(id)
+    ).map((
       [id, name],
     ) =>
       btn("view", [
@@ -722,6 +729,11 @@ function attentionCount() {
 }
 let inboxRows = [], inboxError = "", inboxPending = false, lastInbox = 0, requestReading;
 let sending = null, sendError = "", liveReading = null;
+document.addEventListener("error", (event) => {
+  if (event.target.matches?.('img[src^="/api/artwork/"]')) {
+    event.target.setAttribute("data-artwork-failed", "");
+  }
+}, true);
 async function libraryCall(op, input = {}) {
   const response = await fetch("/api/library", {
     method: "POST",
@@ -742,20 +754,30 @@ const briefs = briefShelf({
   el,
   draw,
   call: libraryCall,
+  online: () => !offline && !document.hidden,
   selected: () => params().get("brief"),
-  select: (id) => {
-    const url = new URL(location.href);
-    url.searchParams.set("brief", id);
-    history.replaceState(history.state, "", url);
+  select: (id) => navigate({ brief: id, request: null }),
+  tracked: () => params().get("request"),
+  track: (brief, request) => {
+    const previous = params().get("request");
+    navigate({ brief, request });
+    if (request) $("brief-request-heading")?.focus();
+    else if (previous) {
+      document.querySelector('[data-request="' + CSS.escape(previous) + '"]')?.focus();
+    }
   },
   titleFor: (key) => catalogByKey.get(key),
   terminal: (id) => {
-    navigate({ subject: "brief:" + id, message: null });
+    navigate({ view: "home", subject: "brief:" + id }, { reset: true });
     commands();
   },
-  openTitle: (key) => {
+  openTitle: (key, verified) => {
     const title = catalogByKey.get(key);
-    if (title) navigate({ view: "library", item: title.id, receipt: null });
+    if (title) {
+      navigate({ view: "library", item: title.id, receipt: verified ? title.delivered : null }, {
+        reset: true,
+      });
+    }
   },
 });
 let arrivalsReading, arrivalsPending, arrivalsChecked = 0, displayedArrivals = [];
@@ -1091,11 +1113,6 @@ function home() {
   if (state().id) return;
   arrivalShelf();
   if (canOperate()) void readArrivals();
-  $("brief-panel").hidden = !canOperate();
-  if (canOperate()) {
-    briefs.render();
-    void briefs.read();
-  }
   draw(
     "inspector",
     canOperate() && chat,
@@ -1970,6 +1987,7 @@ function seriesContents(g, s) {
         "details",
         { "data-key": "season:" + season },
         el("summary", {}, "Season " + (season ?? "unknown") + " · " + eps.length + " episodes"),
+        actions.seasonControls(g, season),
         eps.map((r) => row(r, { sub: code(r) + " · " + condition(r), action: "episode" })),
       )
     ),
@@ -2509,7 +2527,8 @@ function render() {
   nav(s);
   $("mobile-prompt").hidden = !canOperate();
   $("arrivals-panel").hidden = s.view !== "home" || !!s.id || !canOperate();
-  $("brief-panel").hidden = s.view !== "home" || !!s.id || !canOperate();
+  const briefOwner = snapshot?.capabilities?.operate === true;
+  $("brief-panel").hidden = s.view !== "briefs" || !briefOwner;
   const showingStats = s.view === "stats";
   workspace.hidden = showingStats;
   document.querySelector(".skip-content").href = showingStats ? "#stats-heading" : "#workspace";
@@ -2525,6 +2544,32 @@ function render() {
     inspectorReset();
     reference(s);
     if (snapshot) freshness();
+    return;
+  }
+  if (s.view === "briefs") {
+    listStamp = null;
+    inspectorReset();
+    draw("tools");
+    draw(
+      "results",
+      offline
+        ? empty("Connection lost. Reconnecting to your briefs…")
+        : !snapshot
+        ? empty("Connecting…")
+        : !briefOwner
+        ? empty("Briefs are available through the enrolled owner address.")
+        : null,
+    );
+    draw("inspector");
+    if (briefOwner) {
+      briefs.render();
+      void briefs.read();
+    }
+    if (snapshot) freshness();
+    if (historyRestore && snapshot) {
+      restore();
+      historyRestore = false;
+    }
     return;
   }
   if (!snapshot) {
@@ -2590,7 +2635,7 @@ function watchReadings() {
     changes.onopen = scheduleReading;
     changes.onmessage = ({ data }) => {
       const { kind } = JSON.parse(data);
-      if (kind === "briefs" && state().view === "home" && canOperate()) void briefs.read(true);
+      if (kind === "briefs" && state().view === "briefs" && canOperate()) void briefs.read(true);
       else if (kind === "arrivals" && state().view === "home" && canOperate()) {
         void readArrivals(true);
       } else if (kind !== "briefs" && kind !== "arrivals") scheduleReading();
