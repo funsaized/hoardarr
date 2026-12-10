@@ -173,7 +173,7 @@ export function statsView(
     );
     text("spotlight-title", heading(feature));
     text("spotlight-sub", description(feature));
-    draw("spotlight-art", jacket(el, match(feature), "spotlight-image"));
+    draw("spotlight-artwork", jacket(el, match(feature), "spotlight-image"));
     $("open-featured").hidden = !feature;
     draw(
       "stats-queue",

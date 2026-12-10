@@ -8,6 +8,12 @@
   const assert = (condition, message) => {
     if (!condition) throw Error(message);
   };
+  const spotlight = document.getElementById("spotlight-art");
+  const artwork = document.getElementById("spotlight-artwork");
+  const featuredLink = document.getElementById("open-featured");
+  const featuredTitle = document.getElementById("spotlight-title");
+  const spotlightIntact = () =>
+    [artwork, featuredLink, featuredTitle].every((node) => node && spotlight.contains(node));
   async function waitFor(predicate) {
     const deadline = performance.now() + 15000;
     while (!predicate()) {
@@ -17,6 +23,7 @@
   }
   assert(!root.hidden && button("1h").matches('[aria-pressed="true"]'), "Open Stats at range=1h");
   await waitFor(() => !busy() && /\d/.test(text("coverage-value")));
+  assert(spotlightIntact(), "Artwork removed the featured title or its library control");
   // Freeze unrelated live notifications during the warm-cache measurement.
   const holdNotification = (event) => event.stopImmediatePropagation();
   document.addEventListener("nightshift:reading", holdNotification, true);
@@ -63,6 +70,7 @@
     }
     assert(requested.length === countBefore, "Warm range started an unexpected fetch");
     assert(chart.querySelector("svg") === svg, "Chart remounted");
+    assert(spotlightIntact(), "Stats refresh replaced the featured title or its library control");
     return {
       coldReadingPreserved: true,
       warmRangeFetches: 0,
