@@ -31,6 +31,7 @@ type Options = {
 const Snapshot = z.object({
   capturedAt: z.iso.datetime(),
   telemetrySession: z.uuid(),
+  recoveryBlock: z.string().optional(),
   network: z.object({
     online: z.boolean(),
     interface: z.string().nullable(),
@@ -67,7 +68,8 @@ export async function switchReleases(ctx: Runtime, owner: string, opts: Options)
     const reading = Snapshot.parse(records.find((r) => r.name === "telemetry-current")?.attributes);
     const age = Date.now() - Date.parse(reading.capturedAt);
     if (
-      age < 0 || age > 15000 || !reading.network.online || !reading.network.address ||
+      age < 0 || age > 15000 || reading.recoveryBlock || !reading.network.online ||
+      !reading.network.address ||
       reading.network.interface !== opts.expectedInterface
     ) {
       throw new Error("Release switch requires fresh downloader and VPN readings");
@@ -96,14 +98,23 @@ export async function switchReleases(ctx: Runtime, owner: string, opts: Options)
       id = Number(key.slice(2)),
       catalog = movie ? opts.movies : opts.episodes;
     const foreign = [...keyed].filter(([k]) => k !== key).map(([, v]) => v);
-    const blocked = new Set(
+    const claims = new Set(
       foreign.flatMap((r) => typeof r.infoHash === "string" ? [r.infoHash.toLowerCase()] : []),
     );
+    for (const attempt of pending) {
+      if (attempt.key === key) continue;
+      claims.add(attempt.oldHash);
+      claims.add(attempt.candidate.infoHash);
+    }
+    const blocked = new Set(claims);
     const covers = (name: unknown) =>
       movie || typeof name === "string" && episodeCoverage(name, row).kind === "exact";
     const ranked = z.array(z.record(z.string(), z.unknown())).parse(row.rankedReleases ?? [])
       .filter((release) => covers(release.name));
     const maxAttempts = movie ? opts.movieLimit : opts.episodeLimit;
+    // The allowlist controls new switches. The exact saved attempt can
+    // finish after a policy change, subject to the active safety checks.
+    const withinLimit = Number(row.attempts) < maxAttempts - 1;
     for (
       const [hash, until] of Object.entries(
         z.record(z.string(), z.string()).parse(row.stalledReleases ?? {}),
@@ -123,7 +134,7 @@ export async function switchReleases(ctx: Runtime, owner: string, opts: Options)
     if (!journal) {
       if (
         row.status !== "downloading" || typeof row.infoHash !== "string" ||
-        blocked.has(row.infoHash) || Number(row.attempts) >= maxAttempts - 1
+        blocked.has(row.infoHash.toLowerCase()) || !withinLimit
       ) continue;
       const health = observations.get("transfer-health-" + (movie ? "movie-" : "episode-") + id);
       if (
@@ -167,7 +178,10 @@ export async function switchReleases(ctx: Runtime, owner: string, opts: Options)
       });
       await save(journal);
     }
-    if (needsCandidateRefresh(journal, Date.now(), opts.policy.candidateMaxAgeHours)) {
+    if (claims.has(journal.oldHash) || claims.has(journal.candidate.infoHash)) continue;
+    if (
+      withinLimit && needsCandidateRefresh(journal, Date.now(), opts.policy.candidateMaxAgeHours)
+    ) {
       const live = await sample();
       const liveHashes = new Set([
         ...live.torrents.map((r) => r.infoHash),
@@ -199,8 +213,6 @@ export async function switchReleases(ctx: Runtime, owner: string, opts: Options)
       return;
     }
     if (!covers(candidate.name)) continue;
-    const ownsAlt = foreign.some((r) => r.infoHash === candidate.infoHash);
-    if (ownsAlt) throw new Error("Another title owns the proposed alternate");
     await advanceSwitch(j, {
       save,
       read: async () => {
@@ -226,9 +238,8 @@ export async function switchReleases(ctx: Runtime, owner: string, opts: Options)
             : "absent",
           alternate: snap.torrents.some((r) => r.infoHash === candidate.infoHash) ||
             snap.seeds.some((r) => r.id === candidate.infoHash),
-          eligible: (Date.now() - Date.parse(candidate.selectedAt)) <=
+          eligible: withinLimit && (Date.now() - Date.parse(candidate.selectedAt)) <=
               opts.policy.candidateMaxAgeHours * 3600000 &&
-            !foreign.some((r) => r.infoHash === j.oldHash) &&
             await available() >= opts.minFreeBytes + candidate.sizeBytes,
         };
       },

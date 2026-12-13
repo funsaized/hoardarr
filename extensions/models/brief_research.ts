@@ -1,5 +1,12 @@
 import { z } from "npm:zod@4.5.1";
-import { BriefObservation, BriefRun, canonical, PublicLink, Sighting } from "./_lib/briefs.ts";
+import {
+  BriefObservation,
+  BriefRun,
+  canonical,
+  publicCitation,
+  PublicLink,
+  Sighting,
+} from "./_lib/briefs.ts";
 import { invoke, type Runtime } from "./_lib/runtime.ts";
 
 const Globals = z.object({
@@ -33,6 +40,17 @@ function fixture(region: string, now: string) {
       }],
     })
   );
+}
+
+// The discovery feed is evidence only. The isolated browser may open movie
+// listings from this provider, without query parameters or redirects supplied by a feed.
+export function storefrontPage(value: string, region: string) {
+  const url = publicCitation(value);
+  if (!url || url.length >= 1200) return;
+  const { hostname, pathname } = new URL(url);
+  if (!["itunes.apple.com", "tv.apple.com"].includes(hostname)) return;
+  const path = /^\/([a-z]{2})\/movie\/[^/]/i.exec(pathname);
+  return path && path[1].toUpperCase() === region ? url : undefined;
 }
 
 const AppleEntry = z.object({
@@ -92,11 +110,12 @@ async function storefront(run: z.infer<typeof BriefRun>, signal: AbortSignal) {
     const entry = AppleEntry.safeParse(item);
     if (!entry.success) return [];
     const e = entry.data;
-    if (!["itunes.apple.com", "tv.apple.com"].includes(new URL(e.trackViewUrl).hostname)) return [];
+    const page = storefrontPage(e.trackViewUrl, settings.region);
+    if (!page) return [];
     const offered = [e.trackPrice, e.trackRentalPrice, e.trackHdPrice, e.trackHdRentalPrice]
       .some((price) => price !== undefined);
     const year = Number(e.releaseDate.slice(0, 4));
-    const minutes = e.trackTimeMillis ? Math.round(e.trackTimeMillis / 60000) : undefined;
+    const minutes = e.trackTimeMillis ? Math.ceil(e.trackTimeMillis / 60000) : undefined;
     const movie = Sighting.safeParse({
       title: e.trackName,
       year,
@@ -104,7 +123,7 @@ async function storefront(run: z.infer<typeof BriefRun>, signal: AbortSignal) {
       genres: e.primaryGenreName ? [e.primaryGenreName] : [],
       release: offered ? { region: settings.region, date: now.slice(0, 10) } : undefined,
       evidence: [{
-        url: e.trackViewUrl,
+        url: page,
         retrievedAt: now,
         claims: [
           "identity",
@@ -118,8 +137,10 @@ async function storefront(run: z.infer<typeof BriefRun>, signal: AbortSignal) {
   });
 }
 
-async function browse(ctx: Context, candidates: z.infer<typeof Sighting>[]) {
-  const eligible = candidates.filter((movie) => movie.evidence[0]?.url.length < 1200).slice(0, 2);
+async function browse(ctx: Context, region: string, candidates: z.infer<typeof Sighting>[]) {
+  const eligible = candidates.filter((movie) =>
+    storefrontPage(movie.evidence[0]?.url, region) === movie.evidence[0]?.url
+  ).slice(0, 2);
   if (!eligible.length) return;
   const commands = eligible.flatMap((movie) => [
     ["open", movie.evidence[0].url],
@@ -140,10 +161,8 @@ async function browse(ctx: Context, candidates: z.infer<typeof Sighting>[]) {
       : "";
   };
   for (const [index, movie] of eligible.entries()) {
-    const page = PublicLink.safeParse(value(index * 4 + 1, "url"));
-    if (
-      !page.success || !["itunes.apple.com", "tv.apple.com"].includes(new URL(page.data).hostname)
-    ) continue;
+    const page = storefrontPage(value(index * 4 + 1, "url"), region);
+    if (!page) continue;
     const title = value(index * 4 + 2, "title");
     if (
       !canonical(title).startsWith(canonical(movie.title) + " ") &&
@@ -154,7 +173,7 @@ async function browse(ctx: Context, candidates: z.infer<typeof Sighting>[]) {
     if (!language || !new RegExp("\\b" + movie.year + "\\b").test(content)) continue;
     movie.language = language.trim();
     movie.evidence.push({
-      url: page.data,
+      url: page,
       retrievedAt: new Date().toISOString(),
       claims: ["identity", "language"],
     });
@@ -168,7 +187,12 @@ type Context = Runtime & {
 
 export const model = {
   type: "@funsaized/hoardarr/brief-research",
-  version: "2026.12.09.3",
+  version: "2026.12.12.1",
+  upgrades: [{
+    toVersion: "2026.12.12.1",
+    description: "Keep the current research observations for each edition",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }],
   globalArguments: Globals,
   resources: {
     observations: {
@@ -209,11 +233,13 @@ export const model = {
                 Release.safeParse(r)
               ).find((r) => r.success && r.data.region === settings.region);
               if (!release?.success) continue;
+              const source = publicCitation(release.data.source);
+              if (!source) continue;
               const observed = Sighting.safeParse({
                 ...item,
                 release: { region: release.data.region, date: release.data.date },
                 evidence: [{
-                  url: release.data.source,
+                  url: source,
                   retrievedAt: now,
                   claims: ["identity", "home-release"],
                 }],
@@ -225,10 +251,9 @@ export const model = {
           }
           try {
             const external = await storefront(run, ctx.signal);
-            const excluded = new Set(settings.exclude.map(canonical));
             if (ctx.globalArgs.browser) {
               try {
-                await browse(ctx, [
+                await browse(ctx, settings.region, [
                   ...external.filter((m) => local.has(canonical(m.title) + "@" + m.year)),
                   ...external.filter((m) => !local.has(canonical(m.title) + "@" + m.year)),
                 ]);
@@ -238,9 +263,8 @@ export const model = {
                   "Some source pages were unavailable. Picks show the facts the storefront supplied.";
               }
             }
-            sightings.push(
-              ...external.filter((s) => !s.genres.some((g) => excluded.has(canonical(g)))),
-            );
+            // Retain excluded evidence so the owner can see why it did not qualify.
+            sightings.push(...external);
           } catch {
             ctx.signal.throwIfAborted();
             note =

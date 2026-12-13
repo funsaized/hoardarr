@@ -2,31 +2,41 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
     <meta name="theme-color" content="#19171c">
-    <title>Night Shift · Hoardarr</title>
+    <title>Today · Hoardarr</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/board.css">
     <link rel="preload" href="/stock/fonts/instrument-serif-italic.woff2" as="font"
       type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="/night-shift.css">
-    <link rel="stylesheet" href="/stats.css">
-    <link rel="stylesheet" href="/plot.css">
+
+    <link rel="modulepreload" href="/artwork.js">
+    <link rel="modulepreload" href="/briefs.js">
+    <link rel="modulepreload" href="/actions.js">
+    <link rel="preload" href="/operations.json" as="script" crossorigin>
+    <link rel="modulepreload" href="/reference.js">
     <script src="/appearance.js"></script>
     <script type="module" src="/board.js"></script>
   </head>
   <body>
     <a class="skip-content" href="#workspace">Skip to content</a>
     <header class="mast">
-      <a class="brand" href="/"
-        aria-label="Hoardarr library"><span class="vault-mark" aria-hidden="true"><i></i></span>hoardarr<span>.</span></a>
-      <span class="edition">Night Shift</span>
-      <nav id="views" aria-label="Workspace"></nav>
-      <div class="appearance" role="group"
-        aria-label="Appearance"><button data-theme-choice="night">Night</button><button data-theme-choice="print">Print</button></div>
-      <div id="health" role="status">Connecting…</div>
+      <a href="?view=today" class="brand"
+        aria-label="Hoardarr Today"><span aria-hidden="true">◒</span> hoardarr</a>
+      <nav id="views" aria-label="Main"></nav>
+      <div
+        class="utilities"><button data-action="commands" aria-keyshortcuts="Control+k Meta+k">Commands</button><button data-go="automation">Automation</button></div>
     </header>
+    <div id="dock">
+      <form id="ask"
+        aria-label="Ask your library"><div id="context"></div><textarea aria-label="Ask your library" rows="1" maxlength="4000" placeholder="Ask your library…" required></textarea><button type="submit" class="primary">Send</button><button type="button" data-go="ask" aria-label="Open conversations">Ask <span class="open-arrow" aria-hidden="true"></span></button></form>
+      <div id="notice" role="status"></div>
+    </div>
     <main>
+      <div id="reading"></div>
+      <nav id="sections" aria-label="Activity views" hidden></nav>
+      <div id="chart-status" tabindex="-1" role="status" hidden></div>
       <div id="stats" class="stats-page" hidden aria-labelledby="stats-heading">
         <div class="stats-header">
           <div>
@@ -67,7 +77,12 @@
               <div class="receipt-labels"
                 aria-hidden="true"><span>Title</span><span>Received</span><span>Duration</span><span>Verified</span><span></span></div>
               <div id="stats-deliveries"></div>
-              <button type="button" id="more-deliveries" hidden>Show more deliveries</button>
+              <div class="item-actions">
+                <button type="button" id="more-deliveries" hidden>Show more deliveries</button>
+                <button type="button" id="stats-previous" hidden>Previous deliveries</button>
+                <span id="stats-page"></span>
+                <button type="button" id="stats-next" hidden>Next deliveries</button>
+              </div>
             </section>
           </div>
           <div class="stats-side">
@@ -80,9 +95,9 @@
                   <p id="spotlight-sub"></p>
                 </div>
                 <button id="open-featured" aria-label="Open featured title in library"
-                  title="Open in library">↗</button>
+                  title="Open in library"><span class="open-arrow" aria-hidden="true"></span></button>
               </div>
-              <div id="stats-queue"></div>
+              <div id="stats-queue"></div><button type="button" id="stats-all-transfers" hidden>All transfers</button>
               <div class="stats-request"
                 id="stats-request"><div><small>Missing copy</small><span id="request-target"></span></div><button type="button" id="request-copy">Get copy <span aria-hidden="true">↓</span></button></div>
             </section>
@@ -101,16 +116,17 @@
       </div>
       <div id="workspace" tabindex="-1">
         <div id="listing">
-          <div id="tools"></div>
-          <section id="arrivals-panel" aria-label="New arrivals" hidden></section>
           <div id="results"></div>
-          <section id="brief-panel" class="panel" aria-label="Discovery briefs" hidden></section>
+          <section id="brief-panel" aria-label="Discovery briefs" hidden></section>
         </div>
-        <aside id="inspector" tabindex="-1" aria-label="Inspector"></aside>
+        <aside id="inspector" tabindex="-1" aria-label="Details" hidden></aside>
       </div>
-      <footer><span id="torlink">Downloader · connecting</span><span id="catalog">Catalog · connecting</span></footer>
+      <footer>
+        <div id="health"></div>
+        <div class="appearance" role="group"
+          aria-label="Appearance"><button data-theme-choice="night">Night</button><button data-theme-choice="print">Print</button></div>
+      </footer>
     </main>
-    <div id="action-hint" class="action-hint" aria-hidden="true" hidden></div>
     <dialog id="review-dialog" aria-labelledby="decision-title" aria-describedby="decision-effect">
       <p class="kicker" id="decision-item"></p>
       <h2 id="decision-title"></h2>
@@ -120,12 +136,11 @@
         <button class="primary" type="button" id="apply-decision"></button>
       </form>
     </dialog>
-    <button id="mobile-prompt" type="button" data-action="commands" hidden>›_ Terminal</button>
     <dialog id="commands-dialog" aria-labelledby="commands-title">
       <div
-        class="dialog-top"><h2 id="commands-title">Commands</h2><button type="button" data-close-modal aria-label="Close commands">×</button></div>
-      <form id="command-line"
-        hidden><label for="command-text">Ask your library</label><div class="prompt-line"><span aria-hidden="true">›</span><input id="command-text" maxlength="4000" autocomplete="off" required placeholder="What would you like to do?"><button type="submit" aria-label="Send command">↵</button></div></form>
+        class="dialog-top"><h2 id="commands-title">Commands</h2><button data-close-modal aria-label="Close commands">×</button></div>
+      <input type="search" id="command-text" aria-label="Search commands"
+        placeholder="Search destinations and commands…" autofocus>
       <nav id="command-destinations" aria-label="Destinations"></nav>
     </dialog>
     <dialog id="library-action" aria-labelledby="action-title">

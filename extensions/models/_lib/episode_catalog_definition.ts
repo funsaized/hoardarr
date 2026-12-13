@@ -1,3 +1,4 @@
+import { confirmedMissing, RestoreMissing } from "./copy_inspection.ts";
 import { cooledHashes } from "./metadata_retry.ts";
 import { catalogEpisodeRevision } from "./episode_revision.ts";
 import { IdentityLink } from "./identity_resolution.ts";
@@ -13,9 +14,10 @@ import {
   type Policy,
   PolicySchema,
   rankEligible,
+  releaseHold,
 } from "./policy.ts";
 
-const MODEL_VERSION = "2026.12.09.2";
+const MODEL_VERSION = "2026.12.12.1";
 const SPEC_EPISODE = "episode";
 const SPEC_PLAN = "plan";
 const PLAN_INSTANCE = "plan-current";
@@ -393,10 +395,7 @@ function summarizeNoMatch(
 }
 
 function isSelectable(episode: Episode, policy: Policy = episodePolicy): boolean {
-  if (
-    (episode.error === "identity-mismatch" || episode.error === "ambiguous-episode-coverage") &&
-    episode.infoHash
-  ) return false;
+  if (releaseHold("episode", episode.infoHash, episode.error)) return false;
   if (episode.status === "wanted") return true;
   if (episode.status === "failed" && episode.attempts < policy.maxAttempts) {
     return true;
@@ -1034,8 +1033,16 @@ export const definition = {
     description: "Preserve release history when parking empty metadata transfers",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }, {
-    toVersion: MODEL_VERSION,
+    toVersion: "2026.12.09.2",
     description: "Preserve archived deliveries on explicit copy requests",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: "2026.12.11.1",
+    description: "Retain history and allow an exact confirmed missing-copy request",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: MODEL_VERSION,
+    description: "Preserve episode membership and the complete delivery history",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: GlobalArgumentsSchema,
@@ -1061,6 +1068,38 @@ export const definition = {
     },
   },
   methods: {
+    reacquireMissing: {
+      description: "Reopen only an owner-requested, confirmed absent local delivery.",
+      arguments: RestoreMissing,
+      execute: async (
+        args: z.infer<typeof RestoreMissing>,
+        context: Context & Parameters<typeof confirmedMissing>[0],
+      ) => {
+        const row = await confirmedMissing(context, args, "e-", (id) => loadEpisode(context, id));
+        if (!row) return { dataHandles: [] };
+        const { previousDeliveries = [], ...prior } = row;
+        if (!Array.isArray(previousDeliveries)) throw Error("Invalid episode delivery history");
+        const next = {
+          ...createEpisodeFromDiscovery(
+            DiscoveryRecordSchema.parse({
+              ...row,
+              discoveredAt: row.discoveredAt ?? new Date().toISOString(),
+            }),
+          ),
+          rejectedReleases: row.rejectedReleases,
+          previousDeliveries: [...previousDeliveries, prior],
+          copyRequestedAt: new Date().toISOString(),
+          ...(row.identityLinks ? { identityLinks: row.identityLinks } : {}),
+        };
+
+        const history = next.previousDeliveries!;
+        history[history.length - 1] = {
+          ...history[history.length - 1],
+          missingAt: new Date().toISOString(),
+        };
+        return { dataHandles: [await writeEpisode(context, next)] };
+      },
+    },
     restoreCopies: {
       description:
         "Return exact archived deliveries to acquisition while preserving verified history.",

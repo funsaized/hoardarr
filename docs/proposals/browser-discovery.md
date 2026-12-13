@@ -31,8 +31,8 @@ evidence. “On your disk” needs a current verified copy. Playback belongs to 
 | The board already collects downloader observations and marks gaps. A verified delivery and an active download have different evidence.                                    | Put the last meaningful event and next expected action on the title. Use Stats for questions about time windows, bytes and holdings. Report a stalled source on its title while other work continues. |
 
 These observations establish current behavior. The priority of the return visit and the usefulness
-of shortlists are product hypotheses to test with owners. [Shelf](../../deploy/board/night-shift.js)
-· [Library commands](../../src/library_api.ts) · [Transfer readings](../../deploy/board/stats.ts)
+of shortlists are product hypotheses to test with owners. [Earlier shelf][shelf] ·
+[Library commands](../../src/library_api.ts) · [Transfer readings](../../deploy/board/stats.ts)
 
 Apple TV advances a series to its next episode in Continue Watching. Hoardarr can carry forward the
 next **library** decision with the same continuity. Netflix puts evidence of relevance on the title
@@ -96,7 +96,7 @@ the existing local movie or series identity. Record the image role (poster, back
 still), language, source URL, attribution, dimensions and content digest. A display-name edit can
 then keep the poster. Two films with the same title and different release years can have different
 posters. [Catalog identity](../../extensions/models/_lib/catalog_identity.ts) ·
-[Current jacket selection](../../deploy/board/night-shift.js)
+[Earlier jacket selection][shelf]
 
 Resolve existing provider aliases first. TVmaze exposes posters and other art for an identified
 show. For movies, use an identified distributor or a configured image provider such as TMDB. Record
@@ -275,3 +275,5 @@ checks explicitly. Keep private records, artwork caches and operator disks out o
 ## Implementation prompt
 
 [Run the complete implementation and release brief](../../prompts/implement-night-shift.md).
+
+[shelf]: https://github.com/funsaized/hoardarr/blob/8d7847c779aad2e22a19a5bde69a2bca26cc4207/deploy/board/night-shift.js

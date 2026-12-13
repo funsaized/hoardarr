@@ -19,7 +19,7 @@ def method(name, operation, value):
     stdin_command([swamp, "behavior", "run", name, operation, "--stdin", "--json"], value)
 
 
-cli("init", "--profile", "demo")
+cli("init", "--profile", "demo", "--no-pull")
 tracked = {"name": "Orbit", "tmdbId": 62, "category": "tv"}
 show = {"id": 41, "name": "Orbit", "premiered": None, "externals": {"imdb": None, "thetvdb": None}}
 episode = {"id": 31, "name": "Homecoming", "season": 1, "number": 2, "type": "regular",
@@ -43,9 +43,15 @@ def seed(record):
 
 
 seed(episode)
+independent = {**tracked, "name": "Elsewhere", "tmdbId": 63}
+fields = ["Elsewhere", None, "tv", 63, None, None, None]
+other_key = "tracked-" + hashlib.sha256(json.dumps(fields, separators=(",", ":")).encode()).hexdigest()[:32] + "-episodes"
+method("tracked-tv", "seed", {"name": other_key, "list": {"tracked": independent,
+       "show": {**show, "id": 42, "name": "Elsewhere"}, "observedAt": observed,
+       "episodes": [{**episode, "id": 32, "name": "Harbour"}]}})
 definition = sw("behavior", "get", "pipeline")
 settings = {k: definition[k] for k in ("id", "name", "type", "typeVersion", "version", "tags", "globalArguments") if k in definition}
-settings["globalArguments"]["trackedShows"] = [tracked]
+settings["globalArguments"]["trackedShows"] = [tracked, independent]
 settings["methods"] = {}
 stdin_command([swamp, "behavior", "edit", "pipeline", "--json"], settings)
 
@@ -63,6 +69,9 @@ method("pipeline", "ingestTracked", {"owner": owner})
 sw("behavior", "get", "coordinator")
 method("coordinator", "release", {"owner": owner})
 ingest("Homecoming", episode["airdate"])
+other, = sw("data", "query", 'specName=="episode" && attributes.showName=="Elsewhere"',
+            "--select", "content")["results"]
+assert other["tvmazeEpisodeId"] == 32 and other["status"] == "wanted"
 
 # Relocate only the appliance executable paths in this private copy of the broker.
 broker = repo / "review-broker.py"
@@ -115,5 +124,21 @@ before = versions()
 assert approve(current)["status"] == "succeeded" and before == versions()
 row, = sw("data", "query", 'name == "catalog-episode-102"', "--select", "content")["results"]
 assert row["tvmazeEpisodeId"] == 31 and row["episodeTitle"] == "Takeoff"
-print("Changed source and catalog approvals each made zero writes. Progress-only change allowed one link.")
+stale = stdin_command([sys.executable, broker], {"action": "exclude", "target": "review-" + key,
+                      "revision": current["revision"], "candidate": 31})
+assert json.loads(stale.stdout) == {"status": "failed", "reason": "stale"}
+assert sw("report", "get", "@swamp/method-summary", "--model", "pipeline")["json"]["status"] == "failed"
+assert before == versions()
+owner = str(uuid.uuid4())
+method("coordinator", "acquire", {"owner": owner})
+method("pipeline", "ingestTracked", {"owner": owner})
+sw("behavior", "get", "coordinator")
+method("coordinator", "release", {"owner": owner})
+project.write_text("""import {catalog} from './deploy/board/service.ts';
+const {rows,closed}=await catalog(Deno.cwd());
+console.log(JSON.stringify({closed,pending:rows.filter(r=>r.review)}));""")
+result = display()
+assert not result["pending"] and len(result["closed"]) == 1, result
+assert result["closed"][0]["details"][0]["action"] == "linked"
+print("Unrelated show progressed. Three stale approvals made zero writes. One link closed with evidence.")
 shutil.rmtree(repo)

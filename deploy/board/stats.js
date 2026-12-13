@@ -1,6 +1,6 @@
 import "./night-shift-chart.js";
 import { statsReadings } from "./stats-readings.js";
-import { jacket } from "./night-shift.js";
+import { jacket } from "./artwork.js";
 
 const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
@@ -33,6 +33,10 @@ const metrics = {
     "Time with observed download progress. Simultaneous transfers count once.",
   ],
 };
+const pageOf = (s) =>
+  Number.isSafeInteger(+s.deliveryPage) && s.deliveryPage > 0 && s.deliveryPage <= 50000
+    ? +s.deliveryPage
+    : 1;
 const rangeOf = (s) => ["1h", "24h", "7d"].includes(s.range) ? s.range : "24h";
 const metricOf = (s) => Object.hasOwn(metrics, s.metric) ? s.metric : "bytes";
 function text(id, value) {
@@ -57,10 +61,13 @@ export function statsView(
 ) {
   let limit = 6, feature, previousRange, chartReading, chartMetric;
   const rangeLabel = { "1h": "last hour", "24h": "last 24 hours", "7d": "last 7 days" };
-  const readings = statsReadings(async (range, signal) => {
-    const response = await fetch("/api/stats?range=" + range, {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
-    });
+  const readings = statsReadings(async (range, signal, page) => {
+    const response = await fetch(
+      "/api/stats?range=" + range + (page > 1 ? "&deliveryPage=" + page : ""),
+      {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+      },
+    );
     if (!response.ok) throw Error("Stats unavailable");
     return response.json();
   }, paint);
@@ -144,7 +151,9 @@ export function statsView(
     text(
       "coverage-detail",
       current?.totalCopies != null
-        ? current.localCopies + " of " + current.totalCopies + " cataloged copies on disk"
+        ? current.localCopies === null
+          ? "Storage unconfirmed. Coverage unknown."
+          : current.localCopies + " of " + current.totalCopies + " cataloged copies on disk"
         : "Waiting for the catalog.",
     );
     text(
@@ -162,7 +171,7 @@ export function statsView(
         : !d
         ? "Connecting"
         : active.length
-        ? active.length + " active"
+        ? (current.activeCount ?? active.length) + " downloading"
         : "Idle",
     );
     $("stats-status").classList.toggle("is-active", Boolean(active.length && !stale));
@@ -210,6 +219,7 @@ export function statsView(
         )
       ),
     );
+    $("stats-all-transfers").hidden = !(current?.activeCount > active.length);
     const next = missing();
     $("stats-request").hidden = !owner() || !next || active.length > 0 || !d;
     text("request-target", next?.title || "");
@@ -245,8 +255,13 @@ export function statsView(
             tag("span", "receipt-bytes", size(r.bytes)),
             tag("span", "receipt-duration", minutes(r.activeMs)),
             tag("time", "receipt-time", time),
-            el("span", { class: "receipt-arrow", "aria-hidden": "true" }, "↗"),
-          ], { class: "receipt-row", "data-id": r.id, "data-key": r.key + "@" + r.at });
+            el("span", { class: "receipt-arrow open-arrow", "aria-hidden": "true" }),
+          ], {
+            class: "receipt-row",
+            "data-receipt": new Date(r.at).toISOString(),
+            "data-id": r.key || r.id,
+            "data-key": r.key + "@" + r.at,
+          });
         })
         : tag(
           "p",
@@ -256,15 +271,25 @@ export function statsView(
             : "Waiting for verified delivery records.",
         ),
     );
+    const page = d?.deliveryPage || 1, pages = Math.ceil((d?.transfers || 0) / 30);
     $("more-deliveries").hidden = limit >= recent.length;
+    $("stats-next").hidden = page >= pages;
+    $("stats-previous").hidden = page <= 1;
+    text("stats-page", pages > 1 ? "Page " + page + " of " + pages : "");
   }
   root.addEventListener("click", (e) => {
     const b = e.target.closest("button");
     if (!b) return;
     if (b.dataset.range) {
-      if (b.dataset.range !== rangeOf(state())) navigate({ range: b.dataset.range });
+      if (b.dataset.range !== rangeOf(state())) {
+        navigate({ range: b.dataset.range, deliveryPage: null });
+      }
     } else if (b.dataset.metric) {
       if (b.dataset.metric !== metricOf(state())) navigate({ metric: b.dataset.metric });
+    } else if (b.id === "stats-all-transfers") navigate({ view: "transfers" }, { reset: true });
+    else if (b.id === "stats-next" || b.id === "stats-previous") {
+      const page = readings.shown?.deliveryPage || 1;
+      navigate({ deliveryPage: page + (b.id === "stats-next" ? 1 : -1) });
     } else if (b.id === "more-deliveries") {
       limit += 10;
       paint();
@@ -277,20 +302,26 @@ export function statsView(
             e.id === id
           ),
         );
-      if (r) navigate({ view: r.key ? "library" : "transfers", item: r.id }, { reset: true });
+      if (id) {
+        navigate({
+          view: b.dataset.receipt || r?.key ? "library" : "transfers",
+          item: id,
+          receipt: b.dataset.receipt,
+        }, { reset: true });
+      }
     }
   });
   document.addEventListener("nightshift:reading", readings.invalidate);
   function selectVisible() {
-    readings.select(root.hidden || document.hidden ? null : rangeOf(state()));
+    readings.select(root.hidden || document.hidden ? null : rangeOf(state()), pageOf(state()));
   }
   document.addEventListener("visibilitychange", selectVisible);
   return (s) => {
     root.hidden = s.view !== "stats";
     selectVisible();
     if (root.hidden) return;
-    if (previousRange !== rangeOf(s)) limit = 6;
-    previousRange = rangeOf(s);
+    if (previousRange !== rangeOf(s) + pageOf(s)) limit = 6;
+    previousRange = rangeOf(s) + pageOf(s);
     paint();
   };
 }

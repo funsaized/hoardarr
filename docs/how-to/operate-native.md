@@ -264,7 +264,8 @@ sudo hoardarr-operator request submit --resolution RESOLUTION_UUID --local-id LO
 ```
 
 Use the resolution and local IDs from the first command. When TMDB returns, Hoardarr can link an
-exact IMDb match to that local ID. Open the title in Attention to inspect a match that needs review.
+exact IMDb match to that local ID. Open **Activity** and choose **Repairs** to inspect unresolved
+matches.
 
 Use the same key if you retry that submission. Reusing a key for a different intent fails. Separate
 requests for the same media share existing catalog progress and verified deliveries.

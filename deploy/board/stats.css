@@ -73,8 +73,8 @@
   --range-offset: 200%;
 }
 .range-picker button {
-  min-width: 43px;
-  min-height: 31px;
+  min-width: 44px;
+  min-height: 44px;
   font: 600 13px var(--display);
   letter-spacing: .065em;
   color: var(--muted);
@@ -140,6 +140,10 @@
   gap: 10px;
 }
 .history-metrics button {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
   padding: 0 0 14px;
   text-align: left;
   border-bottom: 2px solid transparent;
@@ -157,7 +161,9 @@
   font: 600 13px var(--sans);
 }
 .history-metrics button > strong {
-  font: 600 clamp(42px,4.4vw,72px)/1.12 var(--display);
+  font: 600 clamp(18px,28cqi,62px)/1.12 var(--display);
+  min-height: calc(1.12em + 22px);
+  overflow-wrap: normal;
   display: block;
   margin-top: 4px;
   letter-spacing: -.028em;
@@ -167,6 +173,8 @@
   color: var(--hot);
 }
 .metric-unit {
+  display: block;
+  margin-top: 3px;
   font: 500 clamp(14px,1.1vw,20px)/1 var(--sans);
   letter-spacing: -.01em;
 }
@@ -307,8 +315,8 @@
   position: absolute;
   top: 14px;
   right: 14px;
-  width: 34px;
-  height: 34px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   border: 1px solid #fff5;
   background: #171419cc;
@@ -475,10 +483,6 @@
   .stats-window {
     font-size: 10px;
   }
-  .range-picker button {
-    min-width: 34px;
-    min-height: 32px;
-  }
   .stats-layout {
     display: flex;
     flex-direction: column;
@@ -508,9 +512,6 @@
   .history-metrics {
     gap: 8px;
     margin: 16px 0 12px;
-  }
-  .history-metrics button > strong {
-    font-size: clamp(34px,10vw,49px);
   }
   .history-metrics button > span {
     font-size: 11px;

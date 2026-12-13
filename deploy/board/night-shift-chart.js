@@ -38,8 +38,6 @@
     control.className = "ns-plot";
     control.tabIndex = 0;
     control.setAttribute("role", "slider");
-    control.setAttribute("aria-orientation", "horizontal");
-    control.setAttribute("aria-keyshortcuts", "ArrowLeft ArrowRight Home End");
     const svg = element("svg", { "aria-hidden": "true" });
     const defs = element("defs");
     const fill = element("linearGradient", {
@@ -141,6 +139,15 @@
         tooltip.hidden = true;
         control.tabIndex = -1;
         control.setAttribute("role", "img");
+        for (
+          const name of [
+            "aria-keyshortcuts",
+            "aria-valuemax",
+            "aria-valuenow",
+            "aria-valuetext",
+            "aria-valuemin",
+          ]
+        ) control.removeAttribute(name);
         control.setAttribute("aria-label", "No transfer observations in this range");
         grid.append(
           element("text", { class: "tick-label", x: 4, y: bottom - 12 }, "No observations"),
@@ -151,6 +158,7 @@
       cursor.style.display = "";
       control.tabIndex = 0;
       control.setAttribute("role", "slider");
+      control.setAttribute("aria-keyshortcuts", "ArrowLeft ArrowRight Home End");
       control.setAttribute("aria-label", options.label + " by time interval");
       control.setAttribute("aria-valuemin", "0");
       let peak = points.findIndex((p) => Number.isFinite(p.value));

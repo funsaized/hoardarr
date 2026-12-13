@@ -1,33 +1,57 @@
 import {
   cache,
-  catalogResponse,
   deliveryEvents,
   localCommandRequest,
   rejectionSummary,
+  sourceFailure,
   transfers,
 } from "../deploy/board/service.ts";
 import { boardChanges } from "../deploy/board/changes.ts";
-import { awaitingLibrary, onDisk } from "../deploy/board/night-shift.js";
+import { explain } from "../src/owner_view.ts";
+import { strictEqual } from "node:assert";
+import { queryPages } from "../src/swamp.ts";
 
 Deno.test("a finished download keeps a visible handoff until its receipt arrives", () => {
-  const seeding = { key: "m-1", state: "seeding", live: true };
-  if (!awaitingLibrary(seeding) || onDisk(seeding)) {
-    throw Error("Downloaded media needs a visible library handoff");
+  const row = { id: "m-1", key: "m-1", state: "downloading" };
+  const seed = { id: "a".repeat(40), title: "Title", state: "seeding", seed: true };
+  const verification = explain(row, seed, null);
+  strictEqual(verification.phase, "verifying");
+  strictEqual(verification.possession, "none");
+  strictEqual(explain(row, { ...seed, state: "paused" }, null).phase, "verifying");
+  strictEqual(explain({ ...row, state: "transfer-ready" }, undefined, null).phase, "verifying");
+  const receipt = { ...row, state: "transferred", delivered: "2026-12-10T20:30:00Z" };
+  strictEqual(explain(receipt, seed, null).phase, "blocked");
+  const held = explain({ ...receipt, verified: true }, seed, null);
+  strictEqual(held.phase, "held");
+  strictEqual(held.possession, "verified");
+  strictEqual(explain({ ...row, state: "failed" }, seed, null).phase, "blocked");
+  strictEqual(explain({ ...row, archived: true }, seed, null).phase, "archived");
+});
+
+Deno.test("catalog cursors continue in order and reject an incomplete or repeating page", async () => {
+  const args: string[][] = [];
+  const results = await queryPages("predicate", "projection", 2, (a) => {
+    args.push(a);
+    return Promise.resolve(
+      args.length === 1
+        ? { results: [1, 2], limited: true, nextCursor: "page-two" }
+        : { results: [3], limited: false },
+    );
+  });
+  strictEqual(results.join(","), "1,2,3");
+  strictEqual(args[1].slice(-2).join(" "), "--cursor page-two");
+  for (const nextCursor of [undefined, "cycle"]) {
+    let n = 0;
+    try {
+      await queryPages("a", "b", 1, () => {
+        if (++n > 2) throw Error("Unbounded reads");
+        return Promise.resolve({ results: [], limited: true, nextCursor });
+      });
+      throw Error("Incomplete data returned");
+    } catch (e) {
+      strictEqual((e as Error).message, "Incomplete Swamp data page");
+    }
   }
-  if (!awaitingLibrary({ ...seeding, seed: true, state: "paused" })) {
-    throw Error("A completed payload remains visible while its seed is paused");
-  }
-  if (!awaitingLibrary({ key: seeding.key, state: "transfer-ready" })) {
-    throw Error("The catalog keeps the handoff visible after the downloader detaches");
-  }
-  const ready = { ...seeding, delivered: "2026-12-10T20:30:00Z" };
-  if (awaitingLibrary(ready) || !onDisk(ready)) {
-    throw Error("A verified file stays available while the downloader is seeding");
-  }
-  if (
-    awaitingLibrary({ ...seeding, catalogState: "failed" }) ||
-    awaitingLibrary({ ...seeding, archived: true })
-  ) throw Error("A failed or archived copy must not appear as awaiting delivery");
 });
 
 Deno.test("a slow board subscriber cannot block catalog and live updates for other clients", async () => {
@@ -94,6 +118,40 @@ Deno.test("invalidating an in-flight catalog read publishes only the new generat
     throw Error("Invalidations did not share a fresh catalog read");
   }
 });
+Deno.test("a failed background read cannot keep a replaced generation current", async () => {
+  const slow = Promise.withResolvers<number[]>(), fresh = Promise.withResolvers<number[]>();
+  const started = Promise.withResolvers<void>();
+  let loads = 0, failures = 0;
+  const read = cache(
+    () => {
+      if (++loads === 1) return Promise.resolve([1]);
+      if (loads === 2) return slow.promise;
+      started.resolve();
+      return fresh.promise;
+    },
+    () => loads === 1 ? 0 : 60000,
+    undefined,
+    undefined,
+    () => failures++,
+  );
+  const original = await read();
+  const prior = await read("available");
+  strictEqual(prior.observed, original.observed);
+  strictEqual(prior.refreshing, true);
+  read.invalidate();
+  slow.reject(Error("obsolete check failed"));
+  await started.promise;
+  strictEqual((await read(false)).stale, true);
+  const afterWrite = read("available");
+  fresh.resolve([2]);
+  const current = await afterWrite;
+  strictEqual(current.rows[0], 2);
+  strictEqual(current.stale, false);
+  strictEqual(current.refreshing, false);
+  strictEqual(loads, 3);
+  strictEqual(failures, 0);
+});
+
 Deno.test("archiving and replacing a movie retains verified delivery IDs and dates", () => {
   const first = "2026-11-10T12:00:00Z", second = "2026-11-15T13:00:00Z";
   const original = deliveryEvents("m-42", { transferredAt: first })[0];
@@ -174,17 +232,18 @@ Deno.test("transfer polls reuse a catalog revision through a failed refresh", as
     return Promise.resolve({ rows: [], shows: [] });
   }, () => 0);
   const first = await read();
-  if (!first.revision || !("rows" in catalogResponse(first, null))) {
-    throw Error("Missing initial catalog");
-  }
+  if (!first.revision || Array.isArray(first.rows)) throw Error("Missing initial catalog");
   const failed = await read();
-  const warm = catalogResponse(failed, first.revision);
-  if (!warm.stale || "rows" in warm || warm.revision !== first.revision) {
-    throw Error("Failed refresh invalidated the reusable catalog");
-  }
-  if (!("rows" in catalogResponse(failed, "prior-service-revision"))) {
-    throw Error("A client with an older revision must receive a full snapshot");
-  }
+  strictEqual(failed.stale, true);
+  strictEqual(failed.rows, first.rows);
+  strictEqual(failed.revision, first.revision);
+  strictEqual(failed.observed, first.observed);
+  strictEqual((await read()).stale, true);
+  strictEqual(calls, 2);
+  read.invalidate();
+  const recovered = await read();
+  strictEqual(recovered.stale, false);
+  if (!recovered.revision || recovered.revision === first.revision) throw Error("No new snapshot");
 });
 
 Deno.test("catalog rejection details disclose only policy codes", () => {
@@ -362,7 +421,7 @@ Deno.test("tracked provider failures share one incident until a later successful
   const records = Array.from(
     { length: 20 },
     (_, i) => ({
-      reviewKey: "status-" + i,
+      reviewKey: "tracked-" + i + "-status",
       title: "Series " + i,
       reason: "unavailable",
       observedAt: "2026-11-27T15:00:00Z",
@@ -373,8 +432,17 @@ Deno.test("tracked provider failures share one incident until a later successful
   if (reviewRows(records).length || issues.length !== 1 || issues[0].affected.length !== 20) {
     throw Error("Expected one TVmaze incident");
   }
-  if (
-    trackedIncidents([...records, { trackedList: "series", observedAt: "2026-11-27T17:00:00Z" }])
-      .length
-  ) throw Error("Stale TVmaze incident");
+  const restored = records.map((_, i) => ({
+    trackedList: "tracked-" + i + "-episodes",
+    observedAt: "2026-11-27T17:00:00Z",
+  }));
+  strictEqual(trackedIncidents([...records, restored[0]])[0].affected.length, 19);
+  strictEqual(trackedIncidents([...records, ...restored]).length, 0);
+  const retryAt = new Date(Date.now() + 3600000).toISOString();
+  strictEqual(trackedIncidents(records, retryAt)[0].nextProbeAt, retryAt);
+  strictEqual(trackedIncidents([], retryAt)[0].kind, "rate-limit");
+  strictEqual(sourceFailure("429 https://private.invalid/key"), "rate-limit");
+  strictEqual(sourceFailure("Missing API key"), "credentials");
+  strictEqual(sourceFailure("HTTP 403"), "credentials");
+  strictEqual(sourceFailure("stopped"), "unavailable");
 });

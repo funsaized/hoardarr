@@ -46,10 +46,20 @@ export function copyRequest(
   id: string,
   key: string,
   now: string,
+  absence?: { verifiedAt: string; revision: string },
 ) {
-  const missing = rows.filter((r) =>
-    !r.transferredAt || r.archivedAt && r.status === "transferred"
-  );
+  const missing = rows.filter((r) => {
+    if (absence) {
+      return rows.length === 1 && !r.archivedAt && r.transferredAt === absence.verifiedAt;
+    }
+    // Preserve legacy imprecise catalog dates for an explicit fill. Never add a
+    // known future airing or a metadata-only slot to this frozen set.
+    if (
+      selection.subject.startsWith("s-") && typeof r.airDate === "string" &&
+      r.airDate > now.slice(0, 10)
+    ) return false;
+    return !r.transferredAt || r.archivedAt && r.status === "transferred";
+  });
   if (!missing.length) throw Error("No missing copies in this selection");
   const first = missing[0],
     movie = selection.subject.startsWith("m-"),
@@ -110,6 +120,7 @@ export function copyRequest(
     nextResolutionAt: null,
     copySelection: {
       ...selection,
+      absence,
       deliveries: Object.fromEntries(
         missing.filter((r) => r.archivedAt).map(
           (r) => [movie ? "m-" + movieCatalogId(r) : "e-" + episodeCatalogId(r), r.archivedAt],

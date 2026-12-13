@@ -1,6 +1,7 @@
+import { Choice, Plan, Proposal, Slot } from "./owner_intent.ts";
+import { digest } from "./briefs.ts";
 import { z } from "npm:zod@4.5.1";
 import { createHash } from "node:crypto";
-import { ScopeSchema } from "./requests.ts";
 
 export const MessageId = z.string().regex(/^msg-[a-f0-9]{64}$/);
 export const StatsView = z.strictObject({
@@ -23,15 +24,16 @@ export const MessageInput = z.strictObject({
   parent: MessageId.optional(),
   previous: MessageId.optional(),
   subject: z.string().min(1).max(160).optional(),
+  timezone: z.string().max(100).optional(),
 });
-export const Proposal = z.strictObject({
-  resolutionId: z.uuid(),
-  tmdbId: z.number().int().positive().optional(),
-  localId: z.uuid().optional(),
-  selection: ScopeSchema,
-  category: z.enum(["tv", "anime"]).default("tv"),
-  defer: z.boolean().default(false),
-}).refine((p) => Boolean(p.tmdbId) !== Boolean(p.localId), "Choose one candidate");
+export { Proposal } from "./owner_intent.ts";
+export const DecideMessage = z.strictObject({
+  id: MessageId,
+  slot: z.number().int().min(0).max(7),
+  key: z.uuid(),
+  revision: z.string().regex(/^[a-f0-9]{64}$/),
+  choice: Choice,
+});
 export const Reply = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("request"), proposal: Proposal }),
   z.strictObject({
@@ -50,7 +52,18 @@ export const Reply = z.discriminatedUnion("kind", [
   }),
 ]);
 export const Claim = z.strictObject({ actor: Actor, token: z.uuid(), until: z.iso.datetime() });
+export const RetryMessage = z.strictObject({
+  id: MessageId,
+  key: z.uuid(),
+  revision: z.iso.datetime(),
+});
+export const maxTurnFailures = 18;
+export const maxImmediateAttempts = 8;
 export const Message = z.strictObject({
+  attention: z.literal("decisions").optional(),
+  retryHold: z.iso.datetime().optional(),
+  resumed: RetryMessage.extend({ actor: Actor }).optional(),
+  dispatchAttempts: z.number().int().nonnegative().optional(),
   id: MessageId,
   actor: Actor,
   input: MessageInput,
@@ -59,6 +72,8 @@ export const Message = z.strictObject({
   reply: Reply.nullable(),
   requestId: z.string().nullable(),
   answeredBy: MessageId.nullable(),
+  plan: Plan.optional(),
+  replyDigest: z.string().optional(),
   retries: z.number().int().nonnegative().optional(),
   retryAt: z.iso.datetime().optional(),
   dispatchAt: z.iso.datetime().optional(),
@@ -85,13 +100,35 @@ export async function readMessage(ctx: Context, id: string) {
 export async function saveMessage(ctx: Context, m: Message) {
   return { dataHandles: [await ctx.writeResource("message", m.id, Message.parse(m))] };
 }
-export async function putMessage(ctx: Context, actor: string, input: z.infer<typeof MessageInput>) {
+export function withPlan(m: Message, slots: Slot[]): Message {
+  return {
+    ...m,
+    plan: slots.map((proposal, i) => ({ proposal, revision: digest([m.id, i, proposal]) })),
+    reply: {
+      kind: "question",
+      choices: [],
+      text: "Each choice is independent. You can finish one and return to the others later.",
+    },
+  };
+}
+export async function putMessage(
+  ctx: Context,
+  actor: string,
+  input: z.infer<typeof MessageInput>,
+  slots: Slot[] = [],
+) {
+  if (/^(?:slot|brief|titles|copies)\//.test(input.key)) throw Error("Reserved message key");
   const id = messageId(actor, input.key);
   const saved = await ctx.readResource(id);
   const message: Message = saved ? Message.parse(saved) : {
     id,
     actor,
     input,
+    // This preference belongs to the saved instruction.
+    attention: ["board", "operator"].includes(actor) &&
+        /(?:^|,|\band\s+)\s*only bother me about choices you can[’']t make[.!]?$/i.test(input.text)
+      ? "decisions"
+      : undefined,
     createdAt: new Date().toISOString(),
     claim: null,
     reply: null,
@@ -108,7 +145,7 @@ export async function putMessage(ctx: Context, actor: string, input: z.infer<typ
   const parent = input.parent ? await readMessage(ctx, input.parent) : null;
   if (
     parent &&
-    (parent.actor !== actor || parent.reply?.kind !== "question" ||
+    (parent.plan || parent.actor !== actor || parent.reply?.kind !== "question" ||
       (parent.answeredBy && parent.answeredBy !== id))
   ) throw Error("Question is unavailable or already answered");
   // The durable child is the reservation if execution stopped before linking its parent.
@@ -121,7 +158,26 @@ export async function putMessage(ctx: Context, actor: string, input: z.infer<typ
       })
     ) throw Error("Question already answered");
   }
-  const result = await saveMessage(ctx, message);
+  if (!saved && parent && input.text.startsWith("/brief ")) {
+    // Never interpret an agent-authored option as a privileged slash command.
+    message.reply = {
+      kind: "answer",
+      text:
+        "A clarification cannot change discovery settings. Review the brief in Discover or start a new conversation.",
+    };
+    slots = [];
+  }
+  if (!saved && message.attention && !slots.length && /^only bother me/i.test(input.text)) {
+    message.reply = {
+      kind: "answer",
+      text:
+        "Today asks only for choices that require you. Activity keeps the record of routine progress and repairs.",
+    };
+  }
+  const result = await saveMessage(
+    ctx,
+    !saved && slots.length ? withPlan(message, slots) : message,
+  );
   if (parent && !parent.answeredBy) await saveMessage(ctx, { ...parent, answeredBy: id });
   return result;
 }
@@ -132,7 +188,10 @@ export async function claimMessage(ctx: Context, actor: string, id?: string) {
     : (await ctx.readModelData("requests", "message")).map((r) => Message.parse(r.attributes)).sort(
       (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
     );
-  const m = rows.find((m) => !m.reply && (!m.claim || Date.parse(m.claim.until) <= now));
+  const m = rows.find((m) =>
+    !m.reply && !m.retryHold && (!m.retryAt || Date.parse(m.retryAt) <= now) &&
+    (!m.claim || Date.parse(m.claim.until) <= now)
+  );
   if (!m) return { dataHandles: [] };
   return await saveMessage(ctx, {
     ...m,
@@ -157,13 +216,28 @@ export async function replyMessage(
   id: string,
   token: string,
   reply: z.infer<typeof Reply>,
+  slots: Slot[] = [],
 ) {
   const m = await readMessage(ctx, id);
   if (m.claim?.actor !== actor || m.claim.token !== token) throw Error("Reasoning claim changed");
+  // For request replies the writer can derive a question from the authority
+  // check. Bind only to supplied arguments so the same reply still replays.
+  const fingerprint = digest(reply.kind === "request" ? [reply] : [reply, ...slots]);
   if (m.reply) {
-    if (JSON.stringify(m.reply) !== JSON.stringify(reply)) throw Error("Message already answered");
+    if (
+      m.replyDigest
+        ? m.replyDigest !== fingerprint
+        : slots.length || JSON.stringify(m.reply) !== JSON.stringify(reply)
+    ) throw Error("Message already answered");
     return await saveMessage(ctx, m);
   }
   if (Date.parse(m.claim.until) <= Date.now()) throw Error("Reasoning claim expired");
-  return await saveMessage(ctx, { ...m, reply });
+  const planned = slots.length ? withPlan(m, slots) : { ...m, reply };
+  if (slots.length && reply.kind === "question") planned.reply = reply;
+  return await saveMessage(ctx, {
+    ...planned,
+    retryAt: undefined,
+    retryHold: undefined,
+    replyDigest: fingerprint,
+  });
 }

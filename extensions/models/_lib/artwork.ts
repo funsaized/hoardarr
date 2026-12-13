@@ -1,5 +1,5 @@
 import { z } from "npm:zod@4.5.1";
-import { PublicLink } from "./briefs.ts";
+import { digest, PublicLink } from "./briefs.ts";
 
 export const Subject = z.string().regex(/^[mse]-[1-9][0-9]{0,15}$/);
 export const ArtworkUrl = PublicLink.refine((url) => {
@@ -15,6 +15,19 @@ export const ArtworkChoice = z.strictObject({
   attribution: z.string().trim().min(1).max(200),
 });
 const Hex = z.string().regex(/^[a-f0-9]{64}$/);
+// Compare the owner's choice, including a pin still waiting to be fetched.
+// Provider refreshes of the rendered image do not change this revision.
+export const ArtworkEdit = ArtworkChoice.extend({
+  source: ArtworkUrl.refine(
+    (value) => !/[?#]/.test(value),
+    "Use the image path without credentials, a query or a fragment",
+  ),
+  revision: Hex.nullable().optional(),
+});
+export function artworkRevision(raw: unknown) {
+  const choice = ArtworkChoice.parse(raw);
+  return digest([choice.subject, choice.source, choice.attribution]);
+}
 export const ArtworkRecord = ArtworkChoice.extend({
   role: z.enum(["poster", "still"]),
   language: z.string().nullable(),

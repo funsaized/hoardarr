@@ -37,6 +37,7 @@ export const Approval = z.strictObject({
   files: z.array(VerifiedFile).min(1),
 });
 export const SubmitArgs = Selector.extend({
+  ownerReview: z.literal(true).optional(),
   catalogSelection: CopySelection.optional(),
   verify: z.boolean().optional(),
   approval: Approval.optional(),
@@ -57,6 +58,13 @@ export const SubmitArgs = Selector.extend({
       ? !a.all && !a.movieIds.length && !a.showIds.length && !a.dryRun && !a.verify
       : ArchiveArgs.safeParse(a).success && (!a.verify || a.dryRun),
   "Choose catalog selectors or an exact approval. Verification requires preview.",
+).refine(
+  (a) =>
+    !a.ownerReview ||
+    (a.verify && a.dryRun &&
+      (!!a.catalogSelection ||
+        !!a.movieIds.length && !a.episodeRange && !a.showIds.length && !a.all)),
+  "Owner review requires a verified catalog selection or explicit movie list",
 );
 export const ArchiveRecord = z.object({
   key: z.string(),

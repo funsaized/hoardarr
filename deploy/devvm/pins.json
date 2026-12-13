@@ -15,11 +15,16 @@
     "sha256": "76dee1c4138de46aea5c530f0b84c45980b5e3b6da934a40b5e8fd32ff146ad3",
     "source": "363a1dad37a424b7f59e3bbce366ad95a8109c00",
     "derivative": {
-      "version": "20261105.030003.0-sha.363a1dad.hoardarr.1",
-      "sha256": "10481a004579da75928915651ca29be08b524225bcb11bd9a2b2ecd6a3034d21",
-      "sourceArchiveSha256": "08394946862f534b577fad235a9535f1b707ae6f7f5f280906b45fb5c53b7266",
+      "version": "20261105.030003.0-sha.363a1dad.hoardarr.2",
+      "sha256": "8fba6570d1543bff1d1e22b545f35306b0e6a0827e9f3c053762e79d409f30f1",
+      "sourceArchiveSha256": "a7db508fed3947793f8c7fae7a8348a89303e8279c3ff449b3176df94f401e39",
       "patch": "patches/swamp-control-plane.patch",
-      "patchSha256": "dcc68e1b5f1f5574a95e8484d7094019e0fcb53787584183ac43990d125f995c"
+      "patchSha256": "dcc68e1b5f1f5574a95e8484d7094019e0fcb53787584183ac43990d125f995c",
+      "baseVersion": "20261105.030003.0-sha.363a1dad.hoardarr.1",
+      "baseSourceArchiveSha256": "08394946862f534b577fad235a9535f1b707ae6f7f5f280906b45fb5c53b7266",
+      "sessionPatch": "patches/swamp-query-session.patch",
+      "sessionPatchSha256": "8042ce2c7c5b78d8e13d03e95f547bec069a4ff5f7994460059ce504c881283f",
+      "denortSha256": "ba6822d0709ffe723a99db1ed45f8c80adb20eb4790613d496f8f0567b2d99f8"
     }
   },
   "deno": {

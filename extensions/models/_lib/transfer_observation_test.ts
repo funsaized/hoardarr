@@ -66,3 +66,26 @@ Deno.test("metadata grace excludes gaps and session changes and never authorizes
   );
   deepStrictEqual([sample.decision, sample.idleMs], ["baseline", 0]);
 });
+
+Deno.test("reading counts combine consecutive comparable evidence only", () => {
+  const policy = { stallMs: 10, maxGapMs: 15 };
+  const row = {
+    hash: "c".repeat(40),
+    session: "one",
+    active: true,
+    networkReady: true,
+    metadataReady: true,
+    bytes: 45,
+    observedAt: 100,
+  };
+  let prior = observeTransfer(row, undefined, policy);
+  for (const observedAt of [110, 120, 120, 130]) {
+    prior = observeTransfer({ ...row, observedAt }, prior, policy);
+  }
+  deepStrictEqual(prior.events.at(-1), { at: 110, until: 130, decision: "stall", count: 3 });
+  prior = observeTransfer({ ...row, observedAt: 160 }, prior, policy);
+  prior = observeTransfer({ ...row, observedAt: 161, session: "two" }, prior, policy);
+  deepStrictEqual(prior.events.slice(-2).map((r) => r.count), [1, 1]);
+  prior = observeTransfer({ ...row, observedAt: 171, hash: "a".repeat(40) }, prior, policy);
+  deepStrictEqual(prior.events, [{ at: 171, until: 171, decision: "baseline", count: 1 }]);
+});

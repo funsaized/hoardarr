@@ -23,6 +23,17 @@ function fixtureResponse(path: string): unknown {
     first_air_date: "2026-01-01",
     seasons: [{ season_number: 0 }, { season_number: 1 }, { season_number: 2 }],
   };
+  if (url.pathname === "/search/tv" && url.searchParams.get("query")?.toLowerCase() === "fixture") {
+    return {
+      results: [{
+        ...show,
+        id: 5,
+        name: "Fixture",
+        original_name: "Prova",
+        first_air_date: "2004-01-01",
+      }, { ...show, original_name: "Fixture series" }],
+    };
+  }
   if (url.pathname === "/search/tv") {
     return {
       results: show.name.toLowerCase().includes((url.searchParams.get("query") ?? "").toLowerCase())
@@ -31,6 +42,16 @@ function fixtureResponse(path: string): unknown {
     };
   }
   if (/^\/movie\/(1|3)$/.test(path)) return movie(Number(path.split("/").at(-1)));
+  if (path === "/tv/5") return { ...show, id: 5, name: "Fixture", first_air_date: "2004-01-01" };
+  if (path.startsWith("/tv/5/season/")) {
+    const response = fixtureResponse(path.replace("/tv/5/", "/tv/1/")) as {
+      episodes?: { id: number }[];
+      id?: number;
+    };
+    return response.episodes
+      ? { episodes: response.episodes.map((e) => ({ ...e, id: e.id + 5000 })) }
+      : { ...response, id: Number(response.id) + 5000 };
+  }
   if (path === "/tv/1") return show;
   const match = path.match(/^\/tv\/1\/season\/(1|2)(?:\/episode\/(\d+))?$/);
   if (match) {

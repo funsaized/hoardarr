@@ -9,10 +9,10 @@ import { tvProgress } from "../extensions/models/_lib/tv_progress.ts";
 import { requestCommand, requestStatus, validateRequestOptions } from "../src/requests.ts";
 import type { SearchState } from "../extensions/models/_lib/tv_backlog.ts";
 import { dirname, join, resolve } from "node:path";
-import { ConfigSchema, defaultConfig, encodeConfig, readConfig } from "../src/config.ts";
+import { ConfigSchema, defaultConfig, readConfig } from "../src/config.ts";
 import { effectiveConfiguration, ensureIdle, exists, install } from "../src/install.ts";
 import { backup } from "../src/backup.ts";
-import { command, jsonCommand, swamp } from "../src/swamp.ts";
+import { command, jsonCommand, swamp, withPreparedSwamp } from "../src/swamp.ts";
 import { prepareCompose } from "../src/compose.ts";
 import { doctor } from "../src/doctor.ts";
 import {
@@ -44,7 +44,8 @@ import {
   InventorySchema,
 } from "../src/migration_inventory.ts";
 
-import { libraryCall, processInbox, readFrame } from "../src/library_api.ts";
+import { traceCommand } from "../src/owner_trace.ts";
+import { boardSocketCall, libraryCall, processInbox, readFrame } from "../src/library_api.ts";
 import { activeDatastore } from "../extensions/models/_lib/library_generation.ts";
 import { migrationCommand } from "../src/library_migration.ts";
 
@@ -83,7 +84,10 @@ migration  inventory | compare | prepare --mapping JSON --snapshot PATH | resume
 
 Fresh schedules are disabled. Swamp authentication is required even for the demo.
 `;
-async function mainUnlocked(argv: string[]): Promise<void> {
+async function mainUnlocked(
+  argv: string[],
+  received?: { frame: unknown; activation: number },
+): Promise<void> {
   const action = argv[0] ?? "help";
   const option = (key: string, fallback?: string) => {
     const index = argv.indexOf(key);
@@ -212,15 +216,24 @@ async function mainUnlocked(argv: string[]): Promise<void> {
   }
   const config = await readConfig(configPath);
   if (action === "library") {
-    if (argv[1] === "call" || argv[1] === "board-call" || argv[1] === "adapter-call") {
+    if (argv[1] === "board-call") {
+      if (!received) throw Error("Missing board frame");
+      output(
+        await traceCommand(
+          received.frame,
+          (frame) => boardSocketCall(repo, config, frame),
+          received.activation,
+        ),
+      );
+      return;
+    }
+    if (argv[1] === "call" || argv[1] === "adapter-call") {
       output(
         await libraryCall(
           repo,
           config,
           await readFrame(Deno.stdin.readable),
-          argv[1] === "board-call"
-            ? "board"
-            : argv[1] === "adapter-call"
+          argv[1] === "adapter-call"
             ? "adapter." + (config.guest?.adapterUser ?? config.guest?.user ?? "local")
             : "operator",
         ),
@@ -617,6 +630,16 @@ export async function main(argv: string[]): Promise<void> {
     "recover-maintenance",
     "admit",
   ].includes(action) || (action === "library" && ["export", "activate"].includes(argv[1]));
+  // The board can connect before a command exists. Never acquire a lock,
+  // resolve configuration or enter a behavior until the complete frame arrives.
+  if (action === "library" && argv[1] === "board-call") {
+    const activation = performance.now();
+    return await withPreparedSwamp(
+      repo,
+      () => readFrame(Deno.stdin.readable, true),
+      (frame) => withOperatorGate(repo, false, () => mainUnlocked(argv, { frame, activation })),
+    );
+  }
   await withOperatorGate(repo, exclusive, () => mainUnlocked(argv));
 }
 if (import.meta.main) {

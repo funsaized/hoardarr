@@ -1,9 +1,12 @@
 Hoardarr
+Astra
 Swamp
 DevVM
 Torlink
 Gluetun
 NordVPN
+Nyaa
+Noto
 Tailscale
 WireGuard
 Deno

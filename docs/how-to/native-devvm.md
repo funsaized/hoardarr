@@ -122,11 +122,17 @@ management shell. All following provisioning and application commands run inside
 Generate an RSA recovery key on the physical host; the private key stays there. Transfer only its
 public key to the guest, for example through the shared project.
 
-In the guest management shell:
+Before provisioning, create a private `secrets` directory under the shared qualification project.
+Save the qualification account's Swamp JSON there as `swamp.json`, with the fields `key` and
+`signinToken`. The service user owns the directory and file, with modes 700 and 600 respectively.
+Keep credentials out of the image and build directory. Swamp checks the account during repository
+initialization. Without it, fresh provisioning can stop after it creates the installation identity.
+
+Run the following command in the guest management shell.
 
 ```sh
 sudo /usr/local/sbin/hoardarr-provision fresh \
-  --project /ABSOLUTE/SHARED/PROJECT --purpose qualification \
+  --project /ABSOLUTE/SHARED/QUALIFICATION --purpose qualification \
   --public-key /private/recovery-public.pem
 ```
 
@@ -135,9 +141,7 @@ observation sockets. It leaves media services disabled and admissions closed.
 
 ## 6. Add credentials and qualify
 
-Save the Swamp `key`/`signinToken` JSON in the project's private `secrets/swamp.json`, owned by the
-service UID with mode 600. Add the TMDB key through
-`sudo hoardarr-operator swamp vault put hoardarr TMDB_API_KEY`.
+Add the TMDB key through `sudo hoardarr-operator swamp vault put hoardarr TMDB_API_KEY`.
 
 Authenticate and configure NordVPN as root through its supported account flow. Keep tokens out of
 layer scripts. The generated profile expects OpenVPN TCP and `nordtun`, with the firewall, kill

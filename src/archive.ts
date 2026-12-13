@@ -179,7 +179,11 @@ function display(
   if (skips) lines.push(`${skips} unfinished items skipped.`);
   return lines.join("\n");
 }
-export async function archiveCommand(argv: string[], repo: string) {
+export async function archiveCommand(
+  argv: string[],
+  repo: string,
+  review: { ownerReview: true } | undefined = undefined,
+) {
   if (argv.some((a) => ["help", "--help", "-h"].includes(a))) return ARCHIVE_HELP;
   const json = argv.includes("--json");
   if (argv[1] === "preview") argv = [argv[0], "--dry-run", "--verify", ...argv.slice(2)];
@@ -205,7 +209,7 @@ export async function archiveCommand(argv: string[], repo: string) {
       return json ? { requests } : requests.map(display).join("\n\n") || "No archive requests.";
     }
     id = z.uuid().parse(flags.get("--id"));
-    if (action === "confirm") await method(repo, "archives", "confirm", { id });
+    if (action === "confirm") await method(repo, "archives", "confirm", { id, ...review });
     if (action === "cancel") await method(repo, "archives", "cancel", { id });
   } else {
     const approval = argv.includes("--approved-stdin")
@@ -214,7 +218,7 @@ export async function archiveCommand(argv: string[], repo: string) {
     const args = archiveArguments(argv, undefined, approval);
     id = args.owner;
     await command(["behavior", "get", "archives", "--json"], repo);
-    await method(repo, "archives", "submit", args);
+    await method(repo, "archives", "submit", { ...args, ...review });
     if (args.dryRun) {
       const [preview] = await records(repo, `name == "archive-preview-${id}"`);
       if (!preview) throw new Error("Archive preview was not recorded");

@@ -223,14 +223,16 @@ export function changes(rows: QueryRow[], key: string): FeedEntry[] {
     },
   ).reverse();
 }
-export async function itemFeed(key: string) {
+type Recent = <T>(predicate: string, select: string, limit: number) => Promise<T[]>;
+export async function itemFeed(key: string, recent?: Recent, generation = "") {
   if (!itemKey.test(key)) return null;
-  return await shared("item/" + key, 20000, async () => {
+  return await shared(generation + "item/" + key, 20000, async () => {
     const media = key[0] === "m" ? "movie" : "episode", id = key.slice(2);
     const predicate = 'version >= 0 && modelName == "' + media + '-catalog" && name == "catalog-' +
       media + "-" + id + '"';
     const projection =
       '{"at":createdAt,"version":version,"name":name,"state":attributes.status,"run":workflowRunId,"step":stepName}';
+    if (recent) return changes(await recent<QueryRow>(predicate, projection, 120), key);
     const { results } = await swamp<{ results: QueryRow[] }>([
       "data",
       "query",

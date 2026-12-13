@@ -1,3 +1,4 @@
+import { possessionOf } from "../../src/owner_view.ts";
 // Keep only aggregate readings in persistent storage. Individual torrent counters stay in memory.
 const minute = 60_000;
 const week = 7 * 24 * 60 * minute;
@@ -149,14 +150,17 @@ export class TransferMeter {
   }
 }
 
-type Delivery = { id: string; at: string; bytes?: number | null };
+type Delivery = { id: string; verified?: boolean; at: string; bytes?: number | null };
 type Item = {
   id: unknown;
   key?: unknown;
   title?: unknown;
   episodeTitle?: unknown;
   delivered?: unknown;
+  verified?: boolean;
+  state?: unknown;
   archived?: boolean;
+  copyCheck?: { state: string; verifiedAt: string };
   hash?: unknown;
   deliveries?: Delivery[];
 };
@@ -169,14 +173,23 @@ type Live = {
   bytes?: number;
   total?: number;
 };
+export function measured(range: StatsRange, meter: TransferMeter, end: number) {
+  const [width, count] = ranges[range];
+  return meter.readings(end - width, end, count);
+}
 export function libraryStats(
   range: StatsRange,
-  meter: TransferMeter,
+  meter: Pick<TransferMeter, "readings">,
   catalog: Item[] | null,
   live: Live[],
   catalogStale: boolean,
   liveStale: boolean,
   end = Date.now(),
+  options: {
+    receipts?: string[];
+    volumeUnavailable?: boolean;
+    index?: ReturnType<typeof indexStats>;
+  } = {},
 ) {
   const [width, count] = ranges[range], start = end - width;
   const { buckets: samples, observedSince, lastObserved } = meter.readings(start, end, count);
@@ -187,38 +200,15 @@ export function libraryStats(
     activeMs: b.measuredMs ? b.activeMs : null,
     transfers: catalog ? 0 : null,
   }));
+  const { totalCopies, localCopies, localBytes, missingLocalBytes, byHash, deliveries } =
+    options.index ?? indexStats(catalog, options.receipts);
   const recent = [];
-  let totalCopies = 0, localCopies = 0, localBytes = 0, missingLocalBytes = false;
-  const byHash = new Map<string, Item>();
-  for (const item of catalog ?? []) {
-    // Attention/review rows are separate from the catalog's movie and episode resources.
-    if (typeof item.key !== "string" || !Array.isArray(item.deliveries)) continue;
-    totalCopies++;
-    if (typeof item.hash === "string") byHash.set(item.hash.toLowerCase(), item);
-    const onDisk = typeof item.delivered === "string" && !item.archived;
-    if (onDisk) {
-      localCopies++;
-      const receipt = item.deliveries.find((r) =>
-        Date.parse(r.at) === Date.parse(item.delivered as string)
-      );
-      if (byteCount(receipt?.bytes)) localBytes += receipt.bytes;
-      else missingLocalBytes = true;
-    }
-    for (const receipt of item.deliveries) {
-      const at = Date.parse(receipt.at);
-      if (!Number.isFinite(at) || at < start || at > end) continue;
-      const bucket = buckets[Math.min(count - 1, Math.floor((at - start) / (width / count)))];
-      bucket.transfers = (bucket.transfers ?? 0) + 1;
-      recent.push({
-        id: String(item.id),
-        key: item.key,
-        title: String(item.title ?? item.key),
-        episodeTitle: typeof item.episodeTitle === "string" ? item.episodeTitle : null,
-        at,
-        bytes: byteCount(receipt.bytes) ? receipt.bytes : null,
-        activeMs: null,
-      });
-    }
+  for (const receipt of deliveries) {
+    if (receipt.at < start) break;
+    if (receipt.at > end) continue;
+    const bucket = buckets[Math.min(count - 1, Math.floor((receipt.at - start) / (width / count)))];
+    bucket.transfers = (bucket.transfers ?? 0) + 1;
+    recent.push(receipt);
   }
   const active = live.filter((r) => !r.seed && r.state === "downloading").map((r) => {
     const item = byHash.get(r.id.toLowerCase());
@@ -245,16 +235,18 @@ export function libraryStats(
     bytes: sampledMs ? sum("bytes") : null,
     activeMs: sampledMs ? sum("activeMs") : null,
     transfers: catalog ? recent.length : null,
-    coveragePct: totalCopies ? Math.round(100 * localCopies / totalCopies) : null,
-    localCopies: catalog ? localCopies : null,
+    coveragePct: totalCopies && !options.volumeUnavailable
+      ? Math.round(100 * localCopies / totalCopies)
+      : null,
+    localCopies: catalog && !options.volumeUnavailable ? localCopies : null,
     totalCopies: catalog ? totalCopies : null,
-    localBytes: catalog && !missingLocalBytes ? localBytes : null,
+    localBytes: catalog && !options.volumeUnavailable && !missingLocalBytes ? localBytes : null,
     verifiedBytes: catalog && recent.every((r) => r.bytes !== null)
       ? recent.reduce((sum, r) => sum + (r.bytes ?? 0), 0)
       : null,
     buckets,
     active,
-    recent: recent.sort((a, b) => b.at - a.at),
+    recent,
     observedSince,
     sampledMs,
     partialHistory: !sampledMs || closed - start > sum("completeMs") + 2 || end - closed > maxGap,
@@ -263,3 +255,50 @@ export function libraryStats(
   };
 }
 export type LibraryStats = ReturnType<typeof libraryStats>;
+
+export function indexStats(catalog: Item[] | null, receipts?: string[]) {
+  const known = new Set(receipts);
+  const recent = [];
+  let totalCopies = 0, localCopies = 0, localBytes = 0, missingLocalBytes = false;
+  const byHash = new Map<string, Item>();
+  for (const item of catalog ?? []) {
+    // Attention/review rows are separate from the catalog's movie and episode resources.
+    if (typeof item.key !== "string" || !Array.isArray(item.deliveries)) continue;
+    totalCopies++;
+    if (typeof item.hash === "string") byHash.set(item.hash.toLowerCase(), item);
+    const onDisk = possessionOf(item) === "verified";
+    if (onDisk) {
+      localCopies++;
+      const receipt = item.deliveries.find((r) =>
+        Date.parse(r.at) === Date.parse(item.delivered as string)
+      );
+      if (byteCount(receipt?.bytes)) localBytes += receipt.bytes;
+      else missingLocalBytes = true;
+    }
+    for (const receipt of item.deliveries) {
+      if (
+        !known.has(receipt.id) && !receipt.verified &&
+        !(item.verified && receipt.at === item.delivered)
+      ) continue;
+      const at = Date.parse(receipt.at);
+      if (!Number.isFinite(at)) continue;
+      recent.push({
+        id: String(item.id),
+        key: item.key,
+        title: String(item.title ?? item.key),
+        episodeTitle: typeof item.episodeTitle === "string" ? item.episodeTitle : null,
+        at,
+        bytes: byteCount(receipt.bytes) ? receipt.bytes : null,
+        activeMs: null,
+      });
+    }
+  }
+  return {
+    totalCopies,
+    localCopies,
+    localBytes,
+    missingLocalBytes,
+    byHash,
+    deliveries: recent.sort((a, b) => b.at - a.at || a.id.localeCompare(b.id)),
+  };
+}

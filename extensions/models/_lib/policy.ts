@@ -14,6 +14,40 @@ export type Policy = z.infer<typeof PolicySchema>;
 export const moviePolicy = PolicySchema.parse({});
 export const episodePolicy = PolicySchema.parse({ maxSizeBytes: 8 * 1024 ** 3 });
 
+// The catalogs keep these releases reserved until their rejection path sees a
+// new downloader snapshot without the old hash. Never forward arbitrary errors.
+export const releaseHolds = [
+  "identity-mismatch",
+  "ambiguous-episode-coverage",
+  "release-replacement-pending",
+] as const;
+export function releaseHold(kind: "movie" | "episode", hash: unknown, error: unknown) {
+  if (kind === "movie") return error === "release-replacement-pending" ? error : undefined;
+  return hash && (error === "identity-mismatch" || error === "ambiguous-episode-coverage")
+    ? error
+    : undefined;
+}
+
+/** A newer owner request or catalog correction supersedes the previous search clock. */
+export function supersedesSearch(
+  kind: "movie" | "episode",
+  row: { replacementRequestedAt?: unknown; yearCorrectedAt?: unknown; copyRequestedAt?: unknown },
+  searchedAt: string,
+) {
+  const newer = (value: unknown) => typeof value === "string" && value > searchedAt;
+  return kind === "movie"
+    ? newer(row.yearCorrectedAt) || newer(row.replacementRequestedAt)
+    : newer(row.copyRequestedAt);
+}
+
+export function canResumeTransfer(status: unknown, seed: boolean) {
+  return seed
+    ? ["seeding", "seed-stopped", "transfer-ready", "cleanup-pending", "transferred"].includes(
+      String(status),
+    )
+    : status === "downloading" || status === "selected";
+}
+
 export function compareRelease(
   a: { seeders: number; source?: string; name: string; infoHash: string },
   b: { seeders: number; source?: string; name: string; infoHash: string },

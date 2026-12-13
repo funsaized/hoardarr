@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import tarfile
 import zipfile
+from public_inputs import portable_member, runtime_modes
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--public-export", required=True)
@@ -26,7 +27,9 @@ with tarfile.open(args.public_export) as archive:
     for member in archive.getmembers():
         if member.name.startswith("/") or ".." in Path(member.name).parts or not (member.isfile() or member.isdir() or member.issym()):
             raise RuntimeError("Unsafe public export member")
-    archive.extractall(runtime, filter="data")
+    # Older exports can include the build machine's generated Deno cache.
+    members = [m for m in archive.getmembers() if portable_member(m) is not None]
+    archive.extractall(runtime, members=members, filter="data")
 # The export's root is an explicit allowlist. Catalogs, homes, sessions and vaults cannot enter it.
 if {p.name for p in runtime.iterdir()} != {"torlink", "deno-cache", "packages", "public-extensions", "package-versions.json", "base-dependencies.json", "package-checks.json"}:
     raise RuntimeError("Unexpected runtime export roots")
@@ -59,6 +62,10 @@ derivative = pins["swamp"]["derivative"]
 with (source / "deploy/devvm" / derivative["patch"]).open("rb") as stream:
     if hashlib.file_digest(stream, "sha256").hexdigest() != derivative["patchSha256"]:
         raise RuntimeError("Swamp derivative patch differs from its pin")
+verified_patch = source / "deploy/devvm" / derivative["sessionPatch"]
+with verified_patch.open("rb") as stream:
+    if hashlib.file_digest(stream, "sha256").hexdigest() != derivative["sessionPatchSha256"]:
+        raise RuntimeError("Swamp session patch differs from its pin")
 shutil.copy2(verified("swamp-hoardarr",derivative["sha256"]),runtime / "bin/swamp")
 shutil.copy2(verified("swamp-hoardarr-source.tar.gz",derivative["sourceArchiveSha256"]),runtime / "swamp-source.tar.gz")
 with zipfile.ZipFile(verified("deno.zip",pins["deno"]["archiveSha256"])) as archive:
@@ -99,9 +106,11 @@ for file in ["deno.json", "deno.lock", "manifest.yaml", "LICENSE", "README.md", 
     shutil.copy2(source / file, app / file)
 shutil.copy2(source / "deploy/devvm/bundle-manifest.py", runtime / "bundle-manifest.py")
 shutil.copy2(source / "deploy/devvm/pins.json",runtime / "pins.json")
+runtime_modes(runtime)
 # Import the manifest checker without changing any account or tool configuration.
 import subprocess
 subprocess.run(["python3",str(runtime / "bundle-manifest.py"),"create",str(runtime)],check=True)
+(runtime / "bundle-manifest.json").chmod(0o644)
 archive_path = output / "runtime.tar.gz"
 with archive_path.open("wb") as file, gzip.GzipFile(fileobj=file,mode="wb",filename="",mtime=0,compresslevel=6) as compressed, tarfile.open(fileobj=compressed,mode="w|") as archive:
     for path in [runtime, *sorted(runtime.rglob("*"))]:

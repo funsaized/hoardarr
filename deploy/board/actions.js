@@ -1,5 +1,5 @@
 // Direct controls use the same library service and receipts as the agent.
-export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
+export function libraryActions({ el, tag, btn, call, updated, owner, lookup, rules }) {
   const dialog = document.getElementById("library-action"),
     body = document.getElementById("action-body");
   let generation = 0;
@@ -56,21 +56,91 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
     if (track === generation) show(message(text), btn("action-done", "Done", { class: "primary" }));
     updated();
   }
+  // Retry an uncertain non-destructive submission with the same key and original evidence.
+  // A different selection requires another explicit submission.
+  async function submitIntent(op, input) {
+    const { key: _key, resolutionId: _resolution, ...intent } = input;
+    const fingerprint = JSON.stringify([op, intent]);
+    const slot = "library.intent." +
+      new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(fingerprint)))
+        .toHex();
+    const request = JSON.parse(sessionStorage.getItem(slot) || "null") ?? input;
+    sessionStorage.setItem(slot, JSON.stringify(request));
+    try {
+      const result = await call(op, request);
+      sessionStorage.removeItem(slot);
+      return result;
+    } catch (error) {
+      if ([400, 409].includes(error.code)) sessionStorage.removeItem(slot);
+      throw error;
+    }
+  }
   function add(defaults = {}) {
     open(defaults.name ? "Request a copy" : "Add a title");
+    const available = rules?.()?.scoped !== false;
+    if (!available && defaults.media === "tv") {
+      show(
+        message(
+          "Episode requests and follows need a provider with title lookup and membership expansion. You can still request a film by verified title and year.",
+        ),
+      );
+      return;
+    }
     const type = el(
       "select",
       { name: "media" },
       el("option", { value: "movie" }, "Movie"),
-      el("option", { value: "tv", selected: defaults.media === "tv" }, "TV series"),
+      el(
+        "option",
+        { value: "tv", disabled: !available, selected: defaults.media === "tv" },
+        "TV series",
+      ),
     );
+    const year = el("input", {
+      name: "year",
+      type: "number",
+      min: 1800,
+      max: 2200,
+      value: defaults.year,
+    });
+    const yearLabel = el("span", {}, "Year (optional)");
+    const local = el("input", { type: "checkbox", name: "local", checked: !available });
+    const localLabel = el(
+      "label",
+      { class: "export-check" },
+      local,
+      "Use a movie title and year I verified without a provider lookup",
+    );
+    const hint = el(
+      "p",
+      { class: "note" },
+      "This checks the local catalog and existing requests. Confirm the exact film before requesting it. An incorrect year can select a remake.",
+    );
+    const syncIdentity = () => {
+      const movie = type.value === "movie";
+      localLabel.hidden = !movie;
+      local.disabled = !movie || !available;
+      year.required = movie && local.checked;
+      yearLabel.textContent = year.required ? "Year" : "Year (optional)";
+      hint.hidden = !year.required;
+    };
+    local.onchange = type.onchange = syncIdentity;
+    syncIdentity();
     const lookupForm = form([
       textField("Title", "title", defaults.name),
       el("label", {}, "Media type", type),
+      el("label", {}, yearLabel, year),
+      localLabel,
+      hint,
       submit("Find title"),
     ], async (f, track) => {
       const media = f.get("media"), query = String(f.get("title")).trim();
-      const result = await call("titles.resolve", { mediaKind: media, query });
+      const result = await call("titles.resolve", {
+        mediaKind: media,
+        query,
+        year: Number(f.get("year")) || undefined,
+        local: media === "movie" && local.checked ? true : undefined,
+      });
       if (track !== generation) return;
       if (!result.candidates?.length) {
         lookupForm.querySelector("output").textContent = "No matches. Try another title.";
@@ -80,13 +150,27 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
         "select",
         { name: "candidate", "aria-label": "Matching title" },
         result.candidates.map((r, i) =>
-          el("option", { value: i }, [r.title, r.year].filter(Boolean).join(" · "))
+          el(
+            "option",
+            { value: i },
+            [
+              r.title,
+              r.year || "Year unknown",
+              r.mediaKind,
+              r.originalTitle,
+              r.source || "Catalog",
+              r.ownership,
+            ].filter(Boolean).join(" · "),
+          )
         ),
       );
       const scope = el(
         "select",
         { name: "scope" },
-        ...[["episode", "One episode"], ["season", "One season"], ["series", "Whole series"], [
+        ...[["episode", "One episode"], ["season", "Get aired episodes in a season"], [
+          "series",
+          "Get aired episodes across seasons",
+        ], [
           "through-finale",
           "Through the season finale",
         ], [
@@ -103,10 +187,10 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
         el("input", {
           name: "season",
           type: "number",
-          min: 1,
+          min: 0,
           max: 10000,
           required: true,
-          value: defaults.season || 1,
+          value: defaults.season ?? 1,
         }),
       );
       const episode = el(
@@ -137,18 +221,44 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
           ? "Request this season’s aired episodes and add later episodes through its finale. Leave the finale blank if you don’t know it."
           : scope.value === "follow"
           ? "Request aired episodes and follow new episodes in future seasons."
-          : "";
+          : scope.value === "episode"
+          ? "Only this episode. No future expansion."
+          : "Freeze regular episodes aired at acceptance. Later episodes are excluded.";
+        preview.textContent += " Existing work is shared. Search and submission limits apply.";
       };
       scope.addEventListener("change", setScope);
       setScope();
+      for (const label of [season, episode, finale]) {
+        const input = label.querySelector("input");
+        const sync = () => input.disabled = label.hidden;
+        sync();
+        scope.addEventListener("change", sync);
+      }
       const key = crypto.randomUUID();
+      const selectedFacts = message("");
+      const describe = () => {
+        const m = result.candidates[Number(choices.value)];
+        selectedFacts.textContent = [
+          m.title,
+          m.originalTitle && m.originalTitle !== m.title ? "Original · " + m.originalTitle : null,
+          m.year,
+          m.mediaKind,
+          m.source,
+          m.ownership,
+        ].filter(Boolean).join(" · ");
+      };
+      choices.addEventListener("change", describe);
+      describe();
       const requested = form([
         el("label", {}, "Matching title", choices),
+        selectedFacts,
         media === "tv" && el("label", {}, "Request", scope),
         media === "tv" && season,
         media === "tv" && episode,
         media === "tv" && finale,
-        media === "tv" && preview,
+        media === "tv" ? preview : message(
+          "One film. Existing work is shared. Normal capacity limits apply. Removed files require an explicit new copy request.",
+        ),
         submit("Send request"),
       ], async (input, seq) => {
         const selected = result.candidates[Number(input.get("candidate"))],
@@ -163,13 +273,16 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
         const identity = selected.localId
           ? { localId: selected.localId }
           : { tmdbId: selected.tmdbId };
-        await call("titles.request", {
+        const command = {
           key,
           resolutionId: result.resolutionId,
           ...identity,
           selection,
           text: "Request " + selected.title + " · " + selection.scope,
-        });
+        };
+        if (defaults.apply) {
+          await defaults.apply({ resolutionId: command.resolutionId, ...identity, selection });
+        } else await submitIntent("titles.request", command);
         success(seq, "Request accepted for " + selected.title + ".");
       });
       show(requested);
@@ -192,8 +305,94 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
       });
       return;
     }
-    if (!subject) return;
+    if (type === "set-finale") {
+      open("Set the season finale");
+      show(form([
+        el("p", {}, name + " · Season " + row.season),
+        el(
+          "label",
+          {},
+          "Final episode number",
+          el("input", {
+            type: "number",
+            inputmode: "numeric",
+            min: 1,
+            max: 10000,
+            required: true,
+            name: "episode",
+          }),
+        ),
+        el(
+          "p",
+          {},
+          "Set this number once. Keep all accepted episodes. The follow adds aired episodes up to this number under the usual limits and ends once every episode through the finale is included.",
+        ),
+        submit("Set finale"),
+      ], async (f, seq) => {
+        const episode = Number(f.get("episode"));
+        const { requests: [accepted] } = await submitIntent("follows.finale", {
+          id: row.id,
+          revision: row.revision,
+          key: crypto.randomUUID(),
+          episode,
+        });
+        success(
+          seq,
+          accepted.endReason === "finale"
+            ? "Every episode through the finale is included. The follow has ended."
+            : "Finale set to episode " + accepted.selection.finalEpisode +
+              ". Accepted work stays in the library.",
+        );
+      }));
+      return;
+    }
+    if (!subject && type !== "stop-follow") return;
     const target = season != null ? { subject, season } : { subject };
+    if (type === "inspect") {
+      const track = open("Check local files");
+      show(message("Checking the volume and this receipt’s files…"));
+      try {
+        const reading = await call("copies.inspect", { subject, verifiedAt: row.delivered });
+        updated();
+        if (track !== generation) return;
+        if (reading.state === "absent" && reading.revision) {
+          const key = crypto.randomUUID();
+          show(
+            form([
+              el(
+                "p",
+                {},
+                name +
+                  " · No files from this receipt were found. Request just this copy? The media run checks again first. The prior receipt stays in history. Normal search and capacity limits apply.",
+              ),
+              submit("Request missing copy"),
+            ], async (_, seq) => {
+              await submitIntent("copies.request", {
+                key,
+                subject,
+                absence: { verifiedAt: reading.verifiedAt, revision: reading.revision },
+              });
+              success(seq, "One copy requested. Check Requests for verification.");
+            }),
+          );
+        } else {show(
+            message(
+              ({
+                present: "All files match the receipt.",
+                offline: "Volume unavailable. Reconnect storage before checking again.",
+                archived: "Removed by choice. Use Get copy to restore it.",
+                changed:
+                  "The file or manifest changed. Reconcile the retained evidence before replacing it.",
+                pending: "Wait for cleanup to finish, then check again.",
+              })[reading.state] || "Unable to establish the file state. No copy requested.",
+            ),
+            btn("action-done", "Done"),
+          );}
+      } catch (e) {
+        if (track === generation) show(message(e.message), btn("action-done", "Done"));
+      }
+      return;
+    }
     if (type === "artwork") {
       open("Change artwork");
       const f = form([
@@ -203,6 +402,7 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
       ], async (v, seq) => {
         await call("artwork.change", {
           subject,
+          revision: row.artworkRevision ?? null,
           source: v.get("source"),
           attribution: v.get("attribution"),
         });
@@ -236,9 +436,16 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
       show(
         form([
           tag("p", "", name + (season != null ? " · Season " + season : "")),
+          el(
+            "p",
+            {},
+            group
+              ? "Freeze the missing catalog episodes in this selection now. Includes previously removed copies and imprecise dates. Known future airings and unrequested listings stay out. Shared work continues under normal limits."
+              : "Request this copy under normal search and capacity limits. Existing work and earlier receipts stay in place.",
+          ),
           submit("Request copy"),
         ], async (_, seq) => {
-          const result = await call("copies.request", { ...target, key });
+          const result = await submitIntent("copies.request", { ...target, key });
           success(
             seq,
             "Requested " + result.count + " " + (result.count === 1 ? "copy" : "copies") + ".",
@@ -249,9 +456,7 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
     }
     if (type === "stop-follow") {
       const following = (row.follows || []).filter((request) =>
-        season == null
-          ? request.scope === "follow"
-          : request.scope === "through-finale" && request.season === season
+        season == null ? true : request.scope === "through-finale" && request.season === season
       );
       if (!following.length) return;
       open("Stop following");
@@ -260,19 +465,25 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
           "option",
           { value: r.id },
           r.scope === "through-finale"
-            ? "Season " + r.season + " through its finale"
+            ? "Season " + r.season +
+              (r.finalEpisode ? " through episode " + r.finalEpisode : " through its finale")
             : "Future seasons",
         )
       );
       show(
         form([
           el("p", {}, name),
+          el(
+            "p",
+            {},
+            "Stop future expansion. Already accepted episodes, shared work and files remain.",
+          ),
           el("label", {}, "Follow request", el("select", { name: "id" }, choices)),
           submit("Stop following"),
         ], async (f, seq) => {
           const follow = following.find((v) => v.id === f.get("id"));
           await call("follows.stop", { id: follow.id, revision: follow.revision });
-          success(seq, "Follow ended. Existing files are still on disk.");
+          success(seq, "Follow ended. Existing targets and files stay in the library.");
         }),
       );
       return;
@@ -300,8 +511,7 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
           tag(
             "p",
             "",
-            String(count) + " " + (count === 1 ? "file" : "files") + " · " +
-              Math.round(preview.bytes / 1048576).toLocaleString() + " MiB",
+            fileCount(count) + " · " + fileSize(preview.bytes),
           ),
           preview.needsReview && tag("p", "", "Some files need review and will stay on disk."),
           el(
@@ -309,20 +519,53 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
             { class: "preview-list" },
             (preview.titles || []).map((t) => el("li", {}, t)),
           ),
+          preview.manifest?.map((f) =>
+            el(
+              "details",
+              {},
+              el("summary", {}, f.path + " · " + f.bytes + " bytes"),
+              el("code", {}, f.sha256),
+            )
+          ),
+          exportCheck(),
           submit("Remove these files"),
         ], async (_, seq) => {
-          const receipt = await call("copies.remove", { id: preview.id });
-          success(seq, removalReceipt(receipt));
+          await confirmRemoval(preview.id, seq);
         }),
       );
     } catch (error) {
       if (track === generation) show(message(error.message));
     }
   }
+  function exportCheck() {
+    return el(
+      "label",
+      { class: "export-check" },
+      el("input", { type: "checkbox", required: true }),
+      "I exported these files. Remove only the listed local copies. History stays. Hoardarr creates no off-site backup.",
+    );
+  }
+  async function confirmRemoval(id, seq) {
+    try {
+      success(seq, removalReceipt(await call("copies.remove", { id })));
+    } catch (error) {
+      if (error.code !== 409) throw error;
+      if (generation === seq) show(message(error.message), btn("action-done", "Close"));
+      updated();
+    }
+  }
+  function fileCount(count) {
+    return count.toLocaleString() + (count === 1 ? " file" : " files");
+  }
+  function fileSize(bytes) {
+    const exact = bytes.toLocaleString() + (bytes === 1 ? " byte" : " bytes");
+    if (bytes < 1048576) return exact;
+    const mib = (bytes / 1048576).toLocaleString(undefined, { maximumFractionDigits: 1 });
+    return mib + " MiB (" + exact + ")";
+  }
   function removalReceipt(receipt) {
     const amount = Number.isFinite(receipt.bytesRemoved)
-      ? (receipt.bytesRemoved / 1048576).toLocaleString(undefined, { maximumFractionDigits: 1 }) +
-        " MiB removed"
+      ? fileSize(receipt.bytesRemoved) + " removed"
       : "";
     const status = ({
       queued: "Removal queued",
@@ -331,7 +574,7 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
       "needs-review": "Removal needs review",
       cancelled: "Removal cancelled",
     })[receipt.status] || "Removal status unavailable";
-    return [status, receipt.fileCount + " files selected", amount].filter(Boolean).join(" · ");
+    return [status, fileCount(receipt.fileCount) + " selected", amount].filter(Boolean).join(" · ");
   }
   function savedRemoval(preview) {
     if (!owner() || !preview?.id) return;
@@ -350,24 +593,22 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
           (preview.titles?.length
             ? preview.titles.length + (preview.titles.length === 1 ? " movie · " : " movies · ")
             : "") +
-            preview.files + " files · " + Math.round(preview.bytes / 1048576).toLocaleString() +
-            " MiB",
+            fileCount(preview.files) + " · " + fileSize(preview.bytes),
         ),
         preview.titles?.length && el(
           "ul",
           { class: "preview-list" },
           preview.titles.map((t) => el("li", {}, t)),
         ),
+        exportCheck(),
         submit("Remove these files"),
       ], async (_, seq) => {
-        const receipt = await call("copies.remove", { id: preview.id });
-        success(seq, removalReceipt(receipt));
+        await confirmRemoval(preview.id, seq);
       }),
     );
   }
   const action = (kind, title, row, extra = {}) =>
     btn("manage", title, { "data-kind": kind, "data-id": row.id, class: "small", ...extra });
-  const hasCopy = (row) => row.delivered && !row.archived;
   function scope(label, buttons, removal) {
     return el(
       "fieldset",
@@ -377,70 +618,55 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
       removal ? tag("div", "manage-removal", removal) : null,
     );
   }
-  function seasonControls(group, season) {
-    if (!owner() || !group?.key || season == null) return null;
-    const options = { "data-season": season };
-    const members = group.episodes.filter((episode) => episode.season === season);
-    const following = group.follows?.some((request) =>
-      request.scope === "through-finale" && request.season === season
-    );
-    return scope("Season " + season, [
-      following
-        ? action("stop-follow", "Stop following season…", group, options)
-        : action("through-finale", "Follow through the finale", group, options),
-      members.some((episode) => !hasCopy(episode))
-        ? action("get", "Fill season gaps", group, options)
-        : null,
-    ], members.some(hasCopy) ? action("remove", "Remove season files…", group, options) : null);
-  }
-  function controls(row, group, season, record = true) {
-    if (!row) return null;
-    const tools = record
-      ? [btn("in-library", "File record ↗", { "data-id": row.id, class: "small" })]
-      : [];
-    if (!owner()) return tools.length ? tag("div", "item-actions", tools) : null;
-    if (row.key) {
-      tools.push(btn("ask-agent", "Ask terminal", { "data-id": row.key, class: "small" }));
-    }
-    const isGroup = !!row.episodes;
-    if (!isGroup && row.archived) {
-      tools.unshift(action("get", "Get copy", row, { class: "primary" }));
-    }
-    if (!isGroup && !row.archived && !row.delivered && !row.live) {
-      tools.unshift(action("get", "Request copy", row, { class: "primary" }));
-    }
+  function controls(row, season, allowed) {
+    if (!owner() || !row?.key) return null;
+    const group = row.key.startsWith("s-");
+    const label = group ? "Series" : row.show ? "Episode" : "Movie";
     const sections = [];
-    if (row.key && !isGroup) {
-      const media = row.show ? "episode" : "movie";
-      sections.push(scope(row.show ? "Episode" : "Movie", [
-        action("artwork", "Change artwork…", row),
-        action("rename", "Rename " + media, row),
-      ], hasCopy(row) ? action("remove", "Remove this copy…", row) : null));
+    if (group && season != null) {
+      const options = { "data-season": season };
+      const following = row.follows?.some((r) =>
+        r.scope === "through-finale" && r.season === season
+      );
+      if (following || allowed("fill-season") || allowed("remove-season")) {
+        sections.push(scope("Season " + season, [
+          following && allowed("stop-follow") &&
+          action("stop-follow", "Stop following season…", row, options),
+          allowed("fill-season") && action("get", "Fill season gaps", row, options),
+        ], allowed("remove-season") && action("remove", "Remove season files…", row, options)));
+      }
     }
-    if (group?.episodes && group.key) {
-      if (season != null) sections.push(seasonControls(group, season));
-      sections.push(scope("Series", [
-        isGroup ? action("artwork", "Change artwork…", group) : null,
-        action("rename", "Rename series", group),
-        group.follows?.some((request) => request.scope === "follow")
-          ? action("stop-follow", "Stop following series…", group)
-          : action("follow", "Follow new episodes", group),
-        group.episodes.some((episode) => !hasCopy(episode))
-          ? action("get", "Fill series gaps", group)
-          : null,
-      ], group.episodes.some(hasCopy) ? action("remove", "Remove series files…", group) : null));
+    if (allowed("rename") || allowed("artwork") || allowed("remove")) {
+      sections.push(scope(
+        label,
+        [
+          allowed("artwork") && action("artwork", "Change artwork…", row),
+          allowed("rename") && action("rename", "Rename " + label.toLowerCase(), row),
+          group && allowed("stop-follow") && action("stop-follow", "Stop following…", row),
+          group && allowed("fill-series") && action("get", "Fill series gaps", row),
+        ],
+        allowed("remove") &&
+          action("remove", group ? "Remove series files…" : "Remove this copy…", row),
+      ));
     }
-    if (sections.length) {
-      tools.push(
+    return tag(
+      "div",
+      "item-actions",
+      allowed("get") &&
+        action(
+          "get",
+          row.archived ? "Get copy" : row.show ? "Get this episode" : "Request copy",
+          row,
+          { class: "primary" },
+        ),
+      sections.length &&
         el(
           "details",
           { class: "manage-menu", "data-key": "manage-" + row.id },
           el("summary", {}, "Manage"),
           tag("div", "manage-scopes", sections),
         ),
-      );
-    }
-    return tag("div", "item-actions", tools);
+    );
   }
   document.addEventListener("click", (e) => {
     const b = e.target.closest("button");
@@ -456,5 +682,5 @@ export function libraryActions({ el, tag, btn, call, updated, owner, lookup }) {
       );
     }
   });
-  return { controls, seasonControls, manage, savedRemoval };
+  return { add, controls, manage, savedRemoval };
 }

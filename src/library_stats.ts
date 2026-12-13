@@ -27,6 +27,7 @@ export function readLibraryStats(
   return new Promise((resolve, reject) => {
     const req = get({
       socketPath,
+      headers: { Host: "127.0.0.1:9184" },
       path: "/api/stats?summary=1&range=" + range,
       signal: AbortSignal.timeout(8000),
     }, (res) => {
@@ -97,6 +98,8 @@ export function statsAnswer(reading: Reading, metric: StatsMetric) {
     parts.push(
       reading.totalCopies === null
         ? "Library coverage is loading."
+        : reading.localCopies === null
+        ? "Storage is unconfirmed. Current library coverage is unknown."
         : reading.totalCopies === 0
         ? "The catalog has no movie or episode records."
         : "The catalog lists " + reading.localCopies + " of " + reading.totalCopies +

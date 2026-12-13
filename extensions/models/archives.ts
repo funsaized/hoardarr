@@ -31,6 +31,8 @@ type Context = Runtime & {
   readResource(name: string): Promise<Record<string, unknown> | null>;
 };
 const Id = z.object({ id: z.uuid() });
+// Swamp includes the model globals in method arguments. Keep only the confirmation fields.
+const Confirm = Id.extend({ ownerReview: z.literal(true).optional() });
 const Claim = Id.extend({ owner: z.uuid() });
 const Finish = Claim.extend({ outcomes: z.array(ArchiveItem), checkpoint: z.boolean().optional() });
 async function get(ctx: Context, id: string) {
@@ -66,7 +68,7 @@ async function writable<T>(ctx: Context, action: () => Promise<T>, requireIdle =
 }
 export const model = {
   type: "@funsaized/hoardarr/archives",
-  version: "2026.12.09.2",
+  version: "2026.12.12.1",
   upgrades: [{
     toVersion: "2026.11.27.2",
     description: "Preserve installed settings and existing archive requests",
@@ -83,6 +85,14 @@ export const model = {
     toVersion: "2026.12.09.2",
     description: "Keep existing records and enable scoped library controls",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: "2026.12.11.1",
+    description: "Preserve queued work and bind new owner previews to their confirmation surface",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: "2026.12.12.1",
+    description: "Keep outstanding archive requests and their original confirmation scope",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: Globals,
   resources: {
@@ -93,7 +103,11 @@ export const model = {
       garbageCollection: 5,
     },
     verifiedSelection: {
-      schema: z.object({ files: z.array(VerifiedFile).min(1), expiresAt: z.iso.datetime() }),
+      schema: z.object({
+        ownerReview: z.literal(true).optional(),
+        files: z.array(VerifiedFile).min(1),
+        expiresAt: z.iso.datetime(),
+      }),
       description: "Exact deliveries awaiting operator confirmation",
       lifetime: "1d",
       garbageCollection: 1,
@@ -147,6 +161,7 @@ export const model = {
           const handles = previewId
             ? [
               await ctx.writeResource("verifiedSelection", "archive-selection-" + previewId, {
+                ...(args.ownerReview ? { ownerReview: true } : {}),
                 files,
                 expiresAt: new Date(Date.now() + 86400000).toISOString(),
               }),
@@ -182,10 +197,10 @@ export const model = {
       },
     },
     confirm: {
-      arguments: Id,
+      arguments: Confirm,
       description: "Submit the verified preview whose exports the operator confirmed.",
-      execute: async ({ id }: z.infer<typeof Id>, ctx: Context) => {
-        const selection = "preview:" + id;
+      execute: async ({ id, ownerReview }: z.infer<typeof Confirm>, ctx: Context) => {
+        const selection = (ownerReview ? "owner-preview:" : "preview:") + id;
         const existing = await ctx.readResource("archive-request-" + id);
         if (existing) {
           if (ArchiveRequest.parse(existing).selection !== selection) {
@@ -196,6 +211,11 @@ export const model = {
         const saved = await ctx.readResource("archive-selection-" + id);
         if (!saved || !(Date.parse(String(saved.expiresAt)) > Date.now())) {
           throw new Error("Verified preview missing or expired; preview the files again");
+        }
+        // A browser confirmation can only complete a selection shown by the owner controls.
+        // Existing unmarked snapshots are still available to the operator until expiry.
+        if (ownerReview && !saved.ownerReview) {
+          throw Error("Preview authority changed. Review the selection in the library");
         }
         const approval = Approval.parse({ exportConfirmed: true, files: saved.files });
         const { items, targets } = await previewArchive(

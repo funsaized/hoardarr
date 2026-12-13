@@ -12,6 +12,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tarfile
+from public_inputs import export_member
 
 
 def main():
@@ -93,7 +94,8 @@ def main():
     # Only public code/dependencies/cache and checked OS packages enter this archive.
     # Never archive the work directory or the temporary Swamp repository wholesale.
     with tarfile.open(work / 'export.tar', 'w') as archive:
-        for path in sorted(public.iterdir()): archive.add(path, arcname=path.name)
+        for path in sorted(public.iterdir()):
+            archive.add(path, arcname=path.name, filter=export_member)
     print(json.dumps({'publicExport': str(work / 'export.tar'), 'inputs': 'pinned public dependencies; review before redistribution'}))
 
 

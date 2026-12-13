@@ -414,6 +414,7 @@ async function installUnlocked(
   });
   await define("requests", "@funsaized/hoardarr/requests", {
     supported: requestSupported,
+    ...(config.providers.destination === "local" ? { libraryRoot: config.paths.library } : {}),
     resolveMethod: selected.discovery.methods.resolveTitle ?? "resolveTitle",
     retryHours: config.television.retryHours,
     ...(config.guest ? { storage: config.guest.storage } : {}),

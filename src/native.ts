@@ -293,13 +293,15 @@ export async function guestAssets(config: Config, repo: string, output?: string)
     join(path, "hoardarr-board.service"),
     `[Unit]\nDescription=Hoardarr operator board\nRequires=hoardarr-board-command.socket hoardarr-swamp-feed.socket\nPartOf=hoardarr-swamp.service\nAfter=hoardarr-swamp.service hoardarr-egress-guard.service\nRequires=hoardarr-egress-guard.service\nRequiresMountsFor=${
       q(g.projectRoot)
-    }\n[Service]\n${common}RuntimeDirectory=hoardarr-board\nRuntimeDirectoryMode=0700\nIPAddressDeny=any\nIPAddressAllow=localhost\nExecStart=${direct}/usr/local/bin/deno run --no-config --allow-env=TORLINK_STATE_DIR --allow-read ${
+    }\n[Service]\n${common}RuntimeDirectory=hoardarr-board\nRuntimeDirectoryMode=0700\nIPAddressDeny=any\nIPAddressAllow=localhost\nExecStart=${direct}/usr/local/bin/deno run --no-config --allow-env=TORLINK_STATE_DIR,HOARDARR_OWNER_TRACE --allow-read ${
       arg(
         "--allow-write=/run/hoardarr-board,/run/hoardarr/board-command.sock,/run/hoardarr/board-library.sock,/run/hoardarr/swamp-feed.sock," +
           join(g.projectRoot, "state/maintenance/board-history.json") + "," +
           join(g.projectRoot, "state/maintenance/board-history.json.new") + "," +
           join(g.projectRoot, "state/maintenance/board-history.json.transfers") + "," +
           join(g.projectRoot, "state/maintenance/board-history.json.transfers.new") + "," +
+          join(g.projectRoot, "state/maintenance/board-history.json.catalog") + "," +
+          join(g.projectRoot, "state/maintenance/board-history.json.catalog.new") + "," +
           join(g.projectRoot, "state/maintenance/board-history.json.artwork"),
       )
     } --allow-net=127.0.0.1:9161,unix:/run/hoardarr-board/http.sock,unix:/run/hoardarr-board/chat.sock,unix:/run/hoardarr/board-command.sock,unix:/run/hoardarr/board-library.sock,unix:/run/hoardarr/swamp-feed.sock --allow-run=/usr/local/bin/swamp /opt/hoardarr/deploy/board/service.ts ${

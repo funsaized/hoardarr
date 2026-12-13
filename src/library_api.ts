@@ -1,5 +1,19 @@
-import { Acknowledge, ArrivalReading, FileRecord } from "../extensions/models/_lib/arrivals.ts";
-import { ArtworkChoice } from "../extensions/models/_lib/artwork.ts";
+import { fileProjection, idInput, messagePage, pageInput, publicMessage } from "./board_reading.ts";
+import { BriefQuery, ListBriefs, previewSettings, readBrief } from "./brief_reading.ts";
+import { LibraryProblem, permittedOperations, problem, Request } from "./library_contract.ts";
+import { CheckCopy, CopyReading } from "../extensions/models/_lib/copy_inspection.ts";
+import { DecideMessage, RetryMessage } from "../extensions/models/_lib/inbox.ts";
+import { CuratorDraft, named, type Slot } from "../extensions/models/_lib/owner_intent.ts";
+import { commandTransfers, readSamples } from "./owner_snapshot.ts";
+import { automationReading, installationPolicy, recentRuns } from "./automation_reading.ts";
+import { incidentReading, OwnerQuery, ownerView, possessionOf } from "./owner_view.ts";
+import {
+  Acknowledge,
+  ArrivalReading,
+  filePage,
+  FileRecord,
+} from "../extensions/models/_lib/arrivals.ts";
+import { ArtworkEdit, artworkRevision } from "../extensions/models/_lib/artwork.ts";
 import { CopySelection, Rename } from "../extensions/models/_lib/collection.ts";
 import { Proposal } from "../extensions/models/_lib/inbox.ts";
 import { libraryItemId } from "../extensions/models/_lib/catalog_identity.ts";
@@ -8,7 +22,7 @@ import { Verdict } from "../extensions/models/_lib/identity_resolution.ts";
 import { HistoryLocator, historyRecord, HistorySearch, historySearch } from "./library_history.ts";
 import { catalog } from "../deploy/board/service.ts";
 import { readLibraryStats, statsAnswer } from "./library_stats.ts";
-import { ManageChoice, manageSelected, type SelectedSubject } from "./selected_management.ts";
+import { ManageChoice, type SelectedSubject } from "./selected_management.ts";
 import { archiveCommand } from "./archive.ts";
 import { movieArchiveIntent, movieArchiveReview } from "./movie_archive_review.ts";
 import { streamingSocketCall } from "../extensions/models/_lib/socket.ts";
@@ -17,11 +31,11 @@ import {
   Brief,
   BriefCommand,
   BriefDecision,
-  briefReads,
   BriefRun,
   BriefSettings,
   briefWriteOps,
   Decision,
+  publicCitation,
   SaveBrief,
 } from "../extensions/models/_lib/briefs.ts";
 import {
@@ -36,55 +50,14 @@ import {
   CandidateSchema,
   RequestId,
   ResolveArgs,
+  ResolveFinale,
   ScopeSchema,
 } from "../extensions/models/_lib/requests.ts";
 import type { Config } from "./config.ts";
 import { requestStatus, runAcceptedRequest } from "./requests.ts";
+import { assertStorage } from "../extensions/models/_lib/storage.ts";
 import { command, jsonCommand, queryData } from "./swamp.ts";
 
-const Request = z.strictObject({
-  version: z.literal(1),
-  op: z.string(),
-  input: z.record(z.string(), z.unknown()).default({}),
-});
-// The enrolled origin and local operator may change holdings. External library adapters
-// retain their existing role and can submit natural-language requests through the inbox.
-const ownerOps = [
-  ...Object.keys(briefWriteOps),
-  ...briefReads,
-  "titles.request",
-  "library.rename",
-  "artwork.change",
-  "arrivals.get",
-  "arrivals.ack",
-  "files.get",
-  "copies.request",
-  "copies.preview",
-  "copies.remove",
-];
-const operations = [
-  ...ownerOps,
-  "capabilities",
-  "messages.put",
-  "messages.list",
-  "messages.get",
-  "work.claim",
-  "work.reply",
-  "titles.resolve",
-  "library.find",
-  "library.stats",
-  "cases.get",
-  "cases.pending",
-  "cases.reply",
-  "history.find",
-  "history.get",
-  "archives.preview",
-  "archives.confirm",
-  "follows.stop",
-  "requests.accept",
-  "requests.get",
-];
-const idInput = z.strictObject({ id: MessageId });
 const MessageRow = z.object({ name: z.string(), attributes: z.unknown().optional() });
 async function query<T>(repo: string, predicate: string, select = "content") {
   return await queryData<T>(repo, predicate, select);
@@ -112,103 +85,91 @@ async function write(repo: string, method: string, args: unknown) {
     ? row.attributes ? Message.parse(row.attributes) : await message(repo, row.name)
     : null;
 }
-const publicMessage = (m: Message) => ({
-  id: m.id,
-  text: m.input.text,
-  actor: m.actor,
-  previous: m.input.previous,
-  working: !m.reply && !!m.claim && Date.parse(m.claim.until) > Date.now(),
-  parent: m.input.parent,
-  subject: m.input.subject,
-  createdAt: m.createdAt,
-  state: m.requestId
-    ? "accepted"
-    : m.reply?.kind === "question"
-    ? (m.answeredBy ? "answered" : "question")
-    : m.reply?.kind === "answer"
-    ? "answered"
-    : m.reply
-    ? "proposed"
-    : "saved",
-  retryAt: m.retryAt,
-  dispatch: m.dispatch,
-  dispatchReason: m.dispatchReason,
-  nextAttempt: m.nextAttempt,
-  reply: m.reply?.kind === "request"
-    ? null
-    : m.reply?.kind === "question"
-    ? { kind: m.reply.kind, text: m.reply.text, choices: m.reply.choices }
-    : m.reply,
-  requestId: m.requestId,
-  answeredBy: m.answeredBy,
-});
+async function publicStatus(repo: string, config: Config, id: string, offset = 0, limit = 40) {
+  const status = await requestStatus(repo, config, id);
+  return {
+    ...status,
+    version: 1,
+    requests: status.requests.map((r) => ({
+      ...r,
+      media: { ...r.media, url: undefined },
+      offset,
+      limit,
+      error: r.error ? "Membership needs review. Check the request report." : null,
+      items: r.items.slice(offset, offset + limit).map((i) => ({
+        ...i,
+        error: i.error ? "See the catalog evidence." : null,
+      })),
+    })),
+  };
+}
 async function allMessages(repo: string) {
   return (await query(repo, 'modelName == "requests" && specName == "message"')).map((m) =>
     Message.parse(m)
   ).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
 }
 const chooseTitle = ResolveArgs.omit({ resolutionId: true }).strict();
-async function resolveTitle(repo: string, input: z.infer<typeof chooseTitle>) {
+function configSource(c: z.infer<typeof CandidateSchema>, input: z.infer<typeof chooseTitle>) {
+  return c.localId || input.local
+    ? "Local catalog"
+    : c.url?.startsWith("https://www.themoviedb.org/")
+    ? "TMDB"
+    : "Metadata provider";
+}
+function volumeUnavailable(config: Config) {
+  return config.guest ? assertStorage(config.guest.storage).then(() => false, () => true) : false;
+}
+async function resolveTitle(repo: string, config: Config, input: z.infer<typeof chooseTitle>) {
   const resolutionId = crypto.randomUUID();
   await command(
     ["behavior", "run", "requests", "resolve", "--stdin", "--json"],
     repo,
     JSON.stringify({ ...input, resolutionId }),
   );
-  return z.object({ resolutionId: z.uuid(), candidates: z.array(CandidateSchema) }).parse(
-    (await query(
+  const [rows, source, offline] = await Promise.all([
+    query(
       repo,
       'modelName == "requests" && name == ' + JSON.stringify("resolution-" + resolutionId),
-    ))[0],
-  );
-}
-const boardOps = new Set([
-  ...ownerOps,
-  "titles.resolve",
-  "follows.stop",
-  "capabilities",
-  "messages.get",
-  "messages.list",
-  "messages.put",
-  "library.find",
-  "library.stats",
-  "requests.get",
-  "cases.get",
-  "history.find",
-]);
-async function readBrief(repo: string, id: string) {
-  const quoted = JSON.stringify(id);
-  const rows = await query<{ spec: string; data: unknown }>(
-    repo,
-    'modelName == "requests" && (name == ' + JSON.stringify("brief-" + id) +
-      ' || (specName == "briefRun" && attributes.brief.id == ' + quoted +
-      ') || (specName == "briefDecision" && attributes.brief == ' + quoted + "))",
-    '{"spec": specName, "data": attributes}',
-  );
-  const decisions = rows.filter((r) => r.spec === "briefDecision").map((r) =>
-    Decision.parse(r.data)
-  );
-  const retained = new Map<string, Set<string>>();
-  for (const decision of decisions) {
-    if (decision.decision !== "save" && !decision.requestId) continue;
-    const picks = retained.get(decision.run) ?? new Set();
-    picks.add(decision.pick);
-    retained.set(decision.run, picks);
-  }
-  const runs = rows.filter((r) => r.spec === "briefRun").map((r) => BriefRun.parse(r.data))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  return {
-    brief: Brief.parse(rows.find((r) => r.spec === "brief")?.data),
-    runs: runs.slice(0, 20).concat(
-      runs.slice(20).flatMap((run) => {
-        const picks = retained.get(run.id);
-        return picks ? [{ ...run, picks: run.picks.filter((pick) => picks.has(pick.id)) }] : [];
-      }),
     ),
-    decisions,
+    catalog(repo),
+    volumeUnavailable(config),
+  ]);
+  const answer = z.object({ resolutionId: z.uuid(), candidates: z.array(CandidateSchema).max(20) })
+    .parse(rows[0]);
+  const known = source.rows.flatMap((r) =>
+    "providerId" in r && Boolean(r.seriesKey) === (input.mediaKind === "tv") ? [r] : []
+  );
+  return {
+    ...answer,
+    candidates: answer.candidates.map((c) => {
+      const matches = known.filter((r) =>
+        c.localId ? r.localIdentity === c.localId : !!c.tmdbId && r.providerId === c.tmdbId
+      );
+      const held = matches.filter((r) => possessionOf(r, offline) === "verified").length;
+      return {
+        ...c,
+        url: publicCitation(c.url),
+        source: c.localId === resolutionId && input.local
+          ? "Owner-supplied title and year"
+          : configSource(c, input),
+        ownership: held
+          ? held + " verified " + (c.mediaKind === "tv" ? "episodes" : "copies")
+          : matches.some((r) => r.archived)
+          ? "Removed locally"
+          : matches.length
+          ? "Already cataloged"
+          : "No matching holdings",
+      };
+    }),
   };
 }
-async function editBrief(repo: string, op: keyof typeof briefWriteOps, input: unknown) {
+async function editBrief(
+  repo: string,
+  config: Config,
+  op: keyof typeof briefWriteOps,
+  input: unknown,
+  actor: string,
+) {
   const args =
     (op === "briefs.save" ? SaveBrief : op === "briefs.decide" ? BriefDecision : BriefCommand)
       .parse(input);
@@ -216,7 +177,7 @@ async function editBrief(repo: string, op: keyof typeof briefWriteOps, input: un
     await command(
       ["behavior", "run", "requests", briefWriteOps[op], "--stdin", "--json"],
       repo,
-      JSON.stringify(args),
+      JSON.stringify({ ...args, actor }),
     ),
   );
   if (result.status !== "succeeded") throw Error("Could not save the brief command");
@@ -232,10 +193,20 @@ async function editBrief(repo: string, op: keyof typeof briefWriteOps, input: un
     return Decision.parse(rows[0]);
   }
   if (!("id" in args)) throw Error("Invalid brief command");
-  return await readBrief(repo, args.id);
+  return await readBrief(repo, args.id, undefined, await volumeUnavailable(config));
 }
 async function caseReading(repo: string, id: string) {
-  const { rows, shows } = await catalog(repo);
+  const { rows, shows, incidents } = await catalog(repo);
+  if (id.startsWith("incident:")) {
+    const incident = incidents.map(incidentReading).find((row) => row.subject === id);
+    return {
+      subject: id,
+      title: incident?.source ?? "Previous source incident",
+      state: incident ? "Current observation" : "Evidence changed or incident no longer present",
+      incident,
+      collection: undefined,
+    };
+  }
   const series = shows.find((s: { id: unknown; key: string }) =>
     s.key === id || "series:" + s.id === id
   );
@@ -243,14 +214,15 @@ async function caseReading(repo: string, id: string) {
     rows.find((r) =>
       "seriesKey" in r && r.seriesKey && (r.seriesKey === id || "series:" + r.showId === id)
     );
-  if (series || (episode && "seriesKey" in episode)) {
-    const key = series?.key ?? episode.seriesKey, name = String(series?.name ?? episode.show);
+  const member = episode && "seriesKey" in episode ? episode : undefined;
+  if (series || member?.seriesKey) {
+    const key = series?.key ?? member!.seriesKey!, name = String(series?.name ?? member?.show);
     const collection: SelectedSubject = {
       key,
       name,
       seriesKey: key,
       seriesName: name,
-      follows: series?.follows ?? episode.follows ?? [],
+      follows: series?.follows ?? member?.follows ?? [],
     };
     return { title: name, subject: id, collection };
   }
@@ -284,33 +256,69 @@ export async function libraryCall(
 ) {
   const { op, input } = Request.parse(raw);
   Actor.parse(principal);
-  const allowed = operations.filter((value) =>
-    (principal !== "board" || boardOps.has(value)) &&
-    (!ownerOps.includes(value) || ["board", "operator"].includes(principal)) &&
-    (value !== "follows.stop" || ["board", "operator"].includes(principal)) &&
-    (!["archives.confirm", "history.get"].includes(value) ||
-      principal === "operator")
-  );
+  const allowed = permittedOperations(principal);
   if (!allowed.includes(op)) throw Error("Operation unavailable to this connection");
   switch (op) {
+    case "transfers.history":
+      return await readSamples(repo, input);
+    case "automation.history":
+      z.strictObject({}).parse(input);
+      return await recentRuns(repo);
+    case "automation.get":
+      z.strictObject({}).parse(input);
+      return await automationReading(repo, config);
+    case "owner.read": {
+      const query = OwnerQuery.parse(input);
+      const [source, rules] = await Promise.all([catalog(repo), automationReading(repo, config)]);
+      const live = await commandTransfers(repo, !!config.guest, rules.gapMinutes);
+      const reading = {
+        observed: Date.now(),
+        revision: null,
+        changed: null,
+        stale: false,
+        refreshing: false,
+      };
+      const owner = principal === "operator" || principal === "board";
+      return ownerView(
+        owner ? source : { ...source, messages: [], saved: [], briefs: [] },
+        live.rows,
+        { ...rules, remaining: source.remaining },
+        reading,
+        live.reading,
+        query,
+        owner,
+      );
+    }
     case "capabilities":
+      z.strictObject({}).parse(input);
       return {
         version: 1,
         principal,
         operations: allowed,
         scopes: ScopeSchema.shape.scope.options,
       };
-    case "briefs.list":
+    case "briefs.preview":
+      return await previewSettings(repo, input);
+    case "briefs.list": {
+      const { offset, limit } = ListBriefs.parse(input);
       return (await query(repo, 'modelName == "requests" && specName == "brief"'))
-        .map((entry) => Brief.parse(entry)).sort((a, b) => b.changedAt.localeCompare(a.changedAt));
+        .map((entry) => Brief.parse(entry)).sort((a, b) =>
+          b.changedAt.localeCompare(a.changedAt) || a.id.localeCompare(b.id)
+        ).slice(offset, offset + limit);
+    }
     case "briefs.get":
-      return await readBrief(repo, z.strictObject({ id: z.uuid() }).parse(input).id);
+      return await readBrief(
+        repo,
+        BriefQuery.parse(input).id,
+        input,
+        await volumeUnavailable(config),
+      );
     case "briefs.save":
     case "briefs.pause":
     case "briefs.resume":
     case "briefs.run":
     case "briefs.decide":
-      return await editBrief(repo, op, input);
+      return await editBrief(repo, config, op, input, principal);
     case "titles.request": {
       const { key, text, ...options } = z.strictObject({
         key: z.uuid(),
@@ -331,41 +339,49 @@ export async function libraryCall(
       );
     }
     case "arrivals.get":
+      z.strictObject({}).parse(input);
       return ArrivalReading.parse(
         (await query(repo, 'modelName == "requests" && name == "arrivals-owner"'))[0] ??
           { through: null, seen: [] },
       );
     case "arrivals.ack": {
       const args = Acknowledge.parse(input);
-      await command(
-        ["behavior", "run", "requests", "acknowledgeArrivals", "--stdin", "--json"],
+      const result = await jsonCommand<
+        { status: string; dataArtifacts?: { name: string; attributes?: unknown }[] }
+      >(
+        ["behavior", "run", "requests", "acknowledgeArrivals", "--stdin"],
         repo,
         JSON.stringify(args),
       );
+      if (result.status !== "succeeded") throw Error("Delivery acknowledgement failed");
+      const saved = result.dataArtifacts?.find((row) => row.name === "arrivals-owner");
+      if (saved?.attributes) return ArrivalReading.parse(saved.attributes);
       return await libraryCall(repo, config, { version: 1, op: "arrivals.get" }, principal);
     }
     case "files.get": {
       const args = FileRecord.parse(input);
-      return await query(
-        repo,
-        'modelName == "pipeline" && specName == "deliveryReceipt" && attributes.item == ' +
-          JSON.stringify(args.subject) +
-          (args.verifiedAt
-            ? " && attributes.receipt.verifiedAt == " + JSON.stringify(args.verifiedAt)
-            : ""),
-        '{"verifiedAt":attributes.receipt.verifiedAt,"manifest":attributes.receipt.manifestSha256,' +
-          '"dir":"libraryRelativeDir" in attributes.manifest ? attributes.manifest.libraryRelativeDir : null,' +
-          '"files":attributes.manifest.entries.map(e,{"path":e.relativePath,"bytes":e.bytes,"sha256":e.sha256})}',
+      return filePage(
+        await query(
+          repo,
+          'modelName == "pipeline" && specName == "deliveryReceipt" && attributes.item == ' +
+            JSON.stringify(args.subject) +
+            (args.verifiedAt
+              ? " && attributes.receipt.verifiedAt == " + JSON.stringify(args.verifiedAt)
+              : ""),
+          fileProjection,
+        ),
+        args,
       );
     }
     case "artwork.change": {
-      const args = ArtworkChoice.parse(input);
+      const args = ArtworkEdit.parse(input);
       await command(
         ["behavior", "run", "requests", "changeArtwork", "--stdin", "--json"],
         repo,
         JSON.stringify(args),
       );
-      return { subject: args.subject };
+      const { revision: _, ...choice } = args;
+      return { subject: args.subject, revision: artworkRevision(choice) };
     }
     case "library.rename": {
       const args = Rename.parse(input);
@@ -376,12 +392,36 @@ export async function libraryCall(
       );
       return { subject: args.subject, name: args.name };
     }
+    case "copies.inspect": {
+      const args = CheckCopy.parse(input);
+      if (config.providers.destination !== "local") throw Error("Requires local storage");
+      await command(
+        ["behavior", "run", "requests", "inspectCopy", "--stdin", "--json"],
+        repo,
+        JSON.stringify(args),
+      );
+      const reading = CopyReading.parse(
+        (await query(
+          repo,
+          'modelName == "requests" && name == ' + JSON.stringify("copy-reading-" + args.subject),
+        ))[0],
+      );
+      if (reading.verifiedAt !== args.verifiedAt) throw Error("Copy changed");
+      return reading;
+    }
     case "copies.request": {
-      const { key, ...rest } = input;
+      const { key, absence, ...rest } = input;
+      if (absence !== undefined) {
+        z.strictObject({
+          verifiedAt: z.iso.datetime(),
+          revision: z.string().regex(/^[a-f0-9]{64}$/),
+        }).parse(absence);
+      }
       const selection = CopySelection.parse(rest);
       const m = (await write(repo, "requestCopies", {
         key: z.uuid().parse(key),
         selection,
+        absence,
         actor: principal,
       }))!;
       const [r] = await query<{ count: number }>(
@@ -396,18 +436,27 @@ export async function libraryCall(
       await command(
         ["behavior", "run", "archives", "submit", "--stdin", "--json"],
         repo,
-        JSON.stringify({ owner, catalogSelection, dryRun: true, verify: true }),
+        JSON.stringify({ owner, ownerReview: true, catalogSelection, dryRun: true, verify: true }),
       );
       const [r] = await query<
         {
           previewId?: string;
           fileCount: number;
           bytes: number;
+          files?: { key: string; path: string; bytes: number; currentSha256: string }[];
           items: { title: string; outcome: string }[];
         }
       >(repo, 'modelName == "archives" && name == ' + JSON.stringify("archive-preview-" + owner));
       return {
         id: r.previewId ?? null,
+        manifest: r.files?.map((f) => ({
+          subject: f.key,
+          path: f.path.startsWith(config.paths.library + "/")
+            ? f.path.slice(config.paths.library.length + 1)
+            : f.path.split("/").at(-1),
+          bytes: f.bytes,
+          sha256: f.currentSha256,
+        })),
         files: r.fileCount,
         bytes: r.bytes,
         titles: r.items.filter((i) => i.outcome === "would-archive").map((i) => i.title),
@@ -421,8 +470,27 @@ export async function libraryCall(
         status: z.string(),
         fileCount: z.number(),
         bytesRemoved: z.number(),
-      }).parse(await archiveCommand(["archive", "confirm", "--id", id, "--json"], repo));
+      }).parse(
+        await archiveCommand(["archive", "confirm", "--id", id, "--json"], repo, {
+          ownerReview: true,
+        }),
+      );
+      if (principal === "board" && result.status === "needs-review") {
+        return LibraryProblem.parse({
+          ...problem("conflict", "library"),
+          evidence: { id, state: result.status, bytesRemoved: result.bytesRemoved },
+        });
+      }
       return result;
+    }
+    case "follows.finale": {
+      const args = ResolveFinale.parse(input);
+      await command(
+        ["behavior", "run", "requests", "resolveFinale", "--stdin", "--json"],
+        repo,
+        JSON.stringify({ ...args, actor: principal }),
+      );
+      return await publicStatus(repo, config, args.id);
     }
     case "follows.stop": {
       const args = z.strictObject({ id: RequestId, revision: z.iso.datetime() }).parse(input);
@@ -431,13 +499,14 @@ export async function libraryCall(
         repo,
         JSON.stringify(args),
       );
-      return await requestStatus(repo, config, args.id);
+      return await publicStatus(repo, config, args.id);
     }
     case "history.get":
       return await historyRecord(config, HistoryLocator.parse(input));
     case "history.find":
       return await historySearch(config, HistorySearch.parse(input).text);
     case "cases.pending": {
+      z.strictObject({}).parse(input);
       return (await query<{ questions: unknown[] }>(
         repo,
         'modelName == "tracked-tv" && specName == "curatorInbox"',
@@ -478,14 +547,31 @@ export async function libraryCall(
       const { id } = z.strictObject({ id: z.uuid() }).parse(input);
       return await archiveCommand(["archive", "confirm", "--id", id, "--json"], repo);
     }
+    case "messages.retry":
+      return publicMessage(
+        (await write(repo, "retryMessage", { actor: principal, ...RetryMessage.parse(input) }))!,
+      );
+    case "messages.decide":
+      return publicMessage(
+        (await write(repo, "decideMessage", { actor: principal, ...DecideMessage.parse(input) }))!,
+      );
     case "messages.put":
       return publicMessage(
-        (await write(repo, "putMessage", { actor: principal, input: MessageInput.parse(input) }))!,
+        (await write(repo, "putMessage", {
+          actor: principal,
+          region: config.interests.region,
+          input: MessageInput.parse(input),
+        }))!,
       );
     case "messages.get":
       return publicMessage(await message(repo, idInput.parse(input).id));
-    case "messages.list":
-      return (await allMessages(repo)).reverse().slice(0, 100).map(publicMessage);
+    case "messages.list": {
+      const { offset, limit } = pageInput.parse(input);
+      const rows = (await allMessages(repo)).reverse().filter((m) =>
+        principal !== "board" || !m.input.key.startsWith("slot/")
+      ).slice(offset, offset + limit).map(publicMessage);
+      return messagePage(rows, limit);
+    }
     case "work.claim": {
       const { id } = idInput.partial().parse(input);
       const m = await write(repo, "claimMessage", { actor: principal, id });
@@ -500,33 +586,51 @@ export async function libraryCall(
         : null;
     }
     case "work.reply": {
-      const args = z.strictObject({ id: MessageId, token: z.uuid(), reply: Reply }).parse(input);
+      const { drafts, ...args } = z.strictObject({
+        id: MessageId,
+        token: z.uuid(),
+        reply: Reply,
+        drafts: z.array(CuratorDraft).min(1).max(8).optional(),
+      }).parse(input);
+      if (
+        drafts && (args.reply.kind !== "question" || args.reply.choices.length ||
+          args.reply.options?.length)
+      ) throw Error("Use a question with empty choices for drafts");
       if (args.reply.kind === "answer" && args.reply.removal) {
         throw Error("Only verified file evidence can attach a removal confirmation");
       }
-      return publicMessage((await write(repo, "replyMessage", { actor: principal, ...args }))!);
+      return publicMessage(
+        (await write(repo, "replyMessage", { actor: principal, ...args, slots: drafts }))!,
+      );
     }
     case "requests.accept":
       return publicMessage((await write(repo, "acceptMessage", idInput.parse(input)))!);
-    case "requests.get":
-      return await requestStatus(repo, config, z.strictObject({ id: RequestId }).parse(input).id);
+    case "requests.get": {
+      const { id, offset, limit } = pageInput.extend({ id: RequestId }).parse(input);
+      return await publicStatus(repo, config, id, offset, limit);
+    }
     case "titles.resolve":
-      return await resolveTitle(repo, chooseTitle.parse(input));
+      return await resolveTitle(repo, config, chooseTitle.parse(input));
     case "library.stats":
       return await readLibraryStats(
         z.strictObject({ range: StatsView.shape.range.default("24h") }).parse(input).range,
       );
     case "library.find": {
       const { text } = z.strictObject({ text: z.string().trim().min(1).max(500) }).parse(input);
-      const { rows } = await catalog(repo);
+      const [{ rows }, offline] = await Promise.all([catalog(repo), volumeUnavailable(config)]);
       const search = text.toLowerCase();
       return rows.flatMap((r) => {
         if (!("delivered" in r)) return [];
         const title = String(r.title), subtitle = String(r.episodeTitle ?? "");
         if (
-          ![title, subtitle, String(r.id), String(r.key)].some((v) =>
-            v.toLowerCase().includes(search)
-          )
+          ![
+            title,
+            subtitle,
+            String(r.id),
+            String(r.key),
+            String(r.providerName ?? ""),
+            String(r.providerEpisodeTitle ?? ""),
+          ].some((v) => v.toLowerCase().includes(search))
         ) return [];
         return [{
           key: r.key,
@@ -534,6 +638,7 @@ export async function libraryCall(
           title,
           episodeTitle: r.episodeTitle,
           year: r.year,
+          possession: possessionOf(r, offline),
           deliveredAt: r.delivered,
           archivedAt: r.removedAt,
           state: r.state,
@@ -570,7 +675,30 @@ const AgentChoice = z.discriminatedUnion("kind", [
 ]);
 export async function processInbox(repo: string, config: Config) {
   const rows = await allMessages(repo);
-  const eligible = (m: Message) => !m.retryAt || Date.parse(m.retryAt) <= Date.now();
+  const eligible = (m: Message) =>
+    !m.retryHold && (!m.retryAt || Date.parse(m.retryAt) <= Date.now());
+  const reserved = rows.find((m) =>
+    eligible(m) && m.plan?.some((p) => p.command && p.choice && !p.result)
+  );
+  if (reserved) {
+    const slot = reserved.plan!.findIndex((p) => p.command && p.choice && !p.result);
+    const { choice, actor, revision, command: key } = reserved.plan![slot];
+    try {
+      return publicMessage(
+        (await write(repo, "decideMessage", {
+          actor,
+          id: reserved.id,
+          slot,
+          revision,
+          key,
+          choice,
+        }))!,
+      );
+    } catch (error) {
+      await write(repo, "delayMessage", { id: reserved.id });
+      throw error;
+    }
+  }
   const proposal = rows.find((m) => m.reply?.kind === "request" && !m.requestId && eligible(m));
   if (proposal) {
     try {
@@ -627,11 +755,19 @@ export async function processInbox(repo: string, config: Config) {
     });
     return { id: target.id, run };
   }
+  const nativePi = !!config.guest && config.guest.inboxAgent !== "external";
   const pending = rows.find((m) =>
-    eligible(m) && !m.reply && (!m.claim || Date.parse(m.claim.until) <= Date.now())
+    eligible(m) && !m.reply && (!m.claim || Date.parse(m.claim.until) <= Date.now()) &&
+    (nativePi ||
+      ["board", "operator"].includes(m.actor) &&
+        (named(m.input.text) || m.input.text.startsWith("/brief ")))
   );
-  if (!pending || !config.guest || config.guest.inboxAgent === "external") return { idle: true };
-  const actor = "pi";
+  if (!pending) return { idle: true };
+  const explicit = ["board", "operator"].includes(pending.actor)
+    ? named(pending.input.text)
+    : undefined;
+
+  const actor = explicit || pending.input.text.startsWith("/brief ") ? "dispatcher" : "pi";
   const m = await write(repo, "claimMessage", { actor, id: pending.id });
   if (!m) return { idle: true };
   const channel = chatPublisher(m.id);
@@ -664,7 +800,10 @@ export async function processInbox(repo: string, config: Config) {
         }))!,
       );
     }
-    if (["operator", "board"].includes(m.actor) && m.input.text.startsWith("/brief ")) {
+    if (
+      !m.input.parent && ["operator", "board"].includes(m.actor) &&
+      m.input.text.startsWith("/brief ")
+    ) {
       const [, verb, body] =
         /^\/brief (list|get|save|pause|resume|run|decide)(?: (.*))?$/s.exec(m.input.text) ?? [];
       if (!verb) throw Error("Unknown brief command");
@@ -727,6 +866,7 @@ export async function processInbox(repo: string, config: Config) {
               return saved ?? await archiveCommand(
                 ["archive", "preview", "--movies", ids.join(","), "--id", archiveOwner, "--json"],
                 repo,
+                { ownerReview: true },
               );
             },
           );
@@ -747,7 +887,7 @@ export async function processInbox(repo: string, config: Config) {
     const subject = m.input.subject && !m.input.subject.startsWith("brief:")
       ? await caseReading(repo, m.input.subject)
       : null;
-    const interpretation = AgentChoice.parse(
+    const interpretation = explicit ? { kind: "request" as const, ...explicit } : AgentChoice.parse(
       await streamingSocketCall("/run/hoardarr/inbox-agent.sock", {
         text: m.input.text,
         parent,
@@ -757,6 +897,7 @@ export async function processInbox(repo: string, config: Config) {
       }, (text) => preview("Writing a reply", text)),
     );
     let reply: z.infer<typeof Reply>;
+    let slots: Slot[] | undefined;
     if (interpretation.kind === "question" || interpretation.kind === "answer") {
       reply = interpretation;
     } else if (interpretation.kind === "stats") {
@@ -765,67 +906,30 @@ export async function processInbox(repo: string, config: Config) {
       const reading = await readLibraryStats(range);
       reply = { kind: "answer", text: statsAnswer(reading, metric), stats: { range, metric } };
     } else if (interpretation.kind === "brief") {
-      if (!["board", "operator"].includes(m.actor)) throw Error("An owner must change this brief");
-      const { action, settings: proposed } = interpretation;
-      const existing = selectedBrief?.brief;
-      if (action !== "save" && !existing) {
-        reply = {
-          kind: "question",
-          text: "Which brief should I change? Open its details first.",
-          choices: [],
-        };
-      } else {
-        const commandId = libraryItemId("brief-command", m.id);
-        const command = action === "save" || action === "edit" ? "save" : action;
-        const id = action === "save" ? commandId : existing!.id;
-        const revision = action === "save" ? 0 : existing!.revision;
-        const prior = action === "edit" ? existing?.settings : undefined;
-        const options = { ...proposed };
-        if (
-          options.acquisition === "automatic" &&
-          !/\b(?:automatically (?:get|download|request|acquire)|automatic (?:acquisition|requests?))\b/i
-            .test(m.input.text)
-        ) {
-          delete options.acquisition;
-        }
-        const input = command === "save"
-          ? {
-            id,
-            revision,
-            settings: {
-              ...prior,
-              ...options,
-              text: action === "edit" ? prior!.text : m.input.text,
-            },
-          }
-          : { id, revision, key: commandId };
-        await libraryCall(repo, config, { version: 1, op: "briefs." + command, input }, m.actor);
-        reply = {
-          kind: "answer",
-          text: {
-            save: "Brief saved.",
-            edit: "Brief updated.",
-            pause: "Brief paused.",
-            resume: "Brief resumed.",
-            run: "Research queued.",
-          }[action] + " Open Discovery briefs to see its latest run.",
-        };
+      const { action, settings } = interpretation;
+      reply = { kind: "answer", text: "Open the brief to review and authorize any changes." };
+      if (action === "save") {
+        slots = [{
+          kind: "brief",
+          settings: BriefSettings.parse({
+            region: config.interests.region,
+            timezone: m.input.timezone,
+            ...settings,
+            text: m.input.text,
+            acquisition: "suggestions",
+          }),
+        }];
+      } else if (selectedBrief) {
+        slots = [{ kind: "brief-control", id: selectedBrief.brief.id, action }];
       }
     } else if (interpretation.kind === "manage") {
-      await preview("Checking the selected title");
-      try {
-        reply = await manageSelected(
-          m,
-          subject?.collection,
-          interpretation,
-          (frame, principal) => libraryCall(repo, config, frame, principal),
-        );
-      } catch {
-        reply = {
-          kind: "answer",
-          text:
-            "I couldn't verify that change. Open the title's file record to check its current state.",
-        };
+      reply = { kind: "answer", text: "Open the selected title to review this change." };
+      if (subject?.collection) {
+        slots = [{
+          kind: "manage",
+          subject: subject.collection.key,
+          action: interpretation.action,
+        }];
       }
     } else if (interpretation.kind === "find") {
       await preview("Checking the library");
@@ -833,16 +937,20 @@ export async function processInbox(repo: string, config: Config) {
         version: 1,
         op: "library.find",
         input: { text: interpretation.title },
-      }, actor) as { title: string; deliveredAt: string | null; archivedAt: string | null }[];
+      }, actor) as { title: string; possession: string }[];
       reply = {
         kind: "answer",
         text: matches.slice(0, 10).map((r) =>
-          r.title + " · " + (r.archivedAt ? "Archived" : r.deliveredAt ? "Delivered" : "In catalog")
+          r.title + " · " + (r.possession === "verified"
+            ? "Verified at last check"
+            : r.possession === "none"
+            ? "In catalog"
+            : r.possession)
         ).join("\n").slice(0, 2000) || "No matching library title.",
       };
     } else {
       await preview("Looking up the title");
-      const { candidates, resolutionId } = await resolveTitle(repo, {
+      const { candidates, resolutionId } = await resolveTitle(repo, config, {
         query: interpretation.title,
         mediaKind: interpretation.mediaKind,
         year: interpretation.year,
@@ -856,27 +964,24 @@ export async function processInbox(repo: string, config: Config) {
         defer: false,
       });
       if (candidates.length !== 1) {
-        const labels = candidates.map((c) =>
-          (c.title + " (" + (c.year ?? "year unknown") + ")").slice(0, 180)
-        );
-        const options = candidates.map((c, i) => ({
-          label: labels.filter((l) => l === labels[i]).length > 1
-            ? labels[i] + " · choice " + (i + 1)
-            : labels[i],
-          proposal: proposal(c),
-        }));
-        reply = {
-          kind: "question",
-          text: candidates.length
-            ? "Which title did you mean?"
-            : "Which title and year should I look for?",
-          choices: options.map((o) => o.label),
-          options,
-        };
+        slots = [{
+          kind: "title",
+          title: interpretation.title,
+          year: interpretation.year,
+          mediaKind: interpretation.mediaKind,
+          selection: interpretation.selection,
+        }];
+        reply = { kind: "question", text: "Choose a title and scope.", choices: [] };
       } else reply = { kind: "request", proposal: proposal(media) };
     }
     return publicMessage(
-      (await write(repo, "replyMessage", { actor, id: m.id, token: m.claim!.token, reply }))!,
+      (await write(repo, "replyMessage", {
+        actor,
+        id: m.id,
+        token: m.claim!.token,
+        reply,
+        slots,
+      }))!,
     );
   } catch (error) {
     await write(repo, "delayMessage", { id: m.id, token: m.claim!.token });
@@ -887,7 +992,7 @@ export async function processInbox(repo: string, config: Config) {
   }
 }
 
-export async function readFrame(input: ReadableStream<Uint8Array>) {
+export async function readFrame(input: ReadableStream<Uint8Array>, allowIdleClose = false) {
   const reader = input.getReader();
   const data = new Uint8Array(32768);
   let n = 0;
@@ -902,5 +1007,84 @@ export async function readFrame(input: ReadableStream<Uint8Array>) {
   } finally {
     reader.releaseLock();
   }
+  if (!n && allowIdleClose) return undefined;
   return JSON.parse(new TextDecoder().decode(data.subarray(0, n)));
+}
+
+/** Only the private socket accepts this envelope. Never add it to the public v1 operations. */
+export async function boardSocketCall(repo: string, config: Config, raw: unknown) {
+  if (z.strictObject({ installationPolicy: z.literal(1) }).safeParse(raw).success) {
+    return await installationPolicy(repo, config, true).catch(() =>
+      problem("unavailable", "operations")
+    );
+  }
+  return await boardCall(repo, config, raw);
+}
+
+/** Board socket errors contain only public categories and current, safe review references. */
+export async function boardCall(repo: string, config: Config, raw: unknown) {
+  try {
+    return await libraryCall(repo, config, raw, "board");
+  } catch (error) {
+    const frame = Request.safeParse(raw);
+    const { op, input } = frame.data ?? { op: "", input: {} as Record<string, unknown> };
+    const reason = error instanceof Error ? error.message : "";
+    const review = op.startsWith("briefs.")
+      ? "discover"
+      : op.startsWith("messages.")
+      ? "ask"
+      : op.startsWith("copies.") || op.startsWith("titles.") || op.startsWith("follows.") ||
+          op === "library.rename"
+      ? "library"
+      : "operations";
+    if (!permittedOperations("board").includes(op)) return problem("unauthorized", review);
+    if (error instanceof z.ZodError) return problem("invalid", review);
+    if (
+      /changed|conflict|already (?:used|reserved|answered|belongs)|revision|stale|selection|approval differs|matching request was accepted|preview missing or expired|unknown (?:brief|catalog|verified)|refresh before|no missing copies|different (?:evidence|request)/i
+        .test(reason)
+    ) {
+      let evidence;
+      try {
+        if (op === "messages.decide") {
+          const m = await message(repo, MessageId.parse(input.id));
+          const part = m.plan?.[z.number().int().parse(input.slot)];
+          evidence = {
+            id: m.id,
+            revision: part?.revision,
+            state: part?.result ?? (part?.command ? "reserved" : "unanswered"),
+          };
+        } else if (review === "discover" && input.id) {
+          const id = z.uuid().parse(input.id);
+          const b = Brief.parse(
+            (await query(
+              repo,
+              'modelName == "requests" && name == ' + JSON.stringify("brief-" + id),
+            ))[0],
+          );
+          evidence = { id, revision: String(b.revision), state: b.paused ? "paused" : "active" };
+        } else if (op === "titles.request" && input.resolutionId) {
+          evidence = { id: z.uuid().parse(input.resolutionId), state: "resolve-again" };
+        } else if (op === "follows.stop" || op === "follows.finale") {
+          const id = RequestId.parse(input.id);
+          const r = (await requestStatus(repo, config, id)).requests[0];
+          if (r) evidence = { id, revision: r.revision, state: r.status };
+        } else if (input.subject) {
+          const subject = CopySelection.shape.subject.parse(input.subject);
+          const source = await catalog(repo);
+          const row = source.rows.find((r) => "key" in r && r.key === subject);
+          if (row) evidence = { id: subject, state: String(row.state) };
+        }
+      } catch { /* The recovery route is useful even while the latest read is unavailable. */ }
+      return LibraryProblem.parse({ ...problem("conflict", review), evidence });
+    }
+    if (/busy|maintenance|admissions|inhibit|storage|mount|operator gate/i.test(reason)) {
+      return problem("blocked", "automation");
+    }
+    if (
+      /choose once|require|unsupported|not support|choose a current|verify the evidence/i.test(
+        reason,
+      )
+    ) return problem("invalid", review);
+    return problem("unavailable", review);
+  }
 }

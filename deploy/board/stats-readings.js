@@ -1,7 +1,7 @@
 // A range owns its history. Holdings and the running queue use the newest snapshot across ranges.
 export function statsReadings(load, notify, now = Date.now) {
   const cache = new Map();
-  let range, shown, latest, pending, timer, failed = false, revision = 0;
+  let range, page = 1, shown, latest, pending, timer, failed = false, revision = 0;
   const interval = (reading) => reading.active?.length ? 5000 : 15000;
 
   async function refresh() {
@@ -10,10 +10,10 @@ export function statsReadings(load, notify, now = Date.now) {
     const key = range, version = revision, controller = new AbortController();
     pending = controller;
     try {
-      const reading = await load(key, controller.signal);
+      const reading = await load(key, controller.signal, page);
       if (pending !== controller) return;
       if (reading.range !== key) throw Error("Unexpected statistics range");
-      cache.set(key, { reading, version, expires: now() + interval(reading) });
+      cache.set(key, { reading, version, page, expires: now() + interval(reading) });
       shown = reading;
       if (!latest || reading.end >= latest.end) latest = reading;
       failed = false;
@@ -39,15 +39,17 @@ export function statsReadings(load, notify, now = Date.now) {
     get failed() {
       return failed;
     },
-    select(next) {
-      if (next === range) return;
+    select(next, deliveryPage = 1) {
+      if (next === range && page === deliveryPage) return;
+      page = deliveryPage;
       clearTimeout(timer);
       pending?.abort();
       pending = undefined;
       range = next;
       failed = false;
       if (!range) return;
-      const entry = cache.get(range);
+      const cached = cache.get(range);
+      const entry = cached?.page === page ? cached : null;
       if (entry) shown = entry.reading;
       if (entry && entry.version === revision && entry.expires > now()) {
         timer = setTimeout(refresh, entry.expires - now());

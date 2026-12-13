@@ -1,3 +1,4 @@
+import { verifiedDelivery } from "./requests.ts";
 import { createHash } from "node:crypto";
 import { z } from "npm:zod@4.5.1";
 import { MovieIdentityFields } from "./catalog_identity.ts";
@@ -7,11 +8,24 @@ export const PublicLink = z.url().refine((value) => {
   const url = new URL(value);
   return url.protocol === "https:" && !url.username && !url.password;
 }, "A public HTTPS source is required");
+// Legacy records can contain private hosts, credentials in queries or signed links.
+// Never fetch a citation. Only a dedicated provider adapter may authorize a network target.
+export function publicCitation(value?: string) {
+  if (!value || value.length > 4096 || !PublicLink.safeParse(value).success) return;
+  const url = new URL(value);
+  const host = url.hostname;
+  if (
+    url.port || !/^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]+$/.test(host) ||
+    /\.(?:local|internal|localhost|lan|home|arpa|onion)$/.test(host)
+  ) return;
+  return url.origin + url.pathname;
+}
 export const BriefSettings = z.strictObject({
   text: z.string().trim().min(1).max(4000),
   cadence: z.enum(["once", "friday"]).default("once"),
   timezone: z.string().max(100).refine((value) => {
     try {
+      if (!/^[A-Za-z][A-Za-z0-9_+./-]*$/.test(value)) return false;
       new Intl.DateTimeFormat("en", { timeZone: value });
       return true;
     } catch {
@@ -28,6 +42,8 @@ export const BriefSettings = z.strictObject({
   acquisition: z.enum(["suggestions", "automatic"]).default("suggestions"),
 });
 export const Brief = z.object({
+  actor: z.enum(["board", "operator"]).optional(),
+  command: z.uuid().optional(),
   id: z.uuid(),
   owner: z.literal("installation"),
   revision: z.number().int().positive(),
@@ -60,6 +76,7 @@ export const Pick = Sighting.extend({
   matched: z.array(z.string()),
 });
 export const BriefRun = z.object({
+  queuedBy: z.enum(["board", "operator", "schedule"]).optional(),
   id: z.string().regex(/^[a-f0-9]{64}$/),
   brief: Brief,
   occurrence: z.string().max(80),
@@ -93,6 +110,7 @@ export const BriefDecision = z.strictObject({
   revision: z.number().int().nonnegative().default(0),
 });
 export const Decision = z.object({
+  actor: z.enum(["board", "operator", "automation"]).optional(),
   brief: Brief.shape.id,
   run: BriefRun.shape.id,
   pick: Pick.shape.id,
@@ -100,6 +118,7 @@ export const Decision = z.object({
   decision: BriefDecision.shape.decision,
   changedAt: z.iso.datetime(),
   requestId: z.string().optional(),
+  shared: z.boolean().optional(),
   subject: z.string().optional(),
 });
 export const briefWriteOps = {
@@ -141,34 +160,91 @@ type Pick = z.infer<typeof Pick>;
 type Settings = z.infer<typeof BriefSettings>;
 type Holding = Record<string, unknown>;
 
+// Alias matches are conservative. A conflicting year or provider ID can
+// identify an existing claim, but can never authorize an acquisition.
+export function sameMovie(a: Pick | Sighting, b: Holding) {
+  return Boolean(
+    (a.imdbId && b.imdbId === a.imdbId) ||
+      (a.tmdbId && b.tmdbId === a.tmdbId) ||
+      (a.localId && b.localId === a.localId) ||
+      (b.year === a.year &&
+        [b.title, b.originalTitle].some((t) =>
+          typeof t === "string" && canonical(t) === canonical(a.title)
+        )),
+  );
+}
+export function contradicts(a: Pick | Sighting, b: Holding) {
+  return Boolean(
+    b.year && a.year !== b.year ||
+      (a.tmdbId && b.tmdbId && a.tmdbId !== b.tmdbId) ||
+      (a.imdbId && b.imdbId && a.imdbId !== b.imdbId) ||
+      (a.localId && b.localId && a.localId !== b.localId),
+  );
+}
+function movieKeys(s: Sighting) {
+  return [
+    pickIdentity(s),
+    ...s.imdbId ? ["imdb:" + s.imdbId] : [],
+    ...s.tmdbId ? ["tmdb:" + s.tmdbId] : [],
+    ...s.localId ? ["local:" + s.localId] : [],
+  ];
+}
+
 export function rank(
   sightings: Sighting[],
   holdings: Holding[],
   settings: Settings,
   day: string,
+  previous: Pick[] = [],
 ): Pick[] {
+  // Merge a connected set of aliases before scoring. Conflicting IDs remain in
+  // the same group so that no representation can bypass the identity check.
   const groups = new Map<string, Sighting[]>();
+  const aliases = new Map<string, string>();
+  // Reuse the first published ID in this brief. Import no old claims or dates.
+  // If current evidence joins previously distinct IDs, keep it for review only.
+  const published = new Map<string, Pick>();
+  for (const old of previous) {
+    for (const key of movieKeys(old)) if (!published.has(key)) published.set(key, old);
+  }
   for (const sighting of sightings) {
-    const id = pickIdentity(sighting);
-    const group = groups.get(id) ?? [];
+    const keys = movieKeys(sighting);
+    const priorIds = keys.flatMap((key) => published.get(key)?.id ?? []);
+    keys.push(...priorIds);
+    const id = priorIds[0] ?? pickIdentity(sighting);
+    const prior = new Set(keys.map((k) => aliases.get(k)).filter((v): v is string => !!v));
+    const first = prior.values().next().value ?? id;
+    const group = groups.get(first) ?? [];
+    for (const other of prior) {
+      if (other !== first) {
+        group.push(...groups.get(other) ?? []);
+        groups.delete(other);
+        for (const [k, v] of aliases) if (v === other) aliases.set(k, first);
+      }
+    }
     group.push(sighting);
-    groups.set(id, group);
+    groups.set(first, group);
+    for (const k of keys) aliases.set(k, first);
   }
   return [...groups.entries()].map(([id, sources]) => {
-    const s = sources[0];
+    const s = {
+      ...sources[0],
+      imdbId: sources.find((r) => r.imdbId)?.imdbId,
+      tmdbId: sources.find((r) => r.tmdbId)?.tmdbId,
+    };
     const verified = (claim: Sighting["evidence"][number]["claims"][number]) =>
       sources.filter((row) => row.evidence.some((source) => source.claims.includes(claim)));
-    const matches = holdings.filter((row) =>
-      (s.imdbId && row.imdbId === s.imdbId) || (s.tmdbId && row.tmdbId === s.tmdbId) ||
-      (row.year === s.year && canonical(String(row.title)) === canonical(s.title))
-    );
+    const matches = holdings.filter((row) => sources.some((r) => sameMovie(r, row)));
     const row = matches.length === 1 ? matches[0] : undefined;
-    const conflict = matches.length > 1 ||
-      (row?.imdbId && s.imdbId && row.imdbId !== s.imdbId) ||
-      (row?.tmdbId && s.tmdbId && row.tmdbId !== s.tmdbId) ||
-      new Set(sources.map((item) => item.imdbId).filter(Boolean)).size > 1 ||
-      new Set(sources.map((item) => item.tmdbId).filter(Boolean)).size > 1;
-    const local = Boolean(!conflict && row?.transferredAt && !row.archivedAt);
+    const prior = new Set(
+      sources.flatMap((r) => movieKeys(r).flatMap((k) => published.get(k) ?? [])),
+    );
+    const conflict = matches.length > 1 || new Set([...prior].map((p) => p.id)).size > 1 ||
+      [...sources, ...prior, ...matches].some((item) => contradicts(s, item));
+    const local = Boolean(
+      !conflict && row && verifiedDelivery(row) && !row.wrongDeliveryHash && !row.archivedAt &&
+        !row.missingAt,
+    );
     const language = [...new Set(verified("language").map((r) => r.language).filter(Boolean))];
     const runtime = [...new Set(verified("runtime").map((r) => r.minutes).filter(Boolean))];
     const genres = [...new Set(verified("genre").flatMap((r) => r.genres.map(canonical)))];
@@ -177,6 +253,11 @@ export function rank(
     );
     const unknowns: string[] = [], matched: string[] = [];
     if (conflict || !verified("identity").length) unknowns.push("Confirm the film identity");
+    if (genres.length > 12 || sources.flatMap((item) => item.evidence).length > 16) {
+      unknowns.push(
+        "More evidence than one pick can display. Check the sources before requesting.",
+      );
+    }
     if (settings.language) {
       if (language.length === 1 && canonical(language[0]!) === canonical(settings.language)) {
         matched.push(language[0]!);
@@ -196,6 +277,17 @@ export function rank(
         unknowns.push(`Check exclusion for ${genre}`);
       }
     }
+    if (row?.transferredAt && !local && !row.archivedAt && !row.missingAt) {
+      unknowns.push("Check the previous delivery evidence before requesting.");
+    }
+    if (row?.missingAt) {
+      unknowns.push(
+        "The previous file is unavailable. Review its receipt before requesting a copy.",
+      );
+    }
+    if (row?.archivedAt) {
+      unknowns.push("Previously removed. Request a new copy explicitly from the title.");
+    }
     if (local) matched.push("Verified file");
     else if (release) matched.push(`${release.region} home release · ${release.date}`);
     else unknowns.push(`${settings.region} home release requires dated evidence`);
@@ -213,7 +305,7 @@ export function rank(
       local,
       eligible: !unknowns.length,
       release,
-      genres,
+      genres: genres.slice(0, 12),
       language: language.length === 1 ? language[0] : undefined,
       minutes: runtime.length === 1 ? runtime[0] : undefined,
       evidence: sources.flatMap((r) => r.evidence).slice(0, 16),
@@ -224,4 +316,61 @@ export function rank(
     Number(b.eligible) - Number(a.eligible) || Number(b.local) - Number(a.local) ||
     b.matched.length - a.matched.length || a.title.localeCompare(b.title) || a.year - b.year
   ).slice(0, 48);
+}
+
+// Convert a Friday wall-clock time without assuming an offset or adding seven UTC days.
+export function nextFriday(
+  settings: { cadence: Settings["cadence"]; timezone: string },
+  now: Date,
+  completed?: string,
+) {
+  if (settings.cadence !== "friday") return null;
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: settings.timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  const wall = (at: number) => {
+    const t = Object.fromEntries(fmt.formatToParts(at).map((p) => [p.type, Number(p.value)]));
+    return Date.UTC(t.year, t.month - 1, t.day, t.hour, t.minute);
+  };
+  const local = new Date(wall(+now));
+  const day = new Date(
+    Date.UTC(
+      local.getUTCFullYear(),
+      local.getUTCMonth(),
+      local.getUTCDate() + (5 - local.getUTCDay() + 7) % 7,
+      10,
+    ),
+  );
+  if (completed === "friday-" + day.toISOString().slice(0, 10)) {
+    day.setUTCDate(day.getUTCDate() + 7);
+  }
+  let utc = +day;
+  for (let i = 0; i < 3; i++) utc += +day - wall(utc);
+  if (wall(utc) !== +day) throw Error("Unable to resolve local Friday");
+  return new Date(utc).toISOString();
+}
+export function previewBrief(raw: unknown, now = new Date(), completed?: string) {
+  const settings = BriefSettings.parse(raw);
+  const text = settings.text.toLowerCase();
+  const friday = /\b(?:every\s+friday|fridays|weekly\s+(?:on\s+)?friday)\b/.test(text);
+  const badTime = [
+    ...text.matchAll(/\b(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\b|\b(\d{1,2}):(\d{2})\b/g),
+  ].some((m) => Number(m[1] ?? m[4]) !== 10 || Number(m[2] ?? m[5] ?? 0) !== 0 || m[3] === "p");
+  const unsupportedHour = [...text.matchAll(/\b(?:fridays?|every\s+week)\s+at\s+(\d{1,2})\b/g)]
+    .some((m) => Number(m[1]) !== 10);
+  const warning = unsupportedHour || badTime ||
+      /\b(?:at\s+(?:noon|midnight)|friday\s+(?:evenings?|nights?|afternoons?)|(?:every|each)\s+(?:\d+|two|three)\s+(?:days?|weeks?)|biweekly)\b/
+        .test(text) ||
+      /\b(daily|hourly|nightly|fortnightly|monthly|weekdays?|weekends?|every\s+(?:other|day|week|month|night|hour)|(?:mondays?|tuesdays?|wednesdays?|thursdays?|saturdays?|sundays?)\b)/
+        .test(text) ||
+      (/\bweekly\b/.test(text) && !friday) || (settings.cadence !== "friday" && friday)
+    ? "Choose once or Friday at 10 am and remove the conflicting schedule from the instruction."
+    : null;
+  return { version: 1 as const, settings, next: nextFriday(settings, now, completed), warning };
 }

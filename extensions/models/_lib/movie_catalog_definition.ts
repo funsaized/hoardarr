@@ -1,3 +1,4 @@
+import { confirmedMissing, RestoreMissing } from "./copy_inspection.ts";
 import { cooledHashes } from "./metadata_retry.ts";
 import { SwitchCandidate } from "./switch_release.ts";
 import { ReleaseEvidence } from "./release_feed.ts";
@@ -11,9 +12,10 @@ import {
   type Policy,
   PolicySchema,
   rankEligible,
+  releaseHold,
 } from "./policy.ts";
 
-const MODEL_VERSION = "2026.12.09.2";
+const MODEL_VERSION = "2026.12.12.1";
 const SPEC_MOVIE = "movie";
 const SPEC_PLAN = "plan";
 const PLAN_INSTANCE = "plan-current";
@@ -327,7 +329,7 @@ function summarizeNoMatch(
 function isSelectable(movie: Movie, policy: Policy = moviePolicy): boolean {
   if (movie.status === "wanted") return true;
   if (
-    movie.status === "failed" && movie.error !== MOVIE_REPLACEMENT_PENDING &&
+    movie.status === "failed" && !releaseHold("movie", movie.infoHash, movie.error) &&
     movie.attempts < policy.maxAttempts
   ) {
     return true;
@@ -1004,8 +1006,16 @@ export const definition = {
     description: "Preserve release history when parking empty metadata transfers",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }, {
-    toVersion: MODEL_VERSION,
+    toVersion: "2026.12.09.2",
     description: "Preserve archived deliveries on explicit copy requests",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: "2026.12.11.1",
+    description: "Retain history and allow an exact confirmed missing-copy request",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: MODEL_VERSION,
+    description: "Preserve movie identities and the complete delivery history",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: z.object({
@@ -1027,6 +1037,24 @@ export const definition = {
     },
   },
   methods: {
+    reacquireMissing: {
+      description: "Reopen only an owner-requested, confirmed absent local delivery.",
+      arguments: RestoreMissing,
+      execute: async (
+        args: z.infer<typeof RestoreMissing>,
+        context: Context & Parameters<typeof confirmedMissing>[0],
+      ) => {
+        const row = await confirmedMissing(context, args, "m-", (id) => loadMovie(context, id));
+        if (!row) return { dataHandles: [] };
+        const next = requeueArchived(row, new Date().toISOString());
+        const history = next.previousDeliveries!;
+        history[history.length - 1] = {
+          ...history[history.length - 1],
+          missingAt: new Date().toISOString(),
+        };
+        return { dataHandles: [await writeMovie(context, next)] };
+      },
+    },
     restoreCopies: {
       description:
         "Return exact archived deliveries to acquisition while preserving verified history.",

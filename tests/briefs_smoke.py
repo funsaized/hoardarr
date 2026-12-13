@@ -36,8 +36,17 @@ def exercise(repo):
     run("workflow", "validate", "hoardarr-briefs")
     run("workflow", "run", "hoardarr-briefs")
     reading = call(repo, "briefs.get", id=id)
-    result = reading["runs"][0]
-    assert result["state"] == "complete"
+    # On Friday after 10 am, dueBrief may enqueue today's scheduled occurrence
+    # behind this manual run. Check the requested occurrence, not the newest row.
+    manual = [r for r in reading["runs"] if r["occurrence"] == "manual-" + key]
+    assert len(manual) == 1 and manual[0]["state"] == "complete", reading["runs"]
+    result = manual[0]
+    scheduled = [r for r in reading["runs"] if r["occurrence"].startswith("friday-")]
+    if scheduled:
+        assert len(scheduled) == 1 and scheduled[0]["id"] != result["id"]
+        run("workflow", "run", "hoardarr-briefs")
+        reading = call(repo, "briefs.get", id=id)
+        assert len(reading["runs"]) == 2 and all(r["state"] == "complete" for r in reading["runs"])
     local = next(p for p in result["picks"] if p["title"] == "Hoardarr Demo")
     new = next(p for p in result["picks"] if p["year"] == 2025)
     older = next(p for p in result["picks"] if p["year"] == 2008)

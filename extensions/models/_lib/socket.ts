@@ -36,6 +36,16 @@ export async function readObservation(path: string, signal: AbortSignal): Promis
 
 export async function socketCall(path: string, value: unknown, timeout = 120000) {
   const socket = await Deno.connect({ transport: "unix", path });
+  return await sendFrame(socket, value, timeout);
+}
+
+/** Send exactly one frame. A connection opened early can already be waiting on its first byte. */
+export async function sendFrame(
+  socket: Deno.UnixConn,
+  value: unknown,
+  timeout = 120000,
+  first?: Promise<Uint8Array | undefined>,
+) {
   const cancel = setTimeout(() => {
     try {
       socket.close();
@@ -47,6 +57,12 @@ export async function socketCall(path: string, value: unknown, timeout = 120000)
     await socket.closeWrite();
     const buffer = new Uint8Array(1024 * 1024);
     let used = 0;
+    if (first) {
+      const chunk = await first;
+      if (!chunk) throw Error("Library connection closed");
+      buffer.set(chunk);
+      used = chunk.byteLength;
+    }
     while (used < buffer.length) {
       const count = await socket.read(buffer.subarray(used));
       if (count === null) break;

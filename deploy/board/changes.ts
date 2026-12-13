@@ -1,3 +1,4 @@
+import { mark } from "../../src/owner_trace.ts";
 // Notifications carry no library data. Every client reads an authorized fresh snapshot on reconnect.
 export function boardChanges() {
   const clients = new Set<ReadableStreamDefaultController<Uint8Array>>();
@@ -9,8 +10,9 @@ export function boardChanges() {
         JSON.stringify({ kind, revision: boot + ":" + revision }) + "\n\n",
     );
   }
-  function publish(kind: "catalog" | "live" | "briefs" | "arrivals") {
+  function publish(kind: "catalog" | "live" | "briefs" | "arrivals" | "messages") {
     revision++;
+    mark("notice", { generation: revision, clients: clients.size });
     const event = frame(kind);
     for (const client of clients) {
       try {
@@ -26,6 +28,9 @@ export function boardChanges() {
   }
   return {
     publish,
+    get revision() {
+      return boot + ":" + revision;
+    },
     get watching() {
       return clients.size > 0;
     },

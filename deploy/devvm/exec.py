@@ -55,6 +55,11 @@ env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(home), "USER": identi
        "SWAMP_DATASTORE_DURABLE": "1",
        "SWAMP_CONTROL_PLANE_DIR": str(root / "instance/control-plane"),
        "NO_PROXY": "127.0.0.1,localhost,::1", "no_proxy": "127.0.0.1,localhost,::1"}
+if os.environ.get("HOARDARR_OWNER_TRACE") == "1":
+    env["HOARDARR_OWNER_TRACE"] = "1"
+if sys.argv[1:8] == ["/usr/local/bin/deno", "run", "--cached-only", "--allow-all",
+                    "/opt/hoardarr/cli/main.ts", "library", "board-call"]:
+    env["HOARDARR_SWAMP_STANDBY"] = "1"
 credentials = root / "secrets/swamp.json"
 if credentials.exists():
     info = credentials.lstat()

@@ -38,6 +38,25 @@ export const ReleaseEvidence = z.object({
   week: z.iso.date(),
   observedAt: z.iso.datetime(),
 });
+/** Same regional accounting for the scheduler and its owner-facing explanation. */
+export function weeklyAdmission(
+  region: string,
+  limit: number,
+  now: Date,
+  digital: { region?: unknown; discoveredAt?: unknown }[],
+  evidence: unknown[],
+) {
+  const week = weekStart(now);
+  const discovered =
+    digital.filter((r) => r.region === region && String(r.discoveredAt).slice(0, 10) >= week)
+      .length;
+  const feeds = evidence.filter((value) => {
+    const result = ReleaseEvidence.safeParse(value);
+    return result.success && result.data.region === region && result.data.week === week;
+  }).length;
+  return { week, discovered, feeds, remaining: Math.max(0, limit - discovered - feeds) };
+}
+
 export async function ingestReleaseFeeds(
   ctx: Runtime,
   feeds: string[],
@@ -50,13 +69,14 @@ export async function ingestReleaseFeeds(
   const { start, end } = homeReleaseWindow(now);
   const week = weekStart(now);
   const rows = (await ctx.readModelData(movies, "movie")).map((r) => r.attributes);
-  const knownThisWeek = (await ctx.readModelData(discovery, "digitalReleaseMovie")).filter((r) =>
-    r.attributes.region === region && String(r.attributes.discoveredAt).slice(0, 10) >= week
+  const { remaining: allowance } = weeklyAdmission(
+    region,
+    limit,
+    now,
+    (await ctx.readModelData(discovery, "digitalReleaseMovie")).map((r) => r.attributes),
+    rows.map((r) => r.releaseEvidence),
   );
-  let remaining = limit - knownThisWeek.length - rows.filter((r) => {
-    const evidence = ReleaseEvidence.safeParse(r.releaseEvidence);
-    return evidence.success && evidence.data.week === week && evidence.data.region === region;
-  }).length;
+  let remaining = allowance;
   for (const feed of new Set(feeds)) {
     for (const record of await ctx.readModelData(feed, "releaseSuggestion")) {
       ctx.signal.throwIfAborted();

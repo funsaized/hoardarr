@@ -10,6 +10,7 @@ import {
   seriesCatalogId,
 } from "./catalog_identity.ts";
 import { invoke, type Runtime } from "./runtime.ts";
+import { canResumeTransfer, releaseHold, supersedesSearch } from "./policy.ts";
 
 export const Resolution = z.object({
   action: z.enum(["exclude", "link", "retry", "resume", "reseed", "recheck"]),
@@ -27,6 +28,8 @@ type Context = Runtime & {
     movies: string;
     downloadProvider: string;
     expectedInterface?: string;
+    maxMovieAttempts?: number;
+    maxEpisodeAttempts?: number;
   };
 };
 export const OperatorDecision = z.object({
@@ -40,6 +43,60 @@ export const OperatorDecision = z.object({
 export function decisionName(review: string, id: number) {
   return "decision-" + review + "-" + id;
 }
+/** Read both sets of claims while the coordinator excludes other media writers. */
+async function currentItem(ctx: Context, target: string, kind: "movie" | "episode") {
+  const catalog = (k: "movie" | "episode") =>
+    ctx.readModelData(k === "movie" ? ctx.globalArgs.movies : ctx.globalArgs.episodes, k);
+  const rows = await catalog(kind);
+  const id = Number(target.slice(2));
+  const matches = rows.filter(({ attributes: r }) =>
+    (kind === "movie" ? movieCatalogId(r) : episodeCatalogId(r)) === id
+  );
+  const rec = matches[0]?.attributes;
+  if (matches.length !== 1 || !rec || rec.archivedAt) throw Error("Catalog item changed");
+  if (rec.wrongDeliveryHash || releaseHold(kind, rec.infoHash, rec.error)) {
+    throw Error("Release rejection is pending");
+  }
+  const hash = typeof rec.infoHash === "string" ? rec.infoHash.toLowerCase() : "";
+  const claimed = (value: unknown) =>
+    !!hash && typeof value === "string" && value.toLowerCase() === hash;
+  if (hash) {
+    const other = await catalog(kind === "movie" ? "episode" : "movie");
+    if (
+      [...rows, ...other].some(({ attributes: r }) =>
+        r !== rec && !r.archivedAt && claimed(r.infoHash)
+      )
+    ) throw Error("Another catalog item claims this release");
+  }
+  for (const { attributes: attempt } of await ctx.readModelData("pipeline", "releaseSwitch")) {
+    if (attempt.phase === "committed" || attempt.phase === "cancelled") continue;
+    if (
+      attempt.key === target || claimed(attempt.oldHash) ||
+      claimed((attempt.candidate as Row)?.infoHash)
+    ) {
+      throw Error("A release switch is still pending");
+    }
+  }
+  return rec;
+}
+
+async function sampleTransfer(ctx: Context, hash: string, seed: boolean) {
+  const sample = (await invoke(ctx, "torlink", "sampleTransfers")).find((r) =>
+    r.name === "telemetry-current"
+  )?.attributes;
+  const net = sample?.network as Row | undefined;
+  const at = Date.parse(String(sample?.capturedAt)), age = Date.now() - at;
+  const transfers = sample?.[seed ? "seeds" : "torrents"] as Row[] | undefined;
+  const matches = transfers?.filter((r) => String(r.infoHash ?? r.id).toLowerCase() === hash);
+  if (
+    !sample || sample.recoveryBlock || !z.uuid().safeParse(sample.telemetrySession).success ||
+    net?.online !== true || !net.address || net.interface !== ctx.globalArgs.expectedInterface ||
+    !Number.isFinite(age) || age < 0 ||
+    age > 15000 ||
+    matches?.length !== 1 || matches[0].recovery
+  ) throw Error("Transfer or protected connection changed");
+  return { at, session: sample.telemetrySession, status: matches[0].status };
+}
 export async function resolveAttention(
   input: Input,
   ctx: Context,
@@ -47,8 +104,12 @@ export async function resolveAttention(
 ) {
   const command = Resolution.parse(input);
   const { action, target, revision, candidate, match } = command;
-  if ((action === "exclude" || action === "link") && !target.startsWith("review-tracked-")) {
-    throw Error("Exclude and link require a tracked TV episode review");
+  const reviewing = action === "exclude" || action === "link";
+  if (
+    reviewing !== target.startsWith("review-tracked-") || reviewing !== (candidate != null) ||
+    (action === "link") !== (match != null)
+  ) {
+    throw Error("Resolution arguments do not match the requested action");
   }
   const owner = crypto.randomUUID();
   await invoke(ctx, "coordinator", "acquire", { owner, operation: "Resolve dashboard attention" });
@@ -82,10 +143,20 @@ export async function resolveAttention(
         !review.ids.includes(candidate) ||
         (action === "exclude" && episodeRevision(list.show.id, ep) !== revision)
       ) throw Error("Episode evidence changed. Refresh the review.");
+      // Another tab or the curator may have resolved this candidate after the
+      // review was rendered. An old exclusion cannot undo a confirmed link,
+      // and linking a still-excluded revision requires new evidence.
+      const episodes = (await ctx.readModelData(ctx.globalArgs.episodes, "episode")).map((r) =>
+        r.attributes
+      );
+      if (
+        episodes.some((r) => r.tvmazeEpisodeId === candidate) ||
+        action === "link" && old?.action === "exclude" &&
+          old.revision === episodeRevision(list.show.id, ep)
+      ) {
+        throw Error("Episode decision changed. Refresh the review.");
+      }
       if (action === "link") {
-        const episodes = (await ctx.readModelData(ctx.globalArgs.episodes, "episode")).map((r) =>
-          r.attributes
-        );
         const sameSeries = (r: Row) =>
           r.tvmazeSeriesId === list.show.id ||
           Boolean(
@@ -129,13 +200,7 @@ export async function resolveAttention(
       }
     } else {
       const kind = target.startsWith("m-") ? "movie" : "episode", id = Number(target.slice(2));
-      const rec = (await ctx.readModelData(
-        kind === "movie" ? ctx.globalArgs.movies : ctx.globalArgs.episodes,
-        kind,
-      )).map((r) => r.attributes).find((r) =>
-        (kind === "movie" ? movieCatalogId(r) : episodeCatalogId(r)) === id
-      );
-      if (!rec || rec.archivedAt) throw Error("Catalog item changed");
+      const rec = await currentItem(ctx, target, kind);
       if (action === "retry") {
         const saved = (await ctx.readModelData("pipeline", "searchState")).find((r) =>
           r.name === "searchState-current"
@@ -143,8 +208,14 @@ export async function resolveAttention(
         const key = kind === "movie" ? target : String(id),
           attempts = saved?.attempts as Record<string, Row>;
         const a = attempts?.[key];
+        const limit = kind === "movie"
+          ? ctx.globalArgs.maxMovieAttempts
+          : ctx.globalArgs.maxEpisodeAttempts;
         if (
           !saved || !a || !["wanted", "failed"].includes(String(rec.status)) ||
+          supersedesSearch(kind, rec, revision) ||
+          rec.status === "failed" &&
+            !(limit && typeof rec.attempts === "number" && rec.attempts < limit) ||
           a.searchedAt !== revision ||
           !["provider-error", "authentication-error", "no-match", "no-releases"].includes(
             String(a.outcome),
@@ -157,7 +228,8 @@ export async function resolveAttention(
         });
       } else if (action === "recheck") {
         if (
-          !ctx.globalArgs.expectedInterface || rec.status !== "downloading" ||
+          !ctx.globalArgs.expectedInterface || ctx.globalArgs.downloadProvider !== "torlink" ||
+          rec.status !== "downloading" ||
           String(rec.infoHash).toLowerCase() !== revision
         ) throw Error("Transfer identity changed");
         await recheck(target);
@@ -166,16 +238,10 @@ export async function resolveAttention(
           !ctx.globalArgs.expectedInterface || ctx.globalArgs.downloadProvider !== "torlink" ||
           !/^([a-f0-9]{40})$/.test(revision) || String(rec.infoHash).toLowerCase() !== revision
         ) throw Error("Downloader identity changed");
-        const sample = (await invoke(ctx, "torlink", "sampleTransfers")).find((r) =>
-          r.name === "telemetry-current"
-        )?.attributes;
-        const net = sample?.network as Row | undefined;
-        const transfers = sample?.[action === "reseed" ? "seeds" : "torrents"] as Row[] | undefined;
-        const t = transfers?.find((r) => String(r.infoHash ?? r.id).toLowerCase() === revision);
-        if (
-          !net?.online || net.interface !== ctx.globalArgs.expectedInterface || !t ||
-          t.status !== "paused"
-        ) throw Error("Transfer or protected connection changed");
+        const seed = action === "reseed";
+        if (!canResumeTransfer(rec.status, seed)) throw Error("Transfer phase changed");
+        const before = await sampleTransfer(ctx, revision, seed);
+        if (before.status !== "paused") throw Error("Transfer state changed");
         external = true;
         await invoke(ctx, "download-provider", "invoke", {
           owner,
@@ -183,14 +249,10 @@ export async function resolveAttention(
           inputs: { ids: [revision], action: action === "reseed" ? "start-seed" : "resume" },
         });
         external = false;
-        const after = (await invoke(ctx, "torlink", "sampleTransfers")).find((r) =>
-          r.name === "telemetry-current"
-        )?.attributes;
-        const updated = (after?.[action === "reseed" ? "seeds" : "torrents"] as Row[] | undefined)
-          ?.find((r) => String(r.infoHash ?? r.id).toLowerCase() === revision);
+        const after = await sampleTransfer(ctx, revision, seed);
         if (
-          !updated ||
-          !["seeding", "queued", "downloading", "completed"].includes(String(updated.status))
+          after.at < before.at || after.session !== before.session ||
+          !["seeding", "queued", "downloading", "completed"].includes(String(after.status))
         ) throw Error("Downloader did not resume");
       }
     }

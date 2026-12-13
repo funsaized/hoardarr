@@ -1,18 +1,57 @@
-import { ArtworkRecord } from "../../extensions/models/_lib/artwork.ts";
+import { supplemental } from "./supplemental.ts";
+import { Policy } from "../../src/board_policy.ts";
+import { boardGuard } from "./guard.ts";
+import { catalogClient } from "./catalog-client.ts";
+import type { Start } from "./catalog-worker.ts";
+import { indexedReads } from "./catalog-library.ts";
+import {
+  correlated,
+  mark,
+  sampleLoop,
+  span,
+  traceEnvelope,
+  tracing,
+} from "../../src/owner_trace.ts";
+import { indexRemovals, removalPredicate, removalProjection } from "../../src/removal_reading.ts";
+import { queryPages } from "../../src/swamp.ts";
+import {
+  currentSelection,
+  endReason,
+  membershipRevision,
+  verifiedDelivery,
+} from "../../extensions/models/_lib/requests.ts";
+import { releaseHold, releaseHolds } from "../../extensions/models/_lib/policy.ts";
+import { dirname } from "node:path";
+import { syncDirectory } from "../../extensions/models/_lib/durable.ts";
+import { CommandResponse, parseCommand, Preview } from "./commands.ts";
+import {
+  LibraryProblem,
+  permittedOperations,
+  problem,
+  Request as Frame,
+} from "../../src/library_contract.ts";
+import {
+  artworkIndex,
+  Automation,
+  catalogIndex,
+  OwnerQuery,
+  ownerView,
+} from "../../src/owner_view.ts";
+import { artworkRevision } from "../../extensions/models/_lib/artwork.ts";
 import { artworkCache } from "./artwork-cache.ts";
-import { librarySocket } from "./library-socket.ts";
-import { briefReads, briefWriteOps } from "../../extensions/models/_lib/briefs.ts";
+import { boardTransport, librarySocket } from "./library-socket.ts";
+import { briefReads, briefWriteOps, digest } from "../../extensions/models/_lib/briefs.ts";
 import { boardChanges } from "./changes.ts";
 import { chatSocket, ChatStreams } from "../../src/chat_stream.ts";
-import { socketCall } from "../../extensions/models/_lib/socket.ts";
 import { journalStream } from "./journal.ts";
 import { itemFeed, overview, runFeed } from "./feed.ts";
-import { reviewRows, trackedIncidents } from "./reviews.ts";
-import { byteCount, libraryStats, TransferMeter, validRange } from "./stats.ts";
+import { episodeCoverage, type Projection, reviewRows, trackedIncidents } from "./reviews.ts";
+import { byteCount, libraryStats, measured, TransferMeter, validRange } from "./stats.ts";
 // The browser only sees these projections. Provider responses can include private locators.
-export const catalogPredicate =
-  '(modelName == "artwork" && specName == "artwork") || (modelName == "requests" && specName == "displayLabel") || (modelName == "requests" && specName == "request" && attributes.intent.selection.scope in ["follow","through-finale"] && (!("endedAt" in attributes) || attributes.endedAt == null)) || (modelName == "requests" && specName == "request" && attributes.intent.selection.scope == "movie" && attributes.targets != null && size(attributes.targets) == 1) || (modelName == "movie-catalog" && specName == "movie") || (modelName == "episode-catalog" && specName in ["episode", "showList"]) || (modelName == "pipeline" && specName in ["archive","operatorDecision","transferObservation", "catalogIdentity", "searchState", "releaseSwitch", "episodeReview", "identityReview"] && (!("resolved" in attributes) || !attributes.resolved)) || (modelName == "pipeline" && specName == "feedReview" && attributes.state in ["pending","deferred"]) || (modelName == "tracked-tv" && (specName in ["episodeList","seriesDecision"] || (specName == "refreshStatus" && attributes.state != "ready")))';
+export const catalogPredicate = removalPredicate + " || " +
+  '(modelName == "request-metadata" && specName == "requestTargets" && "observed" in attributes) || (modelName == "artwork" && specName == "artwork") || (modelName == "requests" && specName in ["request","displayLabel","artworkChoice","message","brief","briefDecision","briefRun","copyReading","arrivalMark","arrivalReading"]) || (modelName == "pipeline" && specName in ["deliveryReceipt","feedBudget"]) || (modelName == "movie-catalog" && specName == "movie") || (modelName == "episode-catalog" && specName in ["episode", "showList"]) || (modelName == "pipeline" && specName in ["archive","operatorDecision","transferObservation", "catalogIdentity", "searchState", "releaseSwitch", "episodeReview", "identityReview"] && (specName in ["episodeReview","identityReview"] || !("resolved" in attributes) || !attributes.resolved)) || (modelName == "pipeline" && specName == "feedReview" && attributes.state in ["pending","deferred"]) || (modelName == "tracked-tv" && (specName in ["episodeList","seriesDecision","backoff"] || (specName == "refreshStatus" && attributes.state != "ready")))';
 const catalogFields = [
+  "attempts",
   "catalogId",
   "localId",
   "tmdbEpisodeId",
@@ -33,29 +72,39 @@ const catalogFields = [
   "title",
   "status",
   "transferredAt",
+  "remotePath",
+  "sha256",
+  "wrongDeliveryHash",
   "bytes",
   "year",
   "airDate",
   "localCleanedAt",
   "replacementRequestedAt",
+  "yearCorrectedAt",
+  "copyRequestedAt",
 ];
-export const catalogProjection = 'specName == "artwork" ? {"imageRecord":attributes} : ' +
+export const catalogProjection = removalPredicate + ' ? {"facet":"removal","data":' +
+  removalProjection + "} : " + 'specName == "artwork" ? {"imageRecord":attributes} : ' +
+  'specName == "requestTargets" ? {"facet":"coverage","data":{"at":attributes.checkedAt,"episodes":attributes.observed}} : ' +
   'specName == "displayLabel" ? {"labelKey":attributes.subject, "label":attributes.name} : ' +
-  'specName == "request" && attributes.intent.selection.scope in ["follow","through-finale"] ? {"followId":attributes.id,"series":"tmdbId" in attributes.intent.media ? attributes.intent.media.tmdbId : attributes.intent.media.catalogId,"revision":attributes.expandedAt != null ? attributes.expandedAt : attributes.acceptedAt,"scope":attributes.intent.selection.scope,"season":"season" in attributes.intent.selection ? attributes.intent.selection.season : null} : ' +
-  'specName == "request" ? {"requestId": attributes.id, "movieId": "catalogId" in attributes.targets[0] ? attributes.targets[0].catalogId : attributes.targets[0].tmdbId} : ' +
+  'specName in ["request","brief","artworkChoice","message","briefDecision","copyReading","arrivalMark","arrivalReading","feedBudget"] ? {"facet":specName,"data":attributes} : ' +
+  'specName == "briefRun" ? {"facet":specName,"data":{"id":attributes.id,"briefId":attributes.brief.id,"createdAt":attributes.createdAt,"occurrence":attributes.occurrence,"state":attributes.state,"deadline":attributes.deadline,"picks":attributes.picks.map(p,{"id":p.id,"title":p.title,"year":p.year,"subject":"subject" in p ? p.subject : null})}} : ' +
+  'specName == "deliveryReceipt" ? {"facet":specName,"data":{"key":attributes.item,"at":attributes.receipt.verifiedAt}} : ' +
+  'specName in ["episodeReview","identityReview"] && "resolved" in attributes && attributes.resolved ? {"facet":"closed","data":{"id":name,"title":attributes.title,"observedAt":createdAt,"reason":attributes.reason,"details":"details" in attributes ? attributes.details : []}} : ' +
   'specName == "operatorDecision" ? {"operatorDecision": attributes} : ' +
   'specName == "seriesDecision" ? {"decisionKey": name, "revision": attributes.revision} : ' +
   'specName == "episodeList" ? {"trackedList": name, "observedAt": attributes.observedAt, "trackedTmdbId": "tmdbId" in attributes.tracked ? attributes.tracked.tmdbId : null, "sourceShow": {"id": attributes.show.id, "name": attributes.show.name, "premiered": attributes.show.premiered}, "episodes": attributes.episodes.map(e, {"id": e.id, "name": e.name, "season": e.season, "number": e.number, "type": e.type, "alternate": "alternate" in e ? e.alternate : [], "airstamp": "airstamp" in e ? e.airstamp : null, "airdate": "airdate" in e ? e.airdate : null})} : ' +
-  'specName == "releaseSwitch" ? {"switchKey": attributes.key, "phase": attributes.phase, "oldHash": attributes.oldHash, "newHash": attributes.candidate.infoHash, "rank": attributes.candidate.rank, "updatedAt": attributes.updatedAt} : ' +
+  'specName == "releaseSwitch" ? {"switchKey": attributes.key,"attemptId":attributes.attemptId, "phase": attributes.phase, "createdAt":attributes.createdAt,"bytes":attributes.bytes,"oldHash": attributes.oldHash, "newHash": attributes.candidate.infoHash, "rank": attributes.candidate.rank, "updatedAt": attributes.updatedAt} : ' +
   'specName == "archive" ? {"archiveKey": attributes.key, "removedAt": attributes.archivedAt, "files": attributes.entries.map(e, {"name":e.relativePath, "bytes":e.bytes})} : ' +
   'specName == "feedReview" ? {"reviewKey": name, "title": attributes.title, "reason": attributes.reason, "eligibleAt": "eligibleAt" in attributes ? attributes.eligibleAt : null} : ' +
+  'specName == "backoff" ? {"facet":"tvmazeBackoff","data":attributes.retryAt} : ' +
   'specName == "refreshStatus" ? {"reviewKey": name, "observedAt":createdAt, "title": attributes.title, "reason": attributes.state, "retryAt": attributes.retryAt, "choices": "choices" in attributes ? attributes.choices.map(c, {"id": c.id, "name": c.name, "premiered": c.premiered}) : []} : ' +
   'specName in ["episodeReview", "identityReview"] ? {"reviewKey": name, "title": attributes.title, "reason": attributes.reason, "details": "details" in attributes ? attributes.details : [], "provider": "provider" in attributes ? attributes.provider : "tmdb", "entityType": "entityType" in attributes ? attributes.entityType : null, "localIds": "localIds" in attributes ? attributes.localIds : null, "ids": "ids" in attributes ? attributes.ids : [attributes.tmdbId]} : ' +
   'specName == "searchState" ? {"searchAttempts": attributes.attempts, "issues": "issues" in attributes ? attributes.issues : {}, "sourceSuccess": "sourceSuccess" in attributes ? attributes.sourceSuccess : {}} : ' +
   'specName == "catalogIdentity" ? {"catalogKey": attributes.catalogKey, "localId": attributes.id} : ' +
   'specName == "transferObservation" ? {' +
-  '"observationKey": name, "hash": attributes.sample.hash, "decision": attributes.decision, "alternateSearch": "alternateSearch" in attributes && attributes.alternateSearch, "events": "events" in attributes ? attributes.events : [], ' +
-  '"observedAt": attributes.sample.observedAt, "idleMs": attributes.idleMs, ' +
+  '"observationKey": name, "hash": attributes.sample.hash, "session": "session" in attributes.sample ? attributes.sample.session : null, "decision": attributes.decision, "alternateSearch": "alternateSearch" in attributes && attributes.alternateSearch, "events": "events" in attributes ? attributes.events : [], ' +
+  '"observedAt": attributes.sample.observedAt,"active":attributes.sample.active,"networkReady":attributes.sample.networkReady,"bytes":"bytes" in attributes.sample ? attributes.sample.bytes : null, "idleMs": attributes.idleMs, ' +
   '"lastProgressAt": "lastProgressAt" in attributes ? attributes.lastProgressAt : null, ' +
   '"etaSeconds": "etaSeconds" in attributes ? attributes.etaSeconds : null, ' +
   '"metadataMs": "metadataMs" in attributes ? attributes.metadataMs : null, "byteRate": "byteRate" in attributes ? attributes.byteRate : null} : ' +
@@ -63,9 +112,11 @@ export const catalogProjection = 'specName == "artwork" ? {"imageRecord":attribu
   '{"tmdbId": show.tmdbId, "name": show.name})} : {' +
   catalogFields.map((field) => `"${field}": "${field}" in attributes ? attributes.${field} : null`)
     .concat(
-      '"previousDeliveries": "previousDeliveries" in attributes && attributes.previousDeliveries != null ? attributes.previousDeliveries.filter(d, "transferredAt" in d && d.transferredAt != null).map(d, {"at": d.transferredAt, "removedAt": "archivedAt" in d ? d.archivedAt : null, "bytes": "bytes" in d ? d.bytes : null}) : []',
+      '"previousDeliveries": "previousDeliveries" in attributes && attributes.previousDeliveries != null ? attributes.previousDeliveries.filter(d, "transferredAt" in d && d.transferredAt != null).map(d, {"at": d.transferredAt, "status":"status" in d ? d.status : null, "remotePath":"remotePath" in d ? d.remotePath : null, "sha256":"sha256" in d ? d.sha256 : null, "wrongDeliveryHash":"wrongDeliveryHash" in d ? d.wrongDeliveryHash : null, "missingAt":"missingAt" in d ? d.missingAt : null, "removedAt": "archivedAt" in d ? d.archivedAt : null, "bytes": "bytes" in d ? d.bytes : null}) : []',
       '"rejections": "rejectedReleases" in attributes && attributes.rejectedReleases != null ? attributes.rejectedReleases.map(d, {"at": d.rejectedAt, "hash": d.infoHash, "reason": "reason" in d ? d.reason : null}) : []',
       '"error": "error" in attributes && attributes.error != null && attributes.error != ""',
+      '"hold": "error" in attributes && attributes.error in ' + JSON.stringify(releaseHolds) +
+        " ? attributes.error : null",
       '"rankedCount": size("rankedReleases" in attributes ? attributes.rankedReleases : [])',
       '"noMatchReason": "noMatchReason" in attributes ? attributes.noMatchReason : null',
     ).join(", ") +
@@ -90,12 +141,17 @@ type Saved = {
   eta?: number;
   addedAt: number;
 };
+// Internal join key only. The owner projection strips it from all public readings.
+export const sessionKey = (value: unknown) =>
+  typeof value === "string" && value.length ? digest(["transfer-session", value]) : undefined;
 export function transfers(
   downloads: Transfer[],
   seeds: Transfer[],
   saved: Saved[],
   recoveryBlock?: string,
+  telemetrySession?: string,
 ) {
+  const session = sessionKey(telemetrySession);
   const disk = new Map(saved.map((row) => [row.id, row]));
   const rows = new Map<
     string,
@@ -103,6 +159,7 @@ export function transfers(
       id: string;
       title: string;
       state: string;
+      session?: string;
       recovery?: Transfer["recovery"];
       recoveryBlock?: string;
       progress?: number;
@@ -124,6 +181,7 @@ export function transfers(
     const matches = snapshot && snapshot.progress === row.progress;
     rows.set(row.id, {
       id: row.id,
+      session,
       title: row.name,
       state: row.recovery === "pending" ? "queued" : row.status,
       ...(row.recovery ? { recovery: row.recovery } : {}),
@@ -163,7 +221,7 @@ async function live(meter: TransferMeter) {
       );
     } catch { /* Live progress remains useful while optional byte counters are unavailable. */ }
   }
-  return transfers(downloads, seeds, saved, recoveryBlock);
+  return transfers(downloads, seeds, saved, recoveryBlock, telemetrySession);
 }
 function matchingObservation(
   row: Record<string, unknown>,
@@ -177,6 +235,10 @@ function matchingObservation(
   const { decision, observedAt, idleMs, byteRate, metadataMs, lastProgressAt, etaSeconds, events } =
     health;
   return {
+    session: health.sessionKey ?? sessionKey(health.session),
+    bytes: health.bytes,
+    networkReady: health.networkReady,
+    active: health.active,
     alternateSearch: health.alternateSearch,
     decision,
     observedAt,
@@ -210,7 +272,15 @@ export function rejectionSummary(value: unknown) {
   );
   return codes.length ? codes.join(", ") : "Waiting for an eligible release";
 }
-function searchDetails(attempt: Record<string, unknown> | undefined, rankedCount: unknown) {
+// Only a class crosses the API. A source error can contain a private locator.
+export function sourceFailure(message?: string) {
+  if (
+    /\b(?:401|403)\b|missing (?:api.?key|token|credentials?)|unauthori[sz]ed/i.test(message ?? "")
+  ) return "credentials";
+  if (/\b429\b|rate[- ]?limit|too many requests/i.test(message ?? "")) return "rate-limit";
+  return "unavailable";
+}
+export function searchDetails(attempt: Record<string, unknown> | undefined, rankedCount: unknown) {
   if (!attempt) return undefined;
   return {
     outcome: attempt.outcome,
@@ -221,55 +291,202 @@ function searchDetails(attempt: Record<string, unknown> | undefined, rankedCount
     rankedCount,
   };
 }
-export async function catalog(repo?: string) {
-  const result = await new Deno.Command(
-    repo ? (Deno.env.get("HOARDARR_SWAMP") ?? "swamp") : "/usr/local/bin/swamp",
-    {
-      cwd: repo,
-      args: [
-        "data",
-        "query",
-        catalogPredicate,
-        "--limit",
-        "50000",
-        "--select",
-        catalogProjection,
-        "--json",
-      ],
-      signal: AbortSignal.timeout(600000),
-      stderr: "null",
+export async function catalog(repo?: string, pageSize = 5000) {
+  const signal = AbortSignal.timeout(600000);
+  const raw = await queryPages<ReturnType<typeof JSON.parse>>(
+    catalogPredicate,
+    catalogProjection,
+    pageSize,
+    async (args) => {
+      const child = span("launch");
+      const result = await new Deno.Command(
+        repo ? (Deno.env.get("HOARDARR_SWAMP") ?? "swamp") : "/usr/local/bin/swamp",
+        {
+          cwd: repo,
+          args: [...args, "--json"],
+          signal,
+          stderr: "null",
+        },
+      ).output();
+      child?.({ children: 1, bytes: result.stdout.length, status: result.code });
+      if (!result.success) throw new Error("Catalog unavailable");
+      const decode = span("decode");
+      const page = JSON.parse(new TextDecoder().decode(result.stdout));
+      decode?.({ rows: page.results.length });
+      return page;
     },
-  ).output();
-  if (!result.success) throw new Error("Catalog unavailable");
-  const { results, limited } = JSON.parse(new TextDecoder().decode(result.stdout));
-  if (limited || results.some((r: Record<string, unknown>) => !Object.keys(r).length)) {
+  );
+  return joinCatalog(raw);
+}
+
+export function joinCatalog(raw: ReturnType<typeof JSON.parse>[]) {
+  const joined = span("join");
+  if (raw.some((row) => !row || !Object.keys(row).length)) {
     throw Error("Incomplete catalog projection");
   }
+  const results = [],
+    intents = [],
+    receipts = [],
+    messages = [],
+    briefs = [],
+    saved = [],
+    closed = [];
+  const removalBatches: unknown[] = [];
+  const checks = new Map(), marks: string[] = [];
+  let arrivals, remaining = null, tvmazeBackoff;
+  const runs = new Map(), decisions = [];
+  type Occurrence = {
+    id: string;
+    createdAt: string;
+    occurrence: string;
+    state: string;
+    deadline: string;
+  };
+  const schedules = new Map<
+    string,
+    { lastFriday?: string; pending?: Occurrence; latest?: Occurrence }
+  >();
+  const pins: Record<string, string> = {};
+  const metadata: Projection[] = [];
+  for (const row of raw) {
+    const d = row.data;
+    switch (row.facet) {
+      case "tvmazeBackoff":
+        tvmazeBackoff = d;
+        break;
+      case "artworkChoice":
+        pins[d.subject] = artworkRevision(d);
+        break;
+      case "closed":
+        closed.push({ ...d, state: "resolved" });
+        break;
+      case "coverage":
+        for (const e of d.episodes) metadata.push({ ...e, observedAt: d.at });
+        break;
+      case "deliveryReceipt":
+        receipts.push(d.key + "@" + d.at);
+        break;
+      case "removal":
+        removalBatches.push(d);
+        break;
+      case "copyReading":
+        checks.set(d.subject, d);
+        break;
+      case "arrivalMark":
+        marks.push(d.id);
+        break;
+      case "arrivalReading":
+        arrivals = d;
+        break;
+      case "feedBudget":
+        remaining = d.remaining;
+        break;
+      case "brief":
+        briefs.push({
+          id: d.id,
+          text: d.settings.text.slice(0, 300),
+          timezone: d.settings.timezone,
+          cadence: d.settings.cadence,
+          paused: d.paused,
+          revision: d.revision,
+        });
+        break;
+      case "briefRun": {
+        runs.set(d.id, d.picks);
+        const summary = schedules.get(d.briefId) ?? {};
+        const { id, createdAt, occurrence, state, deadline } = d;
+        const record = { id, createdAt, occurrence, state, deadline };
+        if (!summary.latest || summary.latest.createdAt < createdAt) summary.latest = record;
+        if (state === "queued" && (!summary.pending || summary.pending.createdAt > createdAt)) {
+          summary.pending = record;
+        }
+        if (
+          occurrence.startsWith("friday-") &&
+          (!summary.lastFriday || summary.lastFriday < occurrence)
+        ) summary.lastFriday = occurrence;
+        schedules.set(d.briefId, summary);
+        break;
+      }
+      case "briefDecision":
+        if (d.decision === "save") decisions.push(d);
+        break;
+      case "message":
+        messages.push({
+          id: d.id,
+          actor: d.actor,
+          createdAt: d.createdAt,
+          subject: d.input.subject,
+          requestId: d.requestId,
+          requests: d.plan?.flatMap((p: { requestId?: string }) => p.requestId ?? []) ?? [],
+          dispatch: d.dispatch,
+          retries: d.retries,
+          retryHold: d.retryHold,
+          retryAt: d.retryAt,
+          workingUntil: !d.reply ? d.claim?.until : undefined,
+          waiting: !d.reply,
+          answeredBy: d.answeredBy,
+          question: d.reply?.kind === "question"
+            ? d.plan ? d.input.text.slice(0, 350) : d.reply.text.slice(0, 500)
+            : null,
+        });
+        break;
+      case "request": {
+        const { media } = d.intent,
+          selection = currentSelection(d),
+          series = media.mediaKind === "tv" ? media.tmdbId ?? media.catalogId : null;
+        const revision = membershipRevision(d);
+        const targets = d.targets?.map((
+          t: { catalogId?: number; tmdbEpisodeId?: number; tmdbId?: number; mediaKind: string },
+        ) =>
+          t.mediaKind === "movie"
+            ? "m-" + (t.catalogId ?? t.tmdbId)
+            : "e-" + (t.catalogId ?? t.tmdbEpisodeId)
+        ) ?? null;
+        intents.push({
+          id: d.id,
+          title: media.title,
+          originalTitle: media.originalTitle,
+          selection,
+          revision,
+          series,
+          targets,
+          discovery: d.discovery,
+          acceptedAt: d.acceptedAt,
+          endedAt: d.endedAt,
+          endReason: endReason(d),
+          finale: d.finale,
+        });
+        if (!d.endedAt && ["follow", "through-finale"].includes(selection.scope)) {
+          results.push({ followId: d.id, series, revision, ...selection });
+        }
+        if (selection.scope === "movie" && targets?.length === 1) {
+          results.push({ requestId: d.id, movieId: Number(targets[0].slice(2)) });
+        }
+        break;
+      }
+      default:
+        results.push(row);
+    }
+  }
+  for (const d of decisions) {
+    const pick = runs.get(d.run)?.find((p: { id: string }) => p.id === d.pick);
+    if (pick) {
+      saved.push({
+        title: pick.title,
+        year: pick.year,
+        brief: d.brief,
+        pick: d.pick,
+        subject: pick.subject,
+      });
+    }
+  }
+  const attemptsByKey = indexRemovals(removalBatches);
   const identities = new Map<string, string>();
   for (const row of results) {
     if (row.catalogKey) identities.set(row.catalogKey, row.localId);
   }
-  const artwork = new Map<string, zArtwork>();
-  type zArtwork = ReturnType<typeof ArtworkRecord.parse>;
-  for (const row of results) {
-    if (row.imageRecord) {
-      const image = ArtworkRecord.parse(row.imageRecord);
-      artwork.set(image.subject, image);
-    }
-  }
-  const art = (key: string) => {
-    const image = artwork.get(key);
-    return image
-      ? {
-        thumbnail: "/api/artwork/" + image.thumbnail,
-        full: "/api/artwork/" + image.digest,
-        width: image.width,
-        height: image.height,
-        attribution: image.attribution,
-        creditUrl: image.creditUrl,
-      }
-      : undefined;
-  };
+  const artwork = artworkIndex(results.flatMap((row) => row.imageRecord ? [row.imageRecord] : []));
+  const art = (key: string) => artwork.get(key);
   const labels = new Map<string, string>();
   const followBySeries = new Map<
     number,
@@ -315,13 +532,33 @@ export async function catalog(repo?: string) {
       r: { archiveKey: string; removedAt: string; files: unknown[] },
     ) => [r.archiveKey, r] as const),
   );
-  return {
+  const projection = {
+    coverage: episodeCoverage(results, metadata, labels),
+    intents,
+    receipts,
+    arrivals,
+    marks,
+    briefs: briefs.map((b) => ({ ...b, ...schedules.get(b.id) })),
+    messages,
+    saved,
+    remaining,
+    closed,
+    pins,
     incidents: [
-      ...trackedIncidents(results),
+      ...trackedIncidents(results, tvmazeBackoff),
       ...Object.entries(searches?.issues ?? {}).map(([source, issue]) => {
-        const current = issue as { affected: string[]; observedAt: string; nextProbeAt?: string };
+        const current = issue as {
+          message?: string;
+          category?: ReturnType<typeof sourceFailure>;
+          openedAt?: string;
+          affected: string[];
+          observedAt: string;
+          nextProbeAt?: string;
+        };
         return {
           source,
+          kind: current.category ?? sourceFailure(current.message),
+          openedAt: current.openedAt,
           affected: current.affected,
           observedAt: current.observedAt,
           nextProbeAt: current.nextProbeAt,
@@ -344,6 +581,17 @@ export async function catalog(repo?: string) {
       ).map((
         r: Record<string, unknown>,
       ) => ({
+        // Used by resolution to distinguish same-named candidates. Stripped by OwnerView.
+        providerId: r.showName ? r.showTmdbId : r.tmdbId,
+        localIdentity: r.showName ? r.seriesLocalId : r.localId,
+        attempts: r.attempts,
+        hold: releaseHold(r.showName ? "episode" : "movie", r.infoHash, r.hold),
+        removals: attemptsByKey.get(
+          (r.showName ? "e-" : "m-") + (r.catalogId ?? r.tmdbEpisodeId ?? r.tmdbId),
+        ),
+        copyCheck: checks.get(
+          (r.showName ? "e-" : "m-") + (r.catalogId ?? r.tmdbEpisodeId ?? r.tmdbId),
+        ),
         key: (r.showName ? "e-" : "m-") + (r.catalogId ?? r.tmdbEpisodeId ?? r.tmdbId),
         artwork: art((r.showName ? "e-" : "m-") + (r.catalogId ?? r.tmdbEpisodeId ?? r.tmdbId)) ??
           (r.showName ? art("s-" + (r.seriesCatalogId ?? r.showTmdbId)) : undefined),
@@ -365,10 +613,12 @@ export async function catalog(repo?: string) {
         ),
         hash: r.infoHash,
         requestIds: r.showName ? undefined : requestsByMovie.get(Number(r.catalogId ?? r.tmdbId)),
-        replacementRequest: !r.showName && !r.transferredAt &&
-            ["selected", "downloading", "seeding", "seed-stopped", "failed"].includes(
-              String(r.status),
-            )
+        replacementRequest: !r.showName && !r.wrongDeliveryHash && !r.archivedAt &&
+            (r.transferredAt
+              ? r.status === "transferred" && r.localCleanedAt && verifiedDelivery(r)
+              : ["selected", "downloading", "seeding", "seed-stopped", "failed"].includes(
+                String(r.status),
+              ))
           ? requestsByMovie.get(Number(r.catalogId ?? r.tmdbId))?.at(-1)
           : undefined,
         archived: !!r.archivedAt,
@@ -397,6 +647,7 @@ export async function catalog(repo?: string) {
           .map((link) => ({ provider: link.provider, actor: link.actor, reason: link.reason })),
         seriesKey: r.showName ? "s-" + (r.seriesCatalogId ?? r.showTmdbId) : undefined,
         providerName: r.showName ?? r.title,
+        providerEpisodeTitle: r.episodeTitle,
         follows: r.showName
           ? followBySeries.get(Number(r.showTmdbId ?? r.seriesCatalogId)) ?? []
           : undefined,
@@ -413,12 +664,19 @@ export async function catalog(repo?: string) {
           : labels.get("m-" + (r.catalogId ?? r.tmdbId)) ?? r.title,
         state: r.status,
         delivered: r.transferredAt,
+        verified: verifiedDelivery(r) && !r.wrongDeliveryHash,
+        ...(r.wrongDeliveryHash && !r.showName && verifiedDelivery(r) &&
+            String(r.infoHash).toLowerCase() === r.wrongDeliveryHash
+          ? { reported: true }
+          : {}),
         deliveries: deliveryEvents(
           String((r.showName ? "e-" : "m-") + (r.catalogId ?? r.tmdbEpisodeId ?? r.tmdbId)),
           r,
         ),
         rejections: r.rejections,
         replacementRequestedAt: r.replacementRequestedAt,
+        yearCorrectedAt: r.yearCorrectedAt,
+        copyRequestedAt: r.copyRequestedAt,
         cleaned: r.localCleanedAt,
         year: r.year,
         airDate: r.airDate,
@@ -428,22 +686,37 @@ export async function catalog(repo?: string) {
       })),
     ],
   };
+  joined?.({ rows: raw.length });
+  return projection;
 }
 // Keep a delivery's identity when a replacement moves it into the historical list.
 export function deliveryEvents(key: string, r: Record<string, unknown>) {
   const records = Array.isArray(r.previousDeliveries) ? [...r.previousDeliveries] : [];
-  records.push({ at: r.transferredAt, removedAt: r.archivedAt, bytes: r.bytes });
+  records.push({ ...r, at: r.transferredAt, removedAt: r.archivedAt });
   const events = new Map<
     string,
-    { id: string; at: string; removedAt?: string; bytes: number | null }
+    {
+      id: string;
+      verified?: boolean;
+      reported?: boolean;
+      at: string;
+      missingAt?: string;
+      removedAt?: string;
+      bytes: number | null;
+    }
   >();
   for (const receipt of records) {
     if (typeof receipt?.at !== "string" || !Number.isFinite(Date.parse(receipt.at))) continue;
     const at = new Date(receipt.at).toISOString();
     const id = key + "@" + at;
+    const reported = !!receipt.wrongDeliveryHash || events.get(id)?.reported;
     events.set(id, {
       id,
       at,
+      ...(reported ? { reported: true } : {}),
+      verified: !reported && (verifiedDelivery({ ...receipt, transferredAt: at }) ||
+        events.get(id)?.verified),
+      ...(receipt.missingAt ? { missingAt: receipt.missingAt } : {}),
       removedAt: receipt.removedAt ?? events.get(id)?.removedAt,
       bytes: byteCount(receipt.bytes) ? receipt.bytes : events.get(id)?.bytes ?? null,
     });
@@ -455,36 +728,62 @@ export function cache<T>(
   interval: (value: T) => number,
   changed?: (value: T, previous: T | undefined) => void,
   equal?: (a: T, b: T) => boolean,
+  failed?: () => void,
+  validate?: (value: T) => void,
+  label: "catalog" | "policy" | "live" = "catalog",
 ) {
-  let generation = 0;
+  let generation = 0, checkedGeneration = -1, sharedWhileRefreshing = false;
+  let expiryAnnounced = false;
   let data: T | undefined,
+    changedAt: number | null = null,
     observed: number | null = null,
     revision: string | null = null,
     stale = true,
     next = 0,
     pending: Promise<void> | undefined;
-  const read = async (waitForReading = true) => {
-    if (Date.now() >= next && !pending) {
+  const read = async (waitForReading: boolean | "available" = true, early = 0) => {
+    if (Date.now() >= next - (stale ? 0 : early) && !pending) {
+      mark("miss", { generation });
       const startedAtGeneration = generation;
       pending = Promise.resolve().then(async () => {
+        const loaded = span(label);
         try {
           const value = await load();
-          if (generation !== startedAtGeneration) return;
+          loaded?.({ generation: startedAtGeneration });
+          if (generation !== startedAtGeneration) {
+            mark("discard", { generation });
+            return;
+          }
           const previous = data;
+          const compare = span("compare");
           const changedReading = previous === undefined || !equal?.(previous, value);
+          compare?.();
           if (changedReading) {
+            const checked = span("validate");
+            validate?.(value);
+            checked?.();
+            changedAt = Date.now();
             data = value;
             revision = crypto.randomUUID();
           }
           observed = Date.now();
+          expiryAnnounced = false;
+          checkedGeneration = startedAtGeneration;
+          const recovered = stale && previous !== undefined;
           stale = false;
           next = observed + interval(value);
-          if (changedReading) changed?.(value, previous);
+          // A tab displaying a previous reading needs the new check time even if
+          // no values changed. Keep the revision tied to the data.
+          if (changedReading || recovered || sharedWhileRefreshing) changed?.(value, previous);
         } catch {
+          if (generation !== startedAtGeneration) return;
+          mark("failure", { generation });
+          if (!stale) failed?.();
           stale = true;
           next = Date.now() + 15000;
         } finally {
           pending = undefined;
+          sharedWhileRefreshing = false;
           if (generation !== startedAtGeneration) {
             next = 0;
             void read();
@@ -492,37 +791,39 @@ export function cache<T>(
         }
       });
     }
-    if (waitForReading) await pending;
-    return { rows: data ?? [], revision, observed, stale, refreshing: !!pending };
+    if (!pending) mark("hit", { generation });
+    if (early && pending && !stale && !expiryAnnounced && Date.now() >= next) {
+      // A hung proactive renewal must revoke expired evidence even if a tab
+      // is otherwise idle. Notify again when the new observation arrives.
+      expiryAnnounced = sharedWhileRefreshing = true;
+      failed?.();
+    }
+    // Expiring on time is different from a write or a transfer invalidation.
+    // An explicit invalidation always requires a new reading.
+    if (Date.now() < next && !stale && checkedGeneration === generation) {
+      // Early renewal does not revoke unexpired evidence.
+    } else if (waitForReading === "available" && !stale && checkedGeneration === generation) {
+      if (pending) {
+        mark("available", { generation });
+        sharedWhileRefreshing = true;
+      }
+    } else if (waitForReading) await pending;
+    return {
+      rows: data ?? [],
+      revision,
+      observed,
+      stale: stale || checkedGeneration !== generation,
+      refreshing: !!pending && Date.now() >= next,
+      changed: changedAt,
+    };
   };
   return Object.assign(read, {
-    invalidate() {
+    invalidate(reason: "write" | "conflict" | "transfer" | "operation" = "write") {
       generation++;
+      mark(reason, { generation });
       next = 0;
     },
   });
-}
-export function catalogResponse(
-  reading: Awaited<
-    ReturnType<
-      ReturnType<
-        typeof cache<
-          { rows: unknown[]; shows: unknown[]; decisions?: unknown[]; incidents?: unknown[] }
-        >
-      >
-    >
-  >,
-  knownRevision: string | null,
-) {
-  const { rows: saved, ...status } = reading;
-  if (status.revision && status.revision === knownRevision) return status;
-  return {
-    ...status,
-    rows: "rows" in saved ? saved.rows : [],
-    shows: "shows" in saved ? saved.shows : [],
-    ...("incidents" in saved ? { incidents: saved.incidents } : {}),
-    decisions: "decisions" in saved ? saved.decisions : [],
-  };
 }
 function commandOrigin(headers: Headers, origin?: string) {
   if (headers.get("host") === "127.0.0.1:9184") return "http://127.0.0.1:9184";
@@ -533,9 +834,46 @@ export function localCommandRequest(headers: Headers, configured?: string) {
   const origin = commandOrigin(headers, configured);
   return !!origin && headers.get("origin") === origin;
 }
-if (import.meta.main) {
-  const stream = journalStream();
-  const journal = Deno.args[0];
+async function boundedBody(req: Request, limit: number) {
+  if (!req.body) return null;
+  const reader = req.body.getReader(), bytes = new Uint8Array(limit);
+  let n = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (n + value.length > limit) {
+        await reader.cancel();
+        throw new RangeError("frame");
+      }
+      bytes.set(value, n);
+      n += value.length;
+    }
+    return n
+      ? JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, n)))
+      : null;
+  } finally {
+    reader.releaseLock();
+  }
+}
+type Sources = {
+  preload?: boolean;
+  model?: Start;
+  catalog: () => ReturnType<typeof catalog>;
+  downloads: (meter: TransferMeter) => ReturnType<typeof live>;
+  library: (frame: unknown) => Promise<unknown>;
+  prepare?: () => Promise<void>;
+  policyLead?: () => number;
+  command: (request: string) => Promise<string>;
+  stream: ReturnType<typeof journalStream>;
+  chats: ChatStreams;
+  signal?: AbortSignal;
+  journal?: string;
+  origin?: string;
+};
+export async function boardHandler(sources: Sources) {
+  sampleLoop(sources.signal);
+  const { stream, journal = "", origin, chats } = sources;
   let meter = new TransferMeter(journal ? journal + ".transfers" : undefined);
   try {
     await meter.restore();
@@ -545,7 +883,12 @@ if (import.meta.main) {
     meter = new TransferMeter();
   }
   const changes = boardChanges();
+  const model = sources.model
+    ? catalogClient(sources.model, changes.publish, sources.signal)
+    : undefined;
+  const extra = model && sources.model ? supplemental(sources.model, sources.signal) : undefined;
   const artwork = artworkCache(journal ? journal + ".artwork" : undefined, async (digests) => {
+    if (extra) return await extra.images(digests);
     const query = await new Deno.Command("/usr/local/bin/swamp", {
       args: [
         "data",
@@ -565,6 +908,12 @@ if (import.meta.main) {
     return JSON.parse(new TextDecoder().decode(query.stdout)).results;
   });
   const libraryReads = new Set([
+    "capabilities",
+    "transfers.history",
+    "automation.get",
+    "automation.history",
+    "owner.read",
+    "briefs.preview",
     ...briefReads,
     "arrivals.get",
     "files.get",
@@ -576,34 +925,93 @@ if (import.meta.main) {
     "history.find",
     "cases.get",
   ]);
-  const callLibrary = librarySocket((frame: unknown) =>
-    socketCall("/run/hoardarr/board-library.sock", frame)
+  const exposed = new Set(permittedOperations("board"));
+  const callLibrary = librarySocket(sources.library);
+  const guard = model && !sources.model?.repo
+    ? boardGuard(() => changes.publish("catalog"), () => policies.invalidate("operation"))
+    : undefined;
+  const policies = cache(
+    async (): Promise<Policy> => {
+      if (!model) {
+        return {
+          rules: Automation.parse(
+            await callLibrary({ version: 1, op: "automation.get", input: {} }, true),
+          ),
+        };
+      }
+      const policy = Policy.parse(await callLibrary({ installationPolicy: 1 }, true));
+      if (guard) await guard.observe(policy);
+      return policy;
+    },
+    () => 60000,
+    (_value, previous) => {
+      if (previous || model) changes.publish("catalog");
+    },
+    undefined,
+    () => changes.publish("catalog"),
+    undefined,
+    "policy",
   );
+  async function readRules(wait: boolean | "available" = true) {
+    const { rows, ...rest } = await policies(wait);
+    if (Array.isArray(rows)) return { ...rest, rows, weekly: undefined };
+    return { ...rest, rows: guard ? guard.apply(rows.rules) : rows.rules, weekly: rows.weekly };
+  }
   const readCatalog = cache(
-    catalog,
-    () => changes.watching ? 20000 : 60000,
+    sources.catalog,
+    // Sampling already stops when the last subscriber leaves. A catalog first
+    // read while the page loads must have the same freshness window as a live one.
+    () => 20000,
     () => changes.publish("catalog"),
     (a, b) => JSON.stringify(a) === JSON.stringify(b),
+    () => changes.publish("catalog"),
+    catalogIndex,
   );
   const readLive = cache(
-    () => live(meter),
-    (rows) => rows.some((r) => ["queued", "downloading"].includes(r.state)) ? 4000 : 14000,
+    () => sources.downloads(meter),
+    (rows) =>
+      rows.some((r) => ["queued", "downloading"].includes(r.state)) ? 4000 : model ? 4000 : 14000,
     (rows, previous) => {
       const states = (items: typeof rows) =>
         items.map((r) => r.id + "=" + r.state).sort().join("|");
-      if (previous && states(rows) !== states(previous)) readCatalog.invalidate();
+      if (!model && previous && states(rows) !== states(previous)) {
+        readCatalog.invalidate("transfer");
+      }
       changes.publish("live");
     },
+    (a, b) => JSON.stringify(a) === JSON.stringify(b),
+    () => changes.publish("live"),
+    undefined,
+    "live",
   );
   // Collect intervals while the dashboard is closed. Browser and background reads share the cache.
   const sample = () => {
-    void readLive();
-    if (changes.watching) void readCatalog();
+    if (model) {
+      void readLive(false, 750);
+      void policies(false, sources.policyLead?.() ?? 12000).then(({ rows }) => {
+        if (!Array.isArray(rows)) {
+          void guard?.observe(rows);
+          void sources.prepare?.();
+        }
+      });
+    } else {
+      void readLive();
+      if (changes.watching) void readCatalog();
+    }
   };
   sample();
-  setInterval(sample, 5000);
+  if (sources.preload && !model) {
+    void readCatalog(false);
+    void readRules(false);
+  }
+  const sampler = setInterval(sample, model ? 500 : 5000);
+  const invalidate = (reason: "write" | "conflict" | "operation") => {
+    if (model) model.invalidate(reason);
+    else readCatalog.invalidate(reason);
+  };
+  Deno.unrefTimer(sampler);
   let flushing = false;
-  setInterval(async () => {
+  const flush = setInterval(async () => {
     if (flushing) return;
     flushing = true;
     try {
@@ -614,6 +1022,11 @@ if (import.meta.main) {
       flushing = false;
     }
   }, 60000);
+  Deno.unrefTimer(flush);
+  sources.signal?.addEventListener("abort", () => {
+    clearInterval(sampler);
+    clearInterval(flush);
+  }, { once: true });
 
   const assets = new Map<string, { body: Uint8Array<ArrayBuffer>; type: string }>();
   for (
@@ -629,7 +1042,7 @@ if (import.meta.main) {
       ...[
         "appearance.js",
         "briefs.js",
-        "night-shift.js",
+        "artwork.js",
         "actions.js",
         "stats.js",
         "stats-readings.js",
@@ -637,16 +1050,12 @@ if (import.meta.main) {
       ].map((
         file,
       ) => ["/" + file, file, "text/javascript"]),
-      ...["night-shift.css", "stats.css", "plot.css"].map((file) => ["/" + file, file, "text/css"]),
-      ...["atlas", "orbit", "signal", "violet"].map((name) => {
-        const file = "stock/" + name + ".webp";
-        return ["/" + file, file, "image/webp"];
-      }),
+      ...["stats.css", "plot.css"].map((file) => ["/" + file, file, "text/css"]),
       ...["instrument-serif-italic", "barlow-condensed-semibold"].map((name) => {
         const file = "stock/fonts/" + name + ".woff2";
         return ["/" + file, file, "font/woff2"];
       }),
-      ["/mesh.js", "mesh.js", "text/javascript"],
+
       ["/favicon.svg", "favicon.svg", "image/svg+xml"],
       ["/board.css", "board.css", "text/css"],
     ]
@@ -662,6 +1071,11 @@ if (import.meta.main) {
     runId?: string;
     subject?: string;
     subjectLabel?: string;
+    commandKey?: string;
+    authority?: string;
+    fingerprint?: string;
+    action?: string;
+    revision?: string;
   };
   type Plan = { observed: string; acquisitions: string[]; deliveries: string[] };
   let history: Run[] = [], preview: Plan | null = null;
@@ -669,16 +1083,31 @@ if (import.meta.main) {
   function save() {
     const value = JSON.stringify({ history, preview });
     pendingSave = pendingSave.catch(() => {}).then(async () => {
-      await Deno.writeTextFile(journal + ".new", value, { mode: 0o600 });
-      await Deno.rename(journal + ".new", journal);
+      // The unit grants exactly these two writable paths. Never follow a
+      // stale temporary symlink, even after an interrupted journal write.
+      const temporary = journal + ".new";
+      await Deno.remove(temporary).catch((e) => {
+        if (!(e instanceof Deno.errors.NotFound)) throw e;
+      });
+      const file = await Deno.open(temporary, { write: true, createNew: true, mode: 0o600 });
+      try {
+        const bytes = new TextEncoder().encode(value);
+        let n = 0;
+        while (n < bytes.length) n += await file.write(bytes.subarray(n));
+        await file.sync();
+      } finally {
+        file.close();
+      }
+      await Deno.rename(temporary, journal);
+      await syncDirectory(dirname(journal));
     });
     return pendingSave;
   }
   if (journal) {
     try {
       const saved = JSON.parse(await Deno.readTextFile(journal));
-      history = saved.history;
-      preview = saved.preview;
+      history = saved.history.slice(0, 50);
+      preview = Preview.safeParse(saved.preview).data ?? null;
       for (const h of history) {
         if (h.status === "Running") {
           h.status = "Interrupted · check operator status";
@@ -693,66 +1122,55 @@ if (import.meta.main) {
   let operation: Run = history[0] ?? { id: "", mode: "", status: "Idle", started: 0 };
   async function operate(run: Run, request: string) {
     try {
-      if (journal) await save();
-      const socket = await Deno.connect({
-        transport: "unix",
-        path: "/run/hoardarr/board-command.sock",
-      });
-      try {
-        const out = socket.writable.getWriter();
-        await out.write(new TextEncoder().encode(request + "\n"));
-        out.releaseLock();
-        const result = await new Response(socket.readable).text();
-        const reply = JSON.parse(result);
-        if (reply.status !== "succeeded") {
-          const reasons: Record<string, string> = {
-            busy: "Another installation operation is running",
-            inhibited: "Admissions are paused",
-            stale: "Evidence changed. Reload this item before deciding",
-            conflict: "Provider identity conflicts with the catalog",
-            paused: "The downloader still reports this item paused",
-            offline: "Downloader telemetry is unavailable",
-          };
-          if (Object.hasOwn(reasons, reply.reason)) {
-            run.status = "Failed · " + reasons[reply.reason];
-            return;
-          }
-          throw Error();
+      const result = await sources.command(request);
+      const reply = CommandResponse.parse(JSON.parse(result));
+      if (reply.status !== "succeeded") {
+        const reasons: Record<string, string> = {
+          busy: "Another installation operation is running",
+          inhibited: "Admissions are paused",
+          stale: "Evidence changed. Reload this item before deciding",
+          conflict: "Provider identity conflicts with the catalog",
+          paused: "The downloader still reports this item paused",
+          offline: "Downloader telemetry is unavailable",
+        };
+        if (reply.reason && Object.hasOwn(reasons, reply.reason)) {
+          run.status = "Failed · " + reasons[reply.reason];
+          return;
         }
-        if (run.mode === "preview") preview = reply.preview;
-        run.runId = reply.runId;
-        run.status = run.mode === "replace" && typeof reply.replacementStatus === "string"
-          ? "Succeeded · " + reply.replacementStatus
-          : "Succeeded";
-      } finally {
-        try {
-          socket.close();
-        } catch { /* already closed */ }
+        throw Error();
       }
+      if (run.mode === "preview") preview = Preview.parse(reply.preview);
+      run.runId = reply.runId ?? undefined;
+      run.status = run.mode === "replace" && typeof reply.replacementStatus === "string"
+        ? "Succeeded · " + reply.replacementStatus
+        : "Succeeded";
     } catch {
       run.status = (run.mode === "confirm" || run.mode === "resolve")
         ? "Failed · check current candidates or installation status"
         : "Failed · inspect operator journal";
     } finally {
       run.finished = Date.now();
-      if (run.status.startsWith("Succeeded")) readCatalog.invalidate();
+      if (run.subject || run.status.startsWith("Succeeded")) invalidate("operation");
       if (journal) await save();
+      changes.publish("catalog");
     }
   }
-  const chats = new ChatStreams();
-  const publishers = Deno.listen({ transport: "unix", path: chatSocket });
-  (async () => {
-    for await (const publisher of publishers) void chats.receive(publisher);
-  })();
-  Deno.serve({ path: "/run/hoardarr-board/http.sock" }, async (req) => {
+  const handle = async (req: Request, info?: { completed: Promise<void> }) => {
     const headers = {
       "Cache-Control": "no-store",
+      "X-Astra-Reading": changes.revision,
       "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy":
         "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
     };
     const url = new URL(req.url);
     const route = url.pathname;
+    if (
+      !commandOrigin(req.headers, origin) ||
+      req.headers.has("origin") && !localCommandRequest(req.headers, origin)
+    ) {
+      return new Response(null, { status: 403, headers });
+    }
     const artworkMatch = /^\/api\/artwork\/([a-f0-9]{64})$/.exec(route);
     if (artworkMatch && req.method === "GET") {
       try {
@@ -762,7 +1180,6 @@ if (import.meta.main) {
           headers: {
             ...headers,
             "Content-Type": "image/jpeg",
-            "Cache-Control": "private, max-age=31536000, immutable",
           },
         });
       } catch {
@@ -771,78 +1188,166 @@ if (import.meta.main) {
     }
     if (route.startsWith("/api/library/live/") && req.method === "GET") {
       const match = /^\/api\/library\/live\/(msg-[a-f0-9]{64})(\/stream)?$/.exec(route);
-      if (!commandOrigin(req.headers, Deno.args[1]) || !match) {
+      if (!commandOrigin(req.headers, origin) || !match) {
         return new Response(null, { status: 403, headers });
       }
       return match[2]
-        ? chats.subscribe(match[1], headers, req.signal)
+        ? chats.subscribe(match[1], headers, info?.completed ?? req.signal)
         : Response.json(chats.snapshot(match[1]), { headers });
     }
     if (route === "/api/library" && req.method === "POST") {
-      if (!localCommandRequest(req.headers, Deno.args[1])) {
+      if (!localCommandRequest(req.headers, origin)) {
         return new Response(null, { status: 403, headers });
       }
+      let readingOwner = false;
       try {
-        if (!req.body) return new Response(null, { status: 400, headers });
-        const reader = req.body.getReader(), bytes = new Uint8Array(32768);
-        let size = 0;
+        let parsed;
         try {
-          while (true) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            if (size + value.length > bytes.length) {
-              await reader.cancel();
-              return new Response(null, { status: 413, headers });
-            }
-            bytes.set(value, size);
-            size += value.length;
+          parsed = Frame.safeParse(await boundedBody(req, 32768));
+        } catch (error) {
+          return new Response(null, { status: error instanceof RangeError ? 413 : 400, headers });
+        }
+        if (!parsed.success) {
+          return Response.json(problem("invalid", "operations"), { status: 400, headers });
+        }
+        const frame = parsed.data;
+        if (!exposed.has(frame.op)) {
+          return Response.json(problem("unauthorized", "operations"), { status: 403, headers });
+        }
+        if (frame.op === "owner.read") {
+          readingOwner = true;
+          const query = OwnerQuery.safeParse(frame.input);
+          if (!query.success) {
+            return Response.json(problem("invalid", "library"), { status: 400, headers });
           }
-        } finally {
-          reader.releaseLock();
+          // Only the interactive board opts in. In particular, don't freeze a
+          // legacy "latest" receipt link to a previous delivery.
+          const wait = req.headers.get("prefer") === "wait=0" && query.data.receipt !== "latest"
+            ? "available"
+            : true;
+          if (model) {
+            const observe = async () => {
+              const [liveReading, policy] = await Promise.all([
+                readLive(wait === true),
+                readRules(wait === true),
+              ]);
+              const { rows: downloads, ...live } = liveReading;
+              const rules = Array.isArray(policy.rows) ? null : {
+                ...policy.rows,
+                ...(policy.refreshing ? { refreshing: true } : {}),
+                ...(policy.stale
+                  ? { admission: "unknown" as const, nativeReady: false, stale: true }
+                  : {}),
+              };
+              return {
+                kind: "owner" as const,
+                downloads,
+                rules,
+                weekly: policy.weekly,
+                live: { ...live, source: "live" as const, stale: live.stale || live.refreshing },
+                input: query.data,
+                commands: query.data.item ? history : [],
+                available: wait === "available",
+              };
+            };
+            const job = await observe();
+            const before = changes.revision;
+            let view = await model.request(job);
+            // A cold reconstruction or an explicit fence can outlast a live
+            // sample. Use the new readings, including negative guard checks.
+            // Don't queue a second scan or wait on optional work.
+            if (
+              before !== changes.revision ||
+              !job.live.stale && Date.now() - (job.live.observed ?? 0) >= 4000 ||
+              job.rules?.checkedAt && !job.rules.stale &&
+                Date.now() - Date.parse(job.rules.checkedAt) >= 60000
+            ) {
+              view = await model.request(await observe());
+            }
+            const serialized = span("serialize");
+            const response = Response.json(view, { headers });
+            serialized?.();
+            return response;
+          }
+          const [, , policy] = await Promise.all([
+            readCatalog(false),
+            readLive(),
+            readRules(wait),
+          ]);
+          // A slow catalog check can outlast several downloader readings.
+          await readCatalog(wait);
+          const { rows: downloads, ...live } = await readLive();
+          const { rows: source, ...catalog } = await readCatalog(wait);
+          if (!("rows" in source)) {
+            return Response.json(problem("unavailable", "library"), { status: 503, headers });
+          }
+          const rules = Array.isArray(policy.rows) ? null : {
+            ...policy.rows,
+            ...(policy.refreshing ? { refreshing: true } : {}),
+            ...(policy.stale
+              ? { admission: "unknown" as const, nativeReady: false, stale: true }
+              : {}),
+            remaining: source.remaining,
+          };
+          const viewed = span("owner");
+          const view = ownerView(
+            source,
+            downloads,
+            rules,
+            catalog,
+            { ...live, source: "live" },
+            query.data,
+            true,
+            history,
+          );
+          viewed?.({ rows: view.items.length });
+          const serialized = span("serialize");
+          const response = Response.json(view, { headers });
+          serialized?.();
+          return response;
         }
-        let frame;
-        try {
-          frame = JSON.parse(new TextDecoder().decode(bytes.subarray(0, size)));
-        } catch {
-          return new Response(null, { status: 400, headers });
+        let value: unknown;
+        if (extra && frame.op === "transfers.history") value = await extra.samples(frame.input);
+        else if (model && indexedReads.has(frame.op)) {
+          const policy = await readRules(false);
+          const offline = policy.stale || policy.refreshing || Array.isArray(policy.rows) ||
+            policy.rows.storage === "unconfirmed";
+          value = await model.request({
+            kind: "auxiliary",
+            op: frame.op,
+            input: frame.input,
+            offline,
+          });
+        } else {
+          if (model && (frame.op === "messages.put" || frame.op === "arrivals.ack")) {
+            // Scheduling hint only. Authorization, errors and the mandatory
+            // post-write invalidation are independent of delivery.
+            void model.request({ kind: "saving" }).catch(() => {});
+          }
+          value = await callLibrary(frame, libraryReads.has(frame.op));
         }
-        if (
-          !frame || frame.version !== 1 ||
-          ![
-            ...briefReads,
-            ...Object.keys(briefWriteOps),
-            "titles.resolve",
-            "titles.request",
-            "library.rename",
-            "artwork.change",
-            "arrivals.get",
-            "arrivals.ack",
-            "files.get",
-            "copies.request",
-            "copies.preview",
-            "copies.remove",
-            "follows.stop",
-            "messages.get",
-            "messages.list",
-            "messages.put",
-            "requests.get",
-            "library.find",
-            "library.stats",
-            "history.find",
-            "cases.get",
-          ].includes(frame.op) || JSON.stringify(frame).length > 12000
-        ) return new Response(null, { status: 400, headers });
-        const value = await callLibrary(frame, libraryReads.has(frame.op));
-        if (
-          ["library.rename", "copies.request", "copies.remove", "titles.request", "follows.stop"]
-            .includes(frame.op)
-        ) readCatalog.invalidate();
-        if (Object.hasOwn(briefWriteOps, frame.op)) changes.publish("briefs");
-        if (frame.op === "arrivals.ack") changes.publish("arrivals");
+        const failure = LibraryProblem.safeParse(value);
+        if (failure.success) {
+          const status =
+            ({ conflict: 409, invalid: 400, blocked: 423, unauthorized: 403, unavailable: 503 })[
+              failure.data.error
+            ];
+          if (status === 409) {
+            invalidate("conflict");
+            if (frame.op === "copies.remove") changes.publish("catalog");
+          }
+          return Response.json(failure.data, { status, headers });
+        }
+        if (!libraryReads.has(frame.op)) {
+          invalidate("write");
+          if (!model) changes.publish("catalog");
+        }
+        if (!model && Object.hasOwn(briefWriteOps, frame.op)) changes.publish("briefs");
+        if (!model && frame.op === "arrivals.ack") changes.publish("arrivals");
         return Response.json(value, { headers });
       } catch {
         return Response.json(
-          { error: "Library service unavailable. Your message can be retried." },
+          problem("unavailable", readingOwner ? "library" : "operations"),
           { status: 503, headers },
         );
       }
@@ -852,65 +1357,30 @@ if (import.meta.main) {
       if (!["preview", "discover", "run", "confirm", "resolve", "replace"].includes(mode)) {
         return new Response(null, { status: 404, headers });
       }
-      if (!localCommandRequest(req.headers, Deno.args[1])) {
+      if (!localCommandRequest(req.headers, origin)) {
         return new Response(null, { status: 403, headers });
       }
-      if (operation.status === "Running") return new Response(null, { status: 409, headers });
-      let request = mode;
-      let subject: string | undefined;
-      if (mode === "replace") {
-        const data = await req.json().catch(() => null);
-        if (
-          !data || typeof data.id !== "string" || !/^r-[a-f0-9]{64}$/.test(data.id) ||
-          typeof data.hash !== "string" || !/^[a-f0-9]{40}$/i.test(data.hash)
-        ) return new Response(null, { status: 400, headers });
-        subject = data.id;
-        request = JSON.stringify({ action: "replace", id: data.id, hash: data.hash });
+      let data;
+      try {
+        data = await boundedBody(req, 4096) ?? {};
+      } catch (error) {
+        return new Response(null, { status: error instanceof RangeError ? 413 : 400, headers });
       }
-      if (mode === "resolve") {
-        let data;
-        try {
-          data = await req.json();
-        } catch {
-          return new Response(null, { status: 400, headers });
-        }
-        if (
-          !data ||
-          !["exclude", "link", "retry", "resume", "reseed", "recheck"].includes(data.action) ||
-          typeof data.target !== "string" ||
-          !/^(?:review-tracked-[a-f0-9]{32}-episodes|[me]-[1-9][0-9]{0,15})$/.test(data.target) ||
-          typeof data.revision !== "string" || !/^[A-Za-z0-9:.-]{1,80}$/.test(data.revision) ||
-          ["match", "candidate"].some((k) =>
-            data[k] != null && (!Number.isSafeInteger(data[k]) || data[k] <= 0)
-          )
-        ) return new Response(null, { status: 400, headers });
-        subject = data.target;
-        request = JSON.stringify({
-          action: data.action,
-          target: data.target,
-          revision: data.revision,
-          candidate: data.candidate,
-          match: data.match,
-        });
+      const parsed = parseCommand(mode, data);
+      if (!parsed) return Response.json(problem("invalid", "operations"), { status: 400, headers });
+      const commandKey = req.headers.get("X-Command-Key") ?? crypto.randomUUID();
+      if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(commandKey)) {
+        return new Response(null, { status: 400, headers });
       }
-      if (mode === "confirm") {
-        let data;
-        try {
-          data = JSON.parse(await req.text());
-        } catch {
-          return new Response(null, { status: 400, headers });
-        }
-        if (
-          !data || typeof data.review !== "string" ||
-          !/^tracked-[a-f0-9]{32}-status$/.test(data.review) || !Number.isSafeInteger(data.id) ||
-          data.id <= 0 || typeof data.revision !== "string" ||
-          !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(data.revision)
-        ) return new Response(null, { status: 400, headers });
-        subject = data.review;
-        request = JSON.stringify({ review: data.review, id: data.id, revision: data.revision });
-      }
+      const { request, subject, action, revision } = parsed;
+      const fingerprint = new Uint8Array(
+        await crypto.subtle.digest("SHA-256", new TextEncoder().encode(mode + "\n" + request)),
+      ).toHex();
       let subjectLabel;
-      if (subject) {
+      if (subject && model) {
+        const label = await model.request({ kind: "subject", subject }).catch(() => undefined);
+        if (typeof label === "string") subjectLabel = label;
+      } else if (subject) {
         const reading = await readCatalog(false);
         if ("rows" in reading.rows) {
           const item = reading.rows.rows.find((r) =>
@@ -920,9 +1390,22 @@ if (import.meta.main) {
           if (item) subjectLabel = String(item.title ?? subject);
         }
       }
-      if (operation.status === "Running") return new Response(null, { status: 409, headers });
+      const prior = history.find((r) => r.commandKey === commandKey);
+      if (prior) {
+        return prior.fingerprint === fingerprint
+          ? Response.json(prior, { headers })
+          : Response.json({ code: "key-conflict", review: "operations" }, { status: 409, headers });
+      }
+      if (operation.status === "Running") {
+        return Response.json({ code: "busy", review: "operations" }, { status: 409, headers });
+      }
       operation = {
         id: crypto.randomUUID(),
+        commandKey,
+        fingerprint,
+        authority: "board",
+        action,
+        revision,
         mode,
         status: "Running",
         started: Date.now(),
@@ -930,27 +1413,84 @@ if (import.meta.main) {
         subjectLabel,
       };
       history = [operation, ...history].slice(0, 50);
+      if (journal) {
+        try {
+          await save();
+        } catch {
+          operation.status = "Failed · could not reserve this command";
+          operation.finished = Date.now();
+          return Response.json(problem("unavailable", "operations"), { status: 503, headers });
+        }
+      }
       void operate(operation, request).catch(() => console.error("Board history write failed"));
       return Response.json(operation, { status: 202, headers });
     }
     if (req.method !== "GET") return new Response(null, { status: 405, headers });
+    if (route === "/api/operations") {
+      return commandOrigin(req.headers, origin)
+        ? Response.json({ operation, history, preview }, { headers })
+        : new Response(null, { status: 403, headers });
+    }
     if (route === "/api/stats") {
       const range = url.searchParams.get("range") ?? "24h";
       if (!validRange(range)) return new Response(null, { status: 400, headers });
-      const [liveReading, catalogReading] = await Promise.all([readLive(), readCatalog(false)]);
+      const deliveryPage = Number(url.searchParams.get("deliveryPage") ?? 1);
+      if (!Number.isSafeInteger(deliveryPage) || deliveryPage < 1 || deliveryPage > 50000) {
+        return new Response(null, { status: 400, headers });
+      }
+      if (model) {
+        const [liveReading, policy] = await Promise.all([readLive(false), readRules(false)]);
+        const end = Date.now();
+        try {
+          const stats = await model.request({
+            kind: "stats",
+            range,
+            end,
+            sample: measured(range, meter, end),
+            downloads: liveReading.rows,
+            offline: Array.isArray(policy.rows) || policy.rows.storage === "unconfirmed",
+            policyStale: policy.stale || policy.refreshing,
+            liveStale: liveReading.stale || liveReading.refreshing,
+            page: deliveryPage,
+            summary: url.searchParams.get("summary") === "1",
+          });
+          return Response.json(stats, { headers });
+        } catch {
+          return new Response(null, { status: 503, headers });
+        }
+      }
+      const [liveReading, catalogReading, policy] = await Promise.all([
+        readLive(),
+        readCatalog(false),
+        readRules(),
+      ]);
+      const volumeUnavailable = !Array.isArray(policy.rows) &&
+        policy.rows.storage === "unconfirmed";
       const stats = libraryStats(
         range,
         meter,
         "rows" in catalogReading.rows ? catalogReading.rows.rows : null,
         liveReading.rows,
-        catalogReading.stale,
+        catalogReading.stale || policy.stale,
         liveReading.stale,
+        Date.now(),
+        {
+          receipts: "receipts" in catalogReading.rows ? catalogReading.rows.receipts : [],
+          volumeUnavailable,
+        },
       );
       if (url.searchParams.get("summary") === "1") {
         const { buckets: _b, active: _a, recent: _r, ...summary } = stats;
         return Response.json(summary, { headers });
       }
-      return Response.json(stats, { headers });
+      const page = Math.min(deliveryPage, Math.max(1, Math.ceil(stats.recent.length / 30)));
+      return Response.json({
+        ...stats,
+        deliveryPage: page,
+        activeCount: stats.active.length,
+        active: stats.active.slice(0, 30),
+        recent: stats.recent.slice((page - 1) * 30, page * 30),
+      }, { headers });
     }
     if (route === "/api/reference/workflows") {
       try {
@@ -961,7 +1501,11 @@ if (import.meta.main) {
         return new Response(null, { status: 503, headers });
       }
     }
-    if (route === "/api/changes") return changes.stream(headers);
+    if (route === "/api/changes") {
+      const stream = changes.stream(headers);
+      if (stream.ok) void sources.prepare?.();
+      return stream;
+    }
     if (route === "/api/feed/stream") return stream(headers);
     if (route === "/api/feed") {
       const item = url.searchParams.get("item"), run = url.searchParams.get("run");
@@ -969,7 +1513,7 @@ if (import.meta.main) {
         const result = run
           ? await runFeed(run, url.searchParams.get("kind") ?? "workflow")
           : item
-          ? await itemFeed(item)
+          ? extra ? await extra.events(item) : await itemFeed(item)
           : await overview();
         return result
           ? Response.json(result, { headers })
@@ -978,23 +1522,19 @@ if (import.meta.main) {
         return new Response(null, { status: 503, headers });
       }
     }
+    // Pre-cutover tabs must reload. Never send a full unpaged library.
     if (route === "/api/board") {
-      const [live, catalog] = await Promise.all([readLive(), readCatalog(false)]);
-      return Response.json({
-        live: live.revision && live.revision === url.searchParams.get("live")
-          ? {
-            revision: live.revision,
-            observed: live.observed,
-            stale: live.stale,
-            refreshing: live.refreshing,
-          }
-          : live,
-        catalog: catalogResponse(catalog, url.searchParams.get("catalog")),
-        operation,
-        history,
-        capabilities: { operate: Boolean(commandOrigin(req.headers, Deno.args[1])) },
-        preview,
-      }, { headers });
+      return new Response("Reload the library.", { status: 410, headers });
+    }
+    // Overlap the read-only Swamp queries with the browser's module loading.
+    // Reconcile through owner.read after subscription, sharing any outstanding reads.
+    if (!model && route === "/board.js" && localCommandRequest(req.headers, origin)) {
+      const warm = () => {
+        void readCatalog(false);
+        void readRules(false);
+      };
+      if (info) void info.completed.then(() => setTimeout(warm, 0), () => {});
+      else warm();
     }
     const asset = assets.get(route);
     return asset
@@ -1002,5 +1542,59 @@ if (import.meta.main) {
         headers: { ...headers, "Content-Type": asset.type + "; charset=utf-8" },
       })
       : new Response(null, { status: 404, headers });
+  };
+  if (!tracing) return handle;
+  return (req: Request, info?: { completed: Promise<void> }) => {
+    const id = crypto.randomUUID();
+    return correlated(id, async () => {
+      const done = span("http");
+      const response = await handle(req, info);
+      response.headers.set("X-Astra-Trace", id);
+      done?.({ status: response.status });
+      return response;
+    });
+  };
+}
+if (import.meta.main) {
+  mark("startup", undefined, 0);
+  const chats = new ChatStreams();
+  const transport = boardTransport("/run/hoardarr/board-library.sock");
+  const publishers = Deno.listen({ transport: "unix", path: chatSocket });
+  (async () => {
+    for await (const publisher of publishers) void chats.receive(publisher);
+  })();
+  const handler = await boardHandler({
+    preload: true,
+    model: { path: Deno.args[0] + ".catalog" },
+    origin: Deno.args[1],
+    journal: Deno.args[0],
+    stream: journalStream(),
+    chats,
+    catalog,
+    downloads: live,
+    library: (frame) =>
+      transport.send(
+        traceEnvelope(frame),
+        !!frame && typeof frame === "object" && "installationPolicy" in frame,
+      ),
+    prepare: transport.prepare,
+    policyLead: transport.policyLead,
+    command: async (request) => {
+      const socket = await Deno.connect({
+        transport: "unix",
+        path: "/run/hoardarr/board-command.sock",
+      });
+      try {
+        const out = socket.writable.getWriter();
+        await out.write(new TextEncoder().encode(request + "\n"));
+        out.releaseLock();
+        return await new Response(socket.readable).text();
+      } finally {
+        try {
+          socket.close();
+        } catch { /* already closed */ }
+      }
+    },
   });
+  Deno.serve({ path: "/run/hoardarr-board/http.sock" }, handler);
 }

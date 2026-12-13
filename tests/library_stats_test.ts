@@ -65,12 +65,20 @@ Deno.test("stats distinguish coverage, verified deliveries, and an unmeasured pe
     key: "m-42",
     title: "Movie",
     delivered: recent,
+    verified: true,
+    state: "transferred",
     hash: "a",
     archived: false,
     deliveries: deliveryEvents("m-42", {
       transferredAt: recent,
       bytes: 1000,
-      previousDeliveries: [{ at: old, bytes: 800 }],
+      previousDeliveries: [{
+        at: old,
+        status: "transferred",
+        sha256: "a".repeat(64),
+        remotePath: "Movie",
+        bytes: 800,
+      }],
     }),
   }, {
     id: "local-tv",
@@ -78,6 +86,8 @@ Deno.test("stats distinguish coverage, verified deliveries, and an unmeasured pe
     title: "Series · S01E03",
     episodeTitle: "Title",
     delivered: recent,
+    verified: true,
+    state: "transferred",
     archived: true,
     deliveries: deliveryEvents("e-33", { transferredAt: recent, bytes: 2000 }),
   }, { id: "pending-review" }];
@@ -104,6 +114,25 @@ Deno.test("stats distinguish coverage, verified deliveries, and an unmeasured pe
     stats.bytes,
     stats.activeMs,
   ], [1, 2, 50, 1000, 2, 3000, null, null]);
+  const incomplete = libraryStats(
+    "1h",
+    meter,
+    [{ ...catalog[0], verified: false }],
+    [],
+    false,
+    false,
+    epoch,
+  );
+  equal([incomplete.localCopies, incomplete.transfers], [0, 0]);
+  const offline = libraryStats("1h", meter, catalog, [], false, false, epoch, {
+    volumeUnavailable: true,
+  });
+  equal([offline.localCopies, offline.coveragePct, offline.localBytes, offline.transfers], [
+    null,
+    null,
+    null,
+    2,
+  ]);
   equal(stats.recent.map((r) => r.id), ["local-movie", "local-tv"]);
   equal(stats.active[0], {
     id: "local-movie",

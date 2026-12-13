@@ -70,19 +70,28 @@ function number(s?: number, n?: number) {
     ? "S" + String(s).padStart(2, "0") + "E" + String(n).padStart(2, "0")
     : undefined;
 }
-export function trackedIncidents(records: Projection[]) {
+export function trackedIncidents(records: Projection[], backoff?: string) {
   const unavailable = records.filter((r) => r.reviewKey && r.reason === "unavailable");
-  if (!unavailable.length) return [];
+  const limited = !!backoff && Date.parse(backoff) > Date.now();
+  if (!unavailable.length && !limited) return [];
   const lastSuccess = records.filter((r) => r.trackedList && r.observedAt).map((r) => r.observedAt!)
     .sort().at(-1);
   const observedAt = unavailable.map((r) => r.observedAt ?? "").sort().at(-1);
-  if (observedAt && lastSuccess && lastSuccess > observedAt) return [];
+  // A successful refresh of a different show cannot clear this incident.
+  const active = unavailable.filter((r) =>
+    !records.some((s) =>
+      s.trackedList === r.reviewKey?.replace(/-status$/, "-episodes") && s.observedAt &&
+      r.observedAt && s.observedAt > r.observedAt
+    )
+  );
+  if (!active.length && !limited) return [];
   return [{
     source: "TVmaze",
-    affected: [...new Set(unavailable.map((r) => r.title ?? "Tracked series"))],
+    kind: limited ? "rate-limit" : "unavailable",
+    affected: [...new Set(active.map((r) => r.title ?? "Tracked series"))],
     lastSuccess,
     observedAt,
-    nextProbeAt: unavailable.map((r) => r.retryAt).filter(Boolean).sort()[0],
+    nextProbeAt: limited ? backoff : active.map((r) => r.retryAt).filter(Boolean).sort()[0],
   }];
 }
 export function reviewRows(records: Projection[]) {
@@ -256,5 +265,81 @@ export function reviewRows(records: Projection[]) {
     };
   }).filter((r) =>
     r.candidates.length || !records.some((s) => s.reviewKey === r.id && s.ids?.length)
+  );
+}
+
+/**
+ * A provider list is evidence of a slot, never authorisation to acquire it.
+ * Show it only beside a confirmed series. The catalog wins on both ID and
+ * numbered slot, with disagreements left to the identity review queue.
+ */
+export function episodeCoverage(
+  records: Projection[],
+  metadata: Projection[],
+  labels: Map<string, string>,
+) {
+  const series = new Map<string, number>();
+  const occupied = new Set<string>(), claimed = new Set<string>();
+  const slot = (id: number, s: number, n: number) => [id, s, n].join("/");
+  for (const r of records) {
+    const id = r.seriesCatalogId ?? r.showTmdbId;
+    if (!r.showName || !id) continue;
+    if (r.tvmazeSeriesId) series.set("tvmaze/" + r.tvmazeSeriesId, id);
+    if (r.showTmdbId) series.set("tmdb/" + r.showTmdbId, id);
+    if (r.tvmazeEpisodeId) claimed.add("tvmaze/" + r.tvmazeEpisodeId);
+    if (r.tmdbEpisodeId) claimed.add("tmdb/" + r.tmdbEpisodeId);
+    if (r.seasonNumber != null && r.episodeNumber) {
+      occupied.add(slot(id, r.seasonNumber, r.episodeNumber));
+    }
+  }
+  const sightings = [...metadata];
+  for (const list of records) {
+    if (!list.trackedList || !list.sourceShow) continue;
+    for (const episode of list.episodes ?? []) {
+      if (episode.type !== "regular" || !episode.season || !episode.number) continue;
+      sightings.push({
+        showTmdbId: list.trackedTmdbId,
+        tvmazeSeriesId: list.sourceShow.id,
+        showName: list.sourceShow.name,
+        seasonNumber: episode.season,
+        episodeNumber: episode.number,
+        episodeTitle: episode.name,
+        airDate: episode.airdate,
+        tvmazeEpisodeId: episode.id,
+        observedAt: list.observedAt,
+      });
+    }
+  }
+  const seen = new Set<string>();
+  return sightings.sort((a, b) => (b.observedAt ?? "").localeCompare(a.observedAt ?? "")).flatMap(
+    (r) => {
+      const id = series.get("tvmaze/" + r.tvmazeSeriesId) ?? series.get("tmdb/" + r.showTmdbId) ??
+        (r.tmdbEpisodeId ? r.showTmdbId : undefined);
+      const key = r.tmdbEpisodeId ? "tmdb/" + r.tmdbEpisodeId : "tvmaze/" + r.tvmazeEpisodeId;
+      if (
+        !id || !r.showName || r.seasonNumber == null || !r.episodeNumber || claimed.has(key) ||
+        seen.has(key)
+      ) return [];
+      const code = slot(id, r.seasonNumber, r.episodeNumber);
+      if (occupied.has(code)) return [];
+      occupied.add(code);
+      seen.add(key);
+      const seriesKey = "s-" + id, show = labels.get(seriesKey) ?? r.showName;
+      return [{
+        id: "observed-" + key.replace("/", "-"),
+        seriesKey,
+        show,
+        showId: id,
+        providerName: r.showName,
+        title: show + " · " + number(r.seasonNumber, r.episodeNumber),
+        episodeTitle: r.episodeTitle,
+        season: r.seasonNumber,
+        episode: r.episodeNumber,
+        airDate: r.airDate,
+        source: r.tmdbEpisodeId ? "TMDB" : "TVmaze",
+        observedAt: r.observedAt,
+        state: "unrequested",
+      }];
+    },
   );
 }

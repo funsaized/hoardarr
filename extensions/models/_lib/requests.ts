@@ -2,10 +2,12 @@ import { episodeCatalogId, EpisodeIdentityFields, hasEpisodeIdentity } from "./c
 import { hasMovieIdentity, movieCatalogId, MovieIdentityFields } from "./catalog_identity.ts";
 /** Durable request contracts and deterministic progress/priority calculations. */
 import { z } from "npm:zod@4.5.1";
+import { releaseHold, supersedesSearch } from "./policy.ts";
 import { createHash } from "node:crypto";
 
 export const RequestId = z.string().regex(/^r-[a-f0-9]{64}$/);
 export const CandidateSchema = z.object({
+  originalTitle: z.string().max(500).optional(),
   ...MovieIdentityFields,
   mediaKind: z.enum(["movie", "tv"]),
   title: z.string().min(1).max(500),
@@ -99,7 +101,18 @@ export const ExpansionInput = z.object({
   intent: IntentSchema,
 });
 export const TargetsArgs = z.object({ requests: z.array(ExpansionInput).min(1).max(20) });
+// This is metadata from the same lookup, never an additional target.
+export const ObservedEpisode = z.object(EpisodeTarget.shape).pick({
+  showTmdbId: true,
+  tmdbEpisodeId: true,
+  showName: true,
+  seasonNumber: true,
+  episodeNumber: true,
+  episodeTitle: true,
+  airDate: true,
+});
 export const TargetsResult = z.object({
+  observed: z.array(ObservedEpisode).max(20000).optional(),
   requestId: RequestId,
   fingerprint: z.string(),
   checkedAt: z.iso.datetime(),
@@ -107,7 +120,18 @@ export const TargetsResult = z.object({
   targets: z.array(TargetSchema).max(20000),
   error: z.string().nullable(),
 });
+export const ResolveFinale = z.strictObject({
+  id: RequestId,
+  revision: z.iso.datetime(),
+  key: z.uuid(),
+  episode: z.number().int().min(1).max(10000),
+});
+export const Finale = ResolveFinale.omit({ id: true }).extend({
+  at: z.iso.datetime(),
+  actor: z.enum(["board", "operator"]),
+});
 export const RequestSchema = ExpansionInput.extend({
+  finale: Finale.optional(),
   text: z.string().max(4000),
   resolutionId: z.uuid(),
   targets: z.array(TargetSchema).max(20000).nullable(),
@@ -117,6 +141,7 @@ export const RequestSchema = ExpansionInput.extend({
   nextResolutionAt: z.iso.datetime().nullable(),
   endedAt: z.iso.datetime().optional(),
   discovery: z.object({
+    actor: z.enum(["board", "operator", "automation"]).optional(),
     brief: z.uuid(),
     run: z.string().regex(/^[a-f0-9]{64}$/),
     revision: z.number().int().positive(),
@@ -124,12 +149,37 @@ export const RequestSchema = ExpansionInput.extend({
     automatic: z.boolean(),
   }).optional(),
   copySelection: z.object({
+    absence: z.strictObject({
+      verifiedAt: z.iso.datetime(),
+      revision: z.string().regex(/^[a-f0-9]{64}$/),
+    }).optional(),
     subject: z.string(),
     season: z.number().int().nonnegative().optional(),
     deliveries: z.record(z.string(), z.iso.datetime()),
   }).optional(),
 });
 export type MediaRequest = z.infer<typeof RequestSchema>;
+// Preserve the original intent and idempotency fingerprint when an owner
+// later identifies the end of an open season.
+export function currentSelection(r: Pick<MediaRequest, "intent" | "finale">) {
+  return r.finale ? { ...r.intent.selection, finalEpisode: r.finale.episode } : r.intent.selection;
+}
+export function membershipRevision(r: Pick<MediaRequest, "acceptedAt" | "expandedAt" | "finale">) {
+  const revision = r.expandedAt ?? r.acceptedAt;
+  return r.finale && r.finale.at > revision ? r.finale.at : revision;
+}
+export function coversFinale(targets: Target[] | null, episode?: number) {
+  return !!episode && !!targets &&
+    new Set(
+        targets.flatMap((t) =>
+          t.mediaKind === "episode" && t.episodeNumber <= episode ? [t.episodeNumber] : []
+        ),
+      ).size === episode;
+}
+export function endReason(r: Pick<MediaRequest, "endedAt" | "targets" | "intent" | "finale">) {
+  if (!r.endedAt) return;
+  return coversFinale(r.targets, currentSelection(r).finalEpisode) ? "finale" : "stopped";
+}
 export const continuingScope = (scope: string) => scope === "follow" || scope === "through-finale";
 export const follows = (r: MediaRequest) => continuingScope(r.intent.selection.scope) && !r.endedAt;
 export const requestId = (key: string) => `r-${createHash("sha256").update(key).digest("hex")}`;
@@ -195,7 +245,10 @@ export function validateTargets(
   if (["movie", "episode", "latest"].includes(selection.scope) && targets.length > 1) {
     throw new Error("Single-item request contains multiple targets");
   }
-  return targets;
+  // A result can have been researched before the narrower boundary was
+  // recorded. Check the original identity above, then cap only new demand.
+  const end = request.finale?.episode;
+  return end ? targets.filter((t) => t.mediaKind === "episode" && t.episodeNumber <= end) : targets;
 }
 
 type Row = Record<string, unknown>;
@@ -209,7 +262,7 @@ export function requestProgress(
   request: MediaRequest,
   movies: Row[],
   episodes: Row[],
-  searches: Record<string, { nextSearchAt?: string; outcome?: string }> = {},
+  searches: Record<string, { searchedAt?: string; nextSearchAt?: string; outcome?: string }> = {},
   now = new Date(),
   maxAttempts = { movie: 3, episode: 3 },
 ) {
@@ -238,10 +291,25 @@ export function requestProgress(
     const delivered = !!delivery && !awaitingArchive;
     const blocked = row?.status === "ignored" || row?.status === "failed" &&
         Number(row.attempts) >= maxAttempts[target.mediaKind];
+    const current =
+      retry?.searchedAt && row && supersedesSearch(target.mediaKind, row, retry.searchedAt)
+        ? undefined
+        : retry;
+    const canSearch = row && !delivered && !future && !awaitingArchive && !blocked &&
+      (row.status === "wanted" ||
+        row.status === "failed" && Number(row.attempts) < maxAttempts[target.mediaKind]) &&
+      !releaseHold(target.mediaKind, row.infoHash, row.error) &&
+      !(target.mediaKind === "movie" && current?.outcome === "selected");
     return {
       key,
+      title: target.mediaKind === "episode" ? target.episodeTitle : target.title,
+      ...(target.mediaKind === "episode"
+        ? { season: target.seasonNumber, episode: target.episodeNumber, airDate: target.airDate }
+        : {}),
+      missingAt: delivery?.missingAt ?? null,
       infoHash: typeof row?.infoHash === "string" ? row.infoHash : null,
       releaseState: typeof row?.status === "string" ? row.status : null,
+      verifiedAt: delivery?.transferredAt ?? null,
       archivedAt: delivery?.archivedAt ?? null,
       state: awaitingArchive
         ? "awaiting-archive"
@@ -253,8 +321,8 @@ export function requestProgress(
         ? "blocked"
         : String(row?.status ?? "queued"),
       error: row?.error ?? row?.noMatchReason ?? null,
-      nextSearchAt: retry?.nextSearchAt ?? null,
-      searchOutcome: retry?.outcome ?? null,
+      nextSearchAt: canSearch ? current?.nextSearchAt ?? null : null,
+      searchOutcome: current?.outcome ?? null,
     };
   });
   const counts: Record<string, number> = {};
@@ -278,15 +346,19 @@ export function requestProgress(
   return {
     id: request.id,
     media: request.intent.media,
-    selection: request.intent.selection,
+    selection: currentSelection(request),
+    ...(request.finale ? { finale: request.finale } : {}),
+    ...(request.endedAt ? { endReason: endReason(request) } : {}),
     acceptedAt: request.acceptedAt,
     status: follows(request) && ["fulfilled", "unavailable"].includes(status)
       ? "following"
       : status,
     following: follows(request),
     endedAt: request.endedAt ?? null,
-    revision: request.expandedAt ?? request.acceptedAt,
+    revision: membershipRevision(request),
     expanded: request.targets !== null,
+    expandedAt: request.expandedAt,
+    discovery: request.discovery,
     total: request.targets?.length ?? null,
     delivered,
     counts,

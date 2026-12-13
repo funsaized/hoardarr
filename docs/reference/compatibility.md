@@ -7,7 +7,7 @@
 | Hoardarr                | 0.2.0                                                                                      |
 | Application runtime     | Deno 2.9.8                                                                                 |
 | Swamp official baseline | `20261105.030003.0-sha.363a1dad`                                                           |
-| Native Swamp derivative | Same source plus `swamp-control-plane.patch`; explicit build identity in pins              |
+| Native Swamp derivative | `swamp-control-plane.patch` and `swamp-query-session.patch`, applied in order              |
 | Torlink                 | `torlnk` 1.10.0, source `c9f0ab0e90e9d02b63ecbb860d0f51722893e579` plus durable patch      |
 | Node                    | 22.21.1                                                                                    |
 | Compose gateway         | Gluetun 3.41.3                                                                             |

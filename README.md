@@ -13,11 +13,11 @@ priority, then returns to the gaps in your collection. You decide how much work 
 run. A busy week of movie releases has its own allowance, so you can leave movie discovery on while
 working through a long TV backlog.
 
-You can also ask for one episode. Open the Night Shift terminal on the native dashboard and tell
-your agent, "Download Severance (2022) season 1 episode 3." Pi records the request. You can close
-the conversation there. [Swamp](https://github.com/swamp-club/swamp) runs the schedule, and Torlink
-keeps downloading between runs. Routine processing uses no model calls. When the file is ready,
-Hoardarr checks its size and hash, records where it landed, and only then cleans up the staged copy.
+You can also ask for one episode. Type “Get Severance (2022) S01E03” in **Ask** on the native
+dashboard. If two shows match, choose the right one. Once Hoardarr accepts the request, you can
+close the browser. [Swamp](https://github.com/swamp-club/swamp) runs the schedule, and Torlink keeps
+downloading between runs. Routine processing uses no model calls. When the file is ready, Hoardarr
+checks its size and hash, records where it landed, and only then cleans up the staged copy.
 
 The native appliance keeps the VPN inside the VM. Your host keeps its own routes, including
 Tailscale, and you can still reach the guest through its management connection if the media VPN
@@ -96,8 +96,9 @@ large batch can take time. Between runs the downloader keeps working.
 
 On the native profile, startup checks the installation identity, enrolled storage and commissioning
 record. Compose relies on Gluetun's firewall and container network namespace. You operate both
-through the CLI or Swamp. Pi comes with the native profile. The native queue board shows transfers
-and episode coverage. Operators can also start a media run. [Open the board](#live-queue-board).
+through the CLI or Swamp. The native profile includes Pi and the
+[owner board](#find-your-way-around-the-library). You can review decisions, check transfers and see
+which episodes you have. Operators can also start a media run.
 
 ## Installation
 
@@ -193,8 +194,11 @@ cd /ABSOLUTE/SHARED/QUALIFICATION
 devvm --layers hoardarr --tools none --agents pi --network open --ports none --no-git-protect --no-input
 ```
 
-Generate an RSA recovery key on the host. Keep its private key there, mode 600; transfer only its
-public key to the guest. From the management shell:
+Generate an RSA recovery key on the host. Keep its private key there with mode 600. Transfer only
+its public key to the guest. Before provisioning, put the qualification account's Swamp JSON (`key`
+and `signinToken`) in `secrets/swamp.json` under the shared project. The service user must own the
+directory and file. Use mode 700 for the directory and 600 for the file. Swamp needs these
+credentials during initialization. Run the following command in the guest management shell.
 
 ```sh
 sudo hoardarr-provision fresh \
@@ -203,9 +207,8 @@ sudo hoardarr-provision fresh \
 ```
 
 Provisioning creates identity and storage markers, the guest control checkout and observation
-sockets. Media services stay disabled and admissions closed. Save Swamp's `key`/`signinToken` JSON
-in `P/secrets/swamp.json`, owned by the service UID with mode 600. Store TMDB credentials through
-the hidden prompt:
+sockets. Media services stay disabled and admissions closed. Store the TMDB key at the hidden prompt
+with this command.
 
 ```sh
 sudo hoardarr-operator swamp vault put hoardarr TMDB_API_KEY
@@ -475,10 +478,10 @@ session.
 After a media run releases the library, an enrolled Pi can review unresolved movie, series and
 episode identities. Hoardarr sends catalog and provider evidence in batches of up to six episodes
 from one season, or one movie or series at a time. The curator returns a decision and a reason.
-Hoardarr checks the current evidence again before applying a link. Unanswered cases stay in
-**Attention** while other titles continue. Run `sudo hoardarr-operator identity preview` to inspect
-tracked episodes against the current catalog. Set `guest.identityAgent: false` to disable curator
-calls.
+Hoardarr checks the current evidence again before applying a link. Open cases appear in
+**Decisions** when you can resolve them. **Activity** shows other repairs while unrelated work
+continues. Run `sudo hoardarr-operator identity preview` to inspect tracked episodes against the
+current catalog. Set `guest.identityAgent: false` to disable curator calls.
 
 Try asking: “Give me a read-only health summary,” “Download Severance (2022) season 1 episode 3,” or
 “Finish the remaining episodes of The Good Place (2016).” Include a year for ambiguous titles.
@@ -706,50 +709,42 @@ Swamp listens on guest loopback 9090, Torlink on 9161. The host helper
 `~/.hoardarr-host/tools/bin/hoardarr-host-operator` can invoke the protected operator through its
 enrolled management transport.
 
-### Night Shift
+### Find your way around the library
 
-Open Night Shift to browse the shelf or ask the terminal for a movie, episode, season or series.
-Select a title to give the agent that context. To add a title, select a match from the title search.
-Rename changes the display label. Get copy requests a missing file. To remove local files, review
-the verified selection and confirm it. Earlier delivery receipts remain available. The board saves
-messages and streams Pi’s replies as they arrive.
-[Library agent interface](docs/how-to/library-agent.md)
+Start in **Today**. If two episodes share a number, choose **Review** to compare the titles, air
+dates and sources. A link tells Hoardarr which episode the provider meant. An exclusion lasts while
+the evidence stays the same. Open **Decisions** to return to an unanswered question.
 
-**Stats** shows received bytes, verified deliveries, active transfer minutes and the percentage of
-cataloged copies on disk. Choose the last hour, day or week, then select a reading to inspect its
-chart. Select a delivery to open that item. Bytes and active minutes accumulate from downloader
-observations. The page identifies gaps in that history, including when a fresh meter starts.
-Coverage describes current holdings in every time range.
+**Today** also shows new arrivals. Open a delivery to see the file path and checksum. **Mark shown
+as seen** clears the displayed receipts. A later delivery stays unread.
 
-**Transfers** shows download progress, speed, queue position and seeding. Select a transfer to
-inspect its history.
+**Library** opens on your shelf. Search by name, year or episode code, such as `S02E13`. Switch to
+**All** to include wanted, saved and archived records. Open a series to see which episodes aired,
+what you requested and which files reached the library. **Manage** lets you rename a title or change
+its artwork. Export files before you remove local copies. Hoardarr keeps the history and creates no
+backup.
 
-**Catalog** searches movie titles, shows, episode names and codes such as `S02E13`. Combine a media
-type with Wanted, Available locally or Archived. Open a show to browse its seasons.
+In **Discover**, choose **Edit example** to try a Friday search. Check the region, time zone and
+runtime in **Preview brief**. Saving a suggestion brief lets Hoardarr look for films. You choose
+which ones to get.
 
-Open **All deliveries** for a dated history, including earlier copies of a movie. Select a delivery
-to inspect the title. In **Activity**, choose **Operations** to check a command result or **Service
-feed** to inspect behavior runs, workflow steps and available logs. Pausing the feed leaves
-downloader readings active. In a title’s **Item timeline**, choose **Newest first** for recent
-changes or **Oldest first** to follow the title through delivery. Dates and times are local. A
-starting byte count gives the downloader a baseline. Two comparable readings with the same byte
-count produce a “No new bytes” entry.
+**Activity** shows transfers, deliveries, requests, repairs, operations and the service feed.
+**Stats** charts bytes received, verified deliveries and time with measured progress over the last
+hour, day or week. Gaps mark periods without comparable readings. Coverage always describes current
+holdings. **Reference** lists command effects, workflow steps and imported history. Press Ctrl+K to
+search commands.
 
-**Attention** groups failed searches by outcome. Expand a group to see the affected titles. Episode
-reviews group the remaining candidates by season. Hover over an episode action or focus it with the
-keyboard to read its effect. On a phone, tap it to review the same explanation before confirming.
-Link a provider record when its title, number and air date identify the catalog episode. Exclude it
-to skip the record while that evidence stays the same. Fix provider sign-in before retrying a failed
-search. For a second opinion, open **Resolution guide & agent help** and choose **Ask your agent
-about this item** to attach its evidence to a message.
+Open **Automation** to see the schedule, limits, recent runs and anything holding up work. The
+catalog check time tells you when Hoardarr last read the records. An earlier change time can mean
+that nothing has changed since then. The update connection has its own status.
 
-**Reference** opens Attention and Activity. It lists operator commands by task and explains their
-effects. Choose **Workflow steps** to see which commands the installed workflows use for discovery,
-acquisition, delivery and recovery. Search either list by command name or purpose.
+See [Ask and standing instructions](docs/how-to/library-agent.md) for a walkthrough and the agent
+interface. The [owner board reference](docs/reference/owner-board.md) covers permissions, recovery
+and local qualification.
 
-Each resolution calls the Swamp method `pipeline.resolveAttention`. For example, to retry a specific
-failed search from the operator CLI, use the item key and search timestamp from the dashboard’s
-technical details.
+For episode and transfer decisions the board calls `pipeline.resolveAttention`. For example, to
+retry a specific failed search from the operator CLI, use the item key and search timestamp from the
+dashboard’s technical details.
 
 ```sh
 sudo hoardarr-operator resolve retry --target "$item_key" --revision "$searched_at"
@@ -763,8 +758,8 @@ The local SSH tunnel can also reach the board at `http://127.0.0.1:9184/`.
 The board samples transfers about every five seconds during downloads and every 15 seconds when
 idle. An open dashboard receives fresh readings as they arrive. Catalog changes appear after
 actions, transfer state changes or the next catalog check, about every 20 seconds while the
-dashboard is open. The service feed streams messages and checks run history about every seven
-seconds. Tabs share readings.
+dashboard is open. The service feed streams messages while open and checks run history on refresh.
+Tabs share readings.
 
 To open the board on an enrolled host with the standard inventory, install the user tunnel unit and
 select the enrolled VM. Run these commands on the host after provisioning the image.
@@ -1137,7 +1132,7 @@ hoardarr.yaml -> Deno CLI -> Swamp behaviors and workflow DAG
 | Deno                          | 2.9.8                                                                                   |
 | Node                          | 22.21.1                                                                                 |
 | Official Swamp (demo/Compose) | `20261105.030003.0-sha.363a1dad`                                                        |
-| Native Swamp                  | The same source plus the durable datastore/control-plane patch and derivative identity  |
+| Native Swamp                  | Swamp plus the durable storage and local query session patches                          |
 | Torlink                       | 1.10.0, source `c9f0ab0e90e9d02b63ecbb860d0f51722893e579`, plus the durable-state patch |
 | Pi                            | DevVM native shared tool; exact build recorded at enrollment                            |
 | Gluetun                       | 3.41.3                                                                                  |

@@ -555,12 +555,54 @@ async function ingestTracked(owner: string, ctx: Context) {
         "episode",
         assessment.details.filter((d) => outstanding.includes(d.id)),
       );
-    } else if (
-      (await ctx.readModelData("pipeline", "episodeReview")).some((r) =>
+    } else {
+      const priorReview = (await ctx.readModelData("pipeline", "episodeReview")).find((r) =>
         r.name === "review-" + record.name && !r.attributes.resolved
-      )
-    ) {
-      await recordReview([], "Episode review complete", true);
+      )?.attributes;
+      if (priorReview) {
+        const details = z.array(z.number()).parse(priorReview.ids).map((id) => {
+          const entry = list.episodes.find((e) => e.id === id);
+          const decision = decisions.get(decisionName("review-" + record.name, id));
+          if (priorReview.entityType === "series") {
+            return {
+              id,
+              action: "series",
+              reason: "The current series identity passed reconciliation.",
+            };
+          }
+          if (
+            entry && decision?.action === "exclude" &&
+            episodeRevision(show.id, entry) === decision.revision
+          ) {
+            return {
+              id,
+              action: "exclude",
+              reason: "The saved exclusion still matches the current evidence.",
+            };
+          }
+          if (existing.some((e) => e.tvmazeEpisodeId === id)) {
+            return {
+              id,
+              action: "linked",
+              reason: "The provider episode now has a catalog identity.",
+            };
+          }
+          return {
+            id,
+            action: "cleared",
+            reason: entry
+              ? "The current evidence no longer requires a choice."
+              : "This candidate left the provider list.",
+          };
+        });
+        await recordReview(
+          [],
+          "Reconciliation closed this review. New conflicting evidence can reopen it.",
+          true,
+          "episode",
+          details,
+        );
+      }
     }
   }
   return write(ctx, "summary", { ok: true });
@@ -817,7 +859,7 @@ async function ingestDiscoveries(
 }
 export const model = {
   type: "@funsaized/hoardarr/pipeline",
-  version: "2026.12.09.1",
+  version: "2026.12.12.1",
   upgrades: [{
     toVersion: "2026.11.11.1",
     description: "Preserve existing arguments; new native settings are optional or defaulted",
@@ -910,6 +952,14 @@ export const model = {
   }, {
     toVersion: "2026.12.09.1",
     description: "Limit automatic feed admissions to recent digital releases",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: "2026.12.11.1",
+    description: "Retain observations and count subsequent comparable readings",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: "2026.12.12.1",
+    description: "Keep publication, transfer and switch records when upgrading the owner board",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: Globals,
@@ -1249,10 +1299,12 @@ export const model = {
           ),
           ...tvSearch,
         ];
-        if (acquisition && !args.requestId && ctx.globalArgs.expectedInterface) {
-          const journal = (await ctx.readModelData("pipeline", "releaseSwitch")).map((r) =>
+        const journal = all.some((r) => r.infoHash)
+          ? (await ctx.readModelData("pipeline", "releaseSwitch")).map((r) =>
             ReleaseSwitch.parse(r.attributes)
-          );
+          )
+          : [];
+        if (acquisition && !args.requestId && ctx.globalArgs.expectedInterface) {
           const health = new Map(
             (await ctx.readModelData("pipeline", "transferObservation")).map(
               (r) => [r.name, TransferObservation.parse(r.attributes)],
@@ -1265,6 +1317,7 @@ export const model = {
               j.key === r.key && !["committed", "cancelled"].includes(j.phase)
             );
             if (pending) {
+              // Disabling new switches leaves previously detached attempts recoverable.
               return needsCandidateRefresh(
                 pending,
                 Date.now(),
@@ -1338,10 +1391,21 @@ export const model = {
         const active = all.filter((r) =>
           ["downloading", "seeding"].includes(r.status) && r.infoHash
         );
-        const activeHashes = new Set(active.map((r) => r.infoHash));
-        const stopped = all.filter((r) =>
-          r.status === "seed-stopped" && r.infoHash && !activeHashes.has(r.infoHash)
-        );
+        // A rejection can delete bytes. Keep every control list disjoint and
+        // reserve both sides of a switch until it is committed or cancelled.
+        const claims = new Map<string, number>();
+        for (const item of all) {
+          const hash = item.infoHash?.toLowerCase();
+          if (hash) claims.set(hash, (claims.get(hash) ?? 0) + 1);
+        }
+        for (const attempt of journal) {
+          if (attempt.phase === "committed" || attempt.phase === "cancelled") continue;
+          claims.delete(attempt.oldHash);
+          claims.delete(attempt.candidate.infoHash);
+        }
+        const exclusive = (hash: unknown): hash is string =>
+          typeof hash === "string" && claims.get(hash.toLowerCase()) === 1;
+        const stopped = all.filter((r) => r.status === "seed-stopped" && exclusive(r.infoHash));
         const cleanedKeys = new Set([
           ...movieRows.filter((r) => r.localCleanedAt).map((r) => `m-${movieCatalogId(r)}`),
           ...episodeRows.filter((r) => r.localCleanedAt).map((r) => `e-${episodeCatalogId(r)}`),
@@ -1421,23 +1485,12 @@ export const model = {
             input: r.input!,
             seedTime: ctx.globalArgs.seedTime,
           })),
-          rejectedIds: [
-            ...new Set(
-              episodeRows.filter((r) =>
-                r.status === "failed" && r.error === "identity-mismatch" && r.infoHash &&
-                ![...movieRows, ...episodeRows].some((other) =>
-                  other !== r && other.infoHash === r.infoHash &&
-                  other.error !== "identity-mismatch"
-                )
-              ).map((r) => String(r.infoHash)),
-            ),
-          ].slice(0, 100),
+          rejectedIds: episodeRows.filter((r) =>
+            r.status === "failed" && r.error === "identity-mismatch" && exclusive(r.infoHash)
+          ).map((r) => String(r.infoHash)).slice(0, 100),
           activeIds: [...new Set(active.map((r) => r.infoHash!))].slice(0, 100),
           replacementIds: movieRows.filter((r) =>
-            r.error === MOVIE_REPLACEMENT_PENDING && typeof r.infoHash === "string" &&
-            ![...movieRows, ...episodeRows].some((other) =>
-              other !== r && String(other.infoHash).toLowerCase() === r.infoHash
-            )
+            r.status === "failed" && r.error === MOVIE_REPLACEMENT_PENDING && exclusive(r.infoHash)
           ).map((r) => String(r.infoHash)).slice(0, 100),
           stoppedIds: [...new Set(stopped.map((r) => r.infoHash!))].slice(0, 100),
           deliveries: deliveryBatch(delivery),
@@ -1638,19 +1691,16 @@ export const model = {
             { ok: boolean; error?: string; code?: string; retryAt?: number }
           >;
         }[];
+        const pending = ctx.globalArgs.expectedInterface
+          ? (await ctx.readModelData("pipeline", "releaseSwitch")).map((r) =>
+            ReleaseSwitch.parse(r.attributes)
+          )
+            .filter((s) => s.phase !== "committed" && s.phase !== "cancelled")
+          : [];
         const recovering = new Set(
-          ctx.globalArgs.expectedInterface
-            ? (await ctx.readModelData("pipeline", "releaseSwitch")).map((r) =>
-              ReleaseSwitch.parse(r.attributes)
-            )
-              .filter((r) =>
-                needsCandidateRefresh(
-                  r,
-                  Date.now(),
-                  ctx.globalArgs.switchPolicy.candidateMaxAgeHours,
-                )
-              ).map((r) => r.key)
-            : [],
+          pending.filter((r) =>
+            needsCandidateRefresh(r, Date.now(), ctx.globalArgs.switchPolicy.candidateMaxAgeHours)
+          ).map((r) => r.key),
         );
         if (ctx.globalArgs.expectedInterface && ctx.globalArgs.stagingRoot && args.searchOk) {
           const observations = await ctx.readModelData("pipeline", "transferObservation");
@@ -1675,7 +1725,15 @@ export const model = {
             ) {
               continue;
             }
-            const claimed = owners.filter((r) => r.infoHash === health.sample.hash);
+            if (
+              pending.some((s) =>
+                s.key === query.key || s.oldHash === health.sample.hash ||
+                s.candidate.infoHash === health.sample.hash
+              )
+            ) continue;
+            const claimed = owners.filter((r) =>
+              typeof r.infoHash === "string" && r.infoHash.toLowerCase() === health.sample.hash
+            );
             if (
               claimed.length !== 1 || claimed[0].status !== "downloading" ||
               catalogNumber(claimed[0], kind) !== id
@@ -2012,7 +2070,7 @@ export const model = {
           ).data;
           if (retry?.pending) await finishMetadataRetry(ctx, args.owner, ctx.globalArgs, retry);
         }
-        const present = new Set(snapshots.map((torrent) => torrent.infoHash));
+        const present = new Set(snapshots.map((torrent) => String(torrent.infoHash).toLowerCase()));
         const pendingSwitches = ctx.globalArgs.stagingRoot
           ? (await ctx.readModelData("pipeline", "releaseSwitch")).map((r) =>
             ReleaseSwitch.parse(r.attributes)
@@ -2024,7 +2082,7 @@ export const model = {
             ...(pendingSwitches.length ? { pendingSwitches } : {}),
           });
           // Reconcile a remove that succeeded before its acknowledgement was persisted.
-          await markDetached(ctx, kind, (hash) => !present.has(hash));
+          await markDetached(ctx, kind, (hash) => !present.has(hash.toLowerCase()));
         }
         const observations = await recordTransferHealth(ctx, snapshot);
         const summary = await write(ctx, "summary", { ok: true });

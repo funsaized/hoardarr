@@ -29,7 +29,14 @@ export const TransferObservation = z.object({
   idleMs: z.number().nonnegative(),
   byteRate: z.number().positive().optional(),
   etaSeconds: z.number().nonnegative().optional(),
-  events: z.array(z.object({ at: z.number(), decision: Decision })).max(8),
+  events: z.array(
+    z.object({
+      at: z.number(),
+      until: z.number().optional(),
+      count: z.number().int().positive().optional(),
+      decision: Decision,
+    }),
+  ).max(8),
 });
 type Observation = z.infer<typeof TransferObservation>;
 
@@ -79,11 +86,21 @@ export function observeTransfer(
       }
     }
   }
-  if (observation.decision !== prior?.decision) {
+  const last = observation.events.at(-1);
+  if (
+    !last || last.decision !== observation.decision || before?.session !== sample.session ||
+    sample.observedAt - before.observedAt > policy.maxGapMs
+  ) {
     observation.events = [
       ...observation.events.slice(-7),
-      { at: sample.observedAt, decision: observation.decision },
+      { at: sample.observedAt, until: sample.observedAt, count: 1, decision: observation.decision },
     ];
+  } else {
+    observation.events = [...observation.events.slice(0, -1), {
+      ...last,
+      until: sample.observedAt,
+      count: (last.count ?? 1) + 1,
+    }];
   }
   return observation;
 }

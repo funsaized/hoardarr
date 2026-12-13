@@ -6,6 +6,7 @@ import {
   EpisodeTarget,
   type Intent,
   type MediaRequest,
+  ObservedEpisode,
   ResolutionSchema,
   ResolveArgs,
   type Target,
@@ -112,6 +113,8 @@ export async function resolveTitle(
       id: number;
       title?: string;
       name?: string;
+      original_title?: string;
+      original_name?: string;
       release_date?: string | null;
       first_air_date?: string | null;
     },
@@ -120,6 +123,7 @@ export async function resolveTitle(
       tmdbId: row.id,
       mediaKind: kind,
       title: row.title ?? row.name,
+      originalTitle: row.original_title ?? row.original_name,
       year: yearOf(kind === "movie" ? row.release_date : row.first_air_date),
       url: `https://www.themoviedb.org/${kind}/${row.id}`,
     });
@@ -135,6 +139,8 @@ export async function resolveTitle(
       results: z.array(z.object({
         id: z.number().int().positive(),
         title: z.string().optional(),
+        original_title: z.string().optional(),
+        original_name: z.string().optional(),
         name: z.string().optional(),
         release_date: z.string().nullish(),
         first_air_date: z.string().nullish(),
@@ -166,6 +172,7 @@ export async function resolveTitle(
 export async function expandTargets(
   input: z.infer<typeof TargetsArgs>["requests"][number],
   get: Get,
+  observed?: z.infer<typeof ObservedEpisode>[],
 ): Promise<Target[]> {
   const { media, selection, category }: Intent = input.intent;
   const discoveredAt = new Date().toISOString();
@@ -186,7 +193,7 @@ export async function expandTargets(
   }
   const show = Show.parse(await get(`/tv/${media.tmdbId}`));
   if (show.id !== media.tmdbId) throw new Error("TMDB series identity changed");
-  const seasons = selection.season
+  const seasons = selection.season !== undefined
     ? [selection.season]
     : [...new Set(show.seasons.map((s) => s.season_number).filter((s) => s > 0))].sort((a, b) =>
       a - b
@@ -199,8 +206,22 @@ export async function expandTargets(
       ? [Episode.parse(await get(`${base}/episode/${selection.episode}`))]
       : z.object({ episodes: z.array(Episode) }).parse(await get(base)).episodes;
     for (const episode of episodes) {
-      if (selection.finalEpisode && episode.episode_number > selection.finalEpisode) continue;
       if (episode.season_number !== season) throw new Error("TMDB season identity changed");
+      if (observed) {
+        if (observed.length >= 20000) throw Error("Series exceeds the supported episode limit");
+        observed.push(
+          ObservedEpisode.parse({
+            showTmdbId: show.id,
+            showName: show.name,
+            tmdbEpisodeId: episode.id,
+            seasonNumber: season,
+            episodeNumber: episode.episode_number,
+            episodeTitle: episode.name || null,
+            airDate: episode.air_date || null,
+          }),
+        );
+      }
+      if (selection.finalEpisode && episode.episode_number > selection.finalEpisode) continue;
       if (selection.scope === "episode" && !episode.air_date) {
         throw new Error("Requested episode has no scheduled air date; metadata will be retried");
       }
@@ -252,8 +273,9 @@ export async function requestTargets(
   for (const input of args.requests) {
     ctx.signal.throwIfAborted();
     let targets: Target[] = [], error: string | null = null;
+    const observed: z.infer<typeof ObservedEpisode>[] = [];
     try {
-      targets = validateTargets(input as MediaRequest, await expandTargets(input, get));
+      targets = validateTargets(input as MediaRequest, await expandTargets(input, get, observed));
     } catch (err) {
       ctx.signal.throwIfAborted();
       // Data validation messages can contain raw provider data. Keep the durable diagnosis bounded.
@@ -263,7 +285,13 @@ export async function requestTargets(
         ? err.message
         : "Metadata expansion failed";
     }
+    const accepted = new Set(
+      targets.flatMap((t) => t.mediaKind === "episode" ? [t.tmdbEpisodeId] : []),
+    );
     const result = TargetsResult.parse({
+      ...(error || !observed.length
+        ? {}
+        : { observed: observed.filter((t) => !accepted.has(t.tmdbEpisodeId)) }),
       requestId: input.id,
       fingerprint: input.fingerprint,
       checkedAt: new Date().toISOString(),

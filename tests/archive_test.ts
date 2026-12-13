@@ -701,6 +701,9 @@ Deno.test("saved previews bind exact episodes and confirmation retries to one re
       }, context)
     );
     const selection = saved.get("archive-selection-" + id)!;
+    const browser = () => queue.methods.confirm.execute({ id, ownerReview: true }, context);
+    await rejects(browser);
+    assert(!requests.size);
     const expiry = selection.expiresAt;
     selection.expiresAt = new Date(0).toISOString();
     await rejects(confirm);
@@ -712,6 +715,7 @@ Deno.test("saved previews bind exact episodes and confirmation retries to one re
     await confirm();
     saved.clear();
     await confirm();
+    await rejects(browser);
     assert(requests.size === 1);
     const targets = requests.get("archive-request-" + id)!.targets as Row[];
     deepStrictEqual(targets.map((t) => t.key).sort(), ["e-1", "e-2", "m-99"]);

@@ -1,0 +1,461 @@
+--- a/main.ts
++++ b/main.ts
+@@ -56,6 +56,31 @@
+ } from "./src/infrastructure/runtime/bundle_probe_host.ts";
+ 
+ if (import.meta.main) {
++  // The appliance can preload the module graph on a single private pipe.
++  // Do not start the CLI, authenticate, acquire locks, read repository data
++  // or pick a method until the caller supplies the operation. EOF is idle.
++  // Only the two fixed request operations are eligible. The normal CLI
++  // handles auth, validation, stdin, locking, execution and reports once.
++  if (Deno.args.length === 1 && Deno.args[0] === "--await-local-request") {
++    const operation = new Uint8Array(1);
++    if (await Deno.stdin.read(operation) === null) Deno.exit(0);
++    const method = operation[0] === 1
++      ? "putMessage"
++      : operation[0] === 2
++      ? "acknowledgeArrivals"
++      : null;
++    if (!method) Deno.exit(2);
++    Deno.args.splice(
++      0,
++      1,
++      "behavior",
++      "run",
++      "requests",
++      method,
++      "--stdin",
++      "--json",
++    );
++  }
+   // A v3 writer's Litestream supervisor (swamp-club#3416) runs none of the
+   // CLI: no environment, tracing, auth gate or telemetry.
+   if (isSupervisorInvocation(Deno.args)) {
+--- a/src/cli/commands/data_query.ts
++++ b/src/cli/commands/data_query.ts
+@@ -37,6 +37,7 @@
+   resolveRepoDir,
+ } from "../context.ts";
+ import { requireInitializedRepoReadOnly } from "../repo_context.ts";
++import { resolverEngine } from "../../domain/datastore/datastore_path_resolver.ts";
+ import { UserError } from "../../domain/errors.ts";
+ import { createLatestRunResolver } from "../../domain/workflows/workflow_lookup.ts";
+ import { createModelReferenceResolver } from "../../domain/models/model_lookup.ts";
+@@ -116,6 +117,10 @@
+     )
+     .arguments("[predicate:string]")
+     .option(
++      "--session",
++      'Read bounded local filesystem queries on stdin as JSON lines {predicate,select,limit}. Requires --json. Results are ordered by createdAt:asc. A limited response is incomplete. {"hint":true} returns a best-effort filesystem change digest or null. {models:{model:[spec]},limit} returns latest [ns,modelName,modelType,modelId,specName,name,id,version,createdAt,size] descriptors in one snapshot. Use * as the model for any local model.',
++    )
++    .option(
+       "--repo-dir <dir:string>",
+       "Repository directory (env: SWAMP_REPO_DIR)",
+     )
+@@ -189,6 +194,16 @@
+   }
+ 
+   const server = resolveServeUrl(options.server as string | undefined);
++  if (
++    options.session === true &&
++    (server || ctx.outputMode !== "json" || predicate !== undefined ||
++      options.limit !== undefined || options.select !== undefined || single ||
++      sort || cursor !== undefined)
++  ) {
++    throw new UserError(
++      "Use data query --session --json locally without a predicate or query options.",
++    );
++  }
+   if (server) {
+     if (!predicate) {
+       throw new UserError(
+@@ -251,11 +266,32 @@
+     queryPage: (pred, opts) =>
+       queryService.queryPage(pred, {
+         ...opts,
++        parallelProjection: options.session === true,
+         latestRunResolver,
+         modelResolver,
+       }),
+     specNameFallback: (pred) => queryService.specNameFallback(pred),
+   };
++
++  if (options.session === true) {
++    const config = datastoreResolver.config();
++    if (
++      (config.type !== "filesystem" && config.type !== "local") ||
++      config.namespace || resolverEngine(datastoreResolver) !== "v2"
++    ) throw new UserError("Sessions require a local v2 filesystem datastore.");
++    const store = repoContext.catalogStore;
++    const root = await Deno.realPath(datastoreResolver.datastorePath());
++    const binding = (new Uint8Array(
++      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(root)),
++    )).toHex();
++    await querySession(
++      deps,
++      () => store.sharedWriteHint(),
++      binding,
++      (scope, limit) => queryService.sessionInventory(scope, limit),
++    );
++    return;
++  }
+ 
+   if (!predicate && Deno.stdout.isTerminal() && ctx.outputMode !== "json") {
+     await renderInteractiveQuery({
+@@ -300,3 +336,88 @@
+ 
+   ctx.logger.debug("Data query command completed");
+ });
++
++// The CLI auth gate and the same read-only repository context as a single
++// query own the session. No network listener, write methods or remote token.
++// Process one request at a time. Do not truncate a result to a successful page.
++async function querySession(
++  deps: DataQueryDeps,
++  sharedWriteHint: () => string | undefined,
++  binding: string,
++  inventory: (
++    models: Map<string, Set<string>>,
++    limit: number,
++  ) => Promise<(number | string)[][]>,
++) {
++  const encoder = new TextEncoder();
++  async function reply(value: unknown) {
++    const json = JSON.stringify(value);
++    if (json.length > 128 * 1024 * 1024) {
++      throw new UserError("Query response exceeds session limit.");
++    }
++    const bytes = encoder.encode(json + "\n");
++    for (let n = 0; n < bytes.length;) {
++      n += await Deno.stdout.write(bytes.subarray(n));
++    }
++  }
++  const sort = parseQuerySort("createdAt:asc");
++  const decoder = new TextDecoder("utf-8", { fatal: true });
++  const frame = new Uint8Array(512 * 1024);
++  let used = 0, count = 0;
++  const start = performance.now();
++  await reply({ session: 1, binding });
++  for await (const chunk of Deno.stdin.readable) {
++    for (let from = 0; from < chunk.length;) {
++      const end = chunk.indexOf(10, from);
++      const part = chunk.subarray(from, end === -1 ? chunk.length : end);
++      if (used + part.length > frame.length) {
++        throw new UserError("Session frame too large.");
++      }
++      frame.set(part, used);
++      used += part.length;
++      if (end === -1) break;
++      const { predicate, select, limit, hint, models, descending } = JSON.parse(
++        decoder.decode(frame.subarray(0, used)),
++      );
++      used = 0;
++      from = end + 1;
++      if (++count > 20000 || performance.now() - start > 30 * 60 * 1000) return;
++      if (hint === true) {
++        const value = sharedWriteHint();
++        await reply({
++          hint: value === undefined ? null : new Uint8Array(
++            await crypto.subtle.digest("SHA-256", encoder.encode(value)),
++          ).toHex(),
++        });
++        continue;
++      }
++      if (models !== undefined) {
++        if (
++          !models || typeof models !== "object" || Array.isArray(models) ||
++          !Number.isSafeInteger(limit) || limit < 1 || limit > 150001
++        ) throw new UserError("Invalid inventory");
++        const scope = new Map<string, Set<string>>();
++        for (const [model, specs] of Object.entries(models)) {
++          if (
++            !Array.isArray(specs) || !specs.every((x) => typeof x === "string")
++          ) throw new UserError("Invalid scope");
++          scope.set(model, new Set(specs));
++        }
++        const results = await inventory(scope, limit);
++        await reply({ results, limited: results.length >= limit });
++        continue;
++      }
++      if (
++        typeof predicate !== "string" || !predicate ||
++        typeof select !== "string" || !select || !Number.isSafeInteger(limit) ||
++        limit < 1 || limit > 150001
++      ) throw new UserError("Invalid session frame.");
++      const { results } = await deps.queryPage!(predicate, {
++        select,
++        limit,
++        sort: descending === true ? parseQuerySort("createdAt:desc") : sort,
++      });
++      await reply({ results, limited: results.length >= limit });
++    }
++  }
++}
+--- a/src/cli/commands/version.ts
++++ b/src/cli/commands/version.ts
+@@ -35,9 +35,9 @@
+ } from "../remote_run.ts";
+ 
+ // replaced by the compile script during release builds
+-export const VERSION = "20260206.200442.0-sha.";
++export const VERSION = "20261105.030003.0-sha.363a1dad.hoardarr.2";
+ 
+-export const GIT_SHA = "948fb52d";
++export const GIT_SHA = "363a1dad";
+ 
+ export function getVersionData(): VersionData {
+   return { version: VERSION };
+--- a/src/domain/data/data_query_service.ts
++++ b/src/domain/data/data_query_service.ts
+@@ -235,6 +235,8 @@
+    * reads records as stored
+    */
+   view?: QueryView;
++  /** Local v2 CLI sessions only. Never prefetch across an include or view boundary. */
++  parallelProjection?: boolean;
+   sort?: QuerySort;
+   after?: QueryCursorPosition;
+ }
+@@ -256,6 +258,7 @@
+ const FOREIGN_CONTENT_CACHE_ENTRIES = 256;
+ 
+ interface MatchResult {
++  deferred?: CatalogRow[];
+   records: DataRecord[];
+   selectParsed?: (ctx: Record<string, unknown>) => unknown;
+   selectReadsContent: boolean;
+@@ -714,6 +717,54 @@
+     return this.runQuery(predicate, options);
+   }
+ 
++  /**
++   * Restricted latest-resource projection for local, unnamespaced CLI sessions.
++   * The same latest-only predicate, ordering and model/spec field mapping as
++   * queryPage("true") apply, without evaluating a CEL aggregate per descriptor.
++   * No content, views, foreign namespaces, version history or rename following.
++   */
++  async sessionInventory(scope: Map<string, Set<string>>, limit: number) {
++    await this.ensurePopulated();
++    const out: (number | string)[][] = [];
++    this.catalogStore.readSnapshot(() =>
++      this.executeMatch(
++        "true",
++        {
++          sort: { field: "createdAt", direction: "asc" },
++          limit,
++        },
++        undefined,
++        NO_LATEST_RUNS,
++        NO_MODELS,
++        (row) => {
++          if (row.namespace !== this.dataRepo.namespace) {
++            throw new UserError(
++              "Local resources required",
++            );
++          }
++          if (
++            !scope.get(row.model_name)?.has(row.spec_name) &&
++            !scope.get("*")?.has(row.spec_name)
++          ) return false;
++          out.push([
++            row.namespace,
++            row.model_name,
++            row.type_normalized,
++            row.model_id,
++            row.spec_name,
++            row.data_name,
++            row.id,
++            row.version,
++            row.created_at,
++            row.size,
++          ]);
++          return out.length >= limit;
++        },
++      )
++    );
++    return out;
++  }
++
+   private async runQuery(
+     predicate: string,
+     options?: DataQueryOptions,
+@@ -990,13 +1041,59 @@
+     let downloadedBefore = false;
+     while (true) {
+       const missing = new Map<string, CatalogRow>();
+-      const matched = this.executeMatch(
+-        predicate,
+-        { ...options, limit: collectLimit },
+-        missing,
+-        latestRuns,
+-        models,
+-      );
++      const collect = () =>
++        this.executeMatch(
++          predicate,
++          { ...options, limit: collectLimit },
++          missing,
++          latestRuns,
++          models,
++        );
++      // Commit before any content read or await in the parallel projection.
++      const matched = options?.parallelProjection
++        ? this.catalogStore.readSnapshot(collect)
++        : collect();
++      if (matched.deferred?.length) {
++        // Resolve only rows that passed the metadata predicate. The same
++        // repository and mapper as normal queries own path and size checks.
++        // Refuse a missing or malformed resource instead of projecting {}.
++        const rows = matched.deferred;
++        let index = 0;
++        await Promise.all(
++          Array.from({ length: Math.min(rows.length, 32) }, async () => {
++            while (index < rows.length) {
++              const i = index++, row = rows[i];
++              if (
++                row.namespace !== this.dataRepo.namespace ||
++                !isJsonMediaType(row.content_type)
++              ) throw new UserError("Local JSON resources required");
++              const bytes = await this.dataRepo.getContent(
++                ModelType.create(row.type_normalized),
++                row.model_id,
++                row.data_name,
++                row.version,
++              );
++              if (!bytes || bytes.length !== row.size) {
++                throw new UserError("Missing or changed resource");
++              }
++              const record = fromRow(
++                row,
++                this.dataRepo,
++                true,
++                false,
++                false,
++                undefined,
++                bytes,
++              );
++              if (
++                !record.attributes ||
++                Object.keys(record.attributes).length === 0
++              ) throw new UserError("Empty resource projection");
++              matched.records[i] = record;
++            }
++          }),
++        );
++      }
+       let hydrated = false;
+       for (const [key, row] of missing) {
+         if (tried.has(key)) continue;
+@@ -1034,6 +1131,7 @@
+     missingContent?: Map<string, CatalogRow>,
+     latestRuns: LatestRuns = NO_LATEST_RUNS,
+     models: ResolvedModels = NO_MODELS,
++    inventory?: (row: CatalogRow) => boolean,
+   ): MatchResult {
+     if (options?.after && !options.sort) {
+       throw new UserError("A query cursor needs the sort it was made with");
+@@ -1284,9 +1382,16 @@
+     const results: DataRecord[] = [];
+     const violations: Array<{ record: DataRecord; matchesBefore: number }> = [];
+     let hitLimit = false;
++    const parallel = options?.parallelProjection && !options.include && !view &&
++      readsAttributesInSelect && !readsContentInSelect &&
++      !referencesAttributes(filterAst) && !needsContent && !includePath;
+     const needsHydration = !needsAttributes && !selectParsed;
+     const matchedRows: CatalogRow[] = [];
+     for (const row of rows) {
++      if (inventory) {
++        if (inventory(row)) break;
++        continue;
++      }
+       // The old name's latest version is a confirmed rename marker, so a row
+       // still under that name (left by a sync or a failed catalog write) is
+       // not its latest version: data get reads the forwarded item instead.
+@@ -1388,8 +1493,8 @@
+         if (match === true) {
+           // Materialize as a plain record; a read error absorbed by CEL
+           // (e.g. `<read error> || true`) resurfaces here.
+-          results.push(needsHydration ? record : load());
+-          if (needsHydration) matchedRows.push(row);
++          results.push(needsHydration || parallel ? record : load());
++          if (needsHydration || parallel) matchedRows.push(row);
+           if (sort) positions.push(positionOf(row));
+           if (results.length >= limit) {
+             hitLimit = true;
+@@ -1462,6 +1567,7 @@
+ 
+     return {
+       records: results,
++      deferred: parallel ? matchedRows : undefined,
+       selectParsed,
+       selectReadsContent: readsContentInSelect,
+       selectReadsAttributes: readsAttributesInSelect,
+--- a/src/domain/data/data_record_mapper.ts
++++ b/src/domain/data/data_record_mapper.ts
+@@ -145,6 +145,7 @@
+   loadContent: boolean,
+   includeContentPath = false,
+   onMissingContent?: () => void,
++  prefetched?: Uint8Array,
+ ): DataRecord {
+   const needsBytes = !isForeignNamespace(row.namespace, dataRepo) &&
+     ((loadAttributes && isJsonMediaType(row.content_type)) ||
+@@ -152,7 +153,7 @@
+ 
+   let rawBytes: Uint8Array | null = null;
+   if (needsBytes) {
+-    rawBytes = dataRepo.getContentSync(
++    rawBytes = prefetched ?? dataRepo.getContentSync(
+       ModelType.create(row.type_normalized),
+       row.model_id,
+       row.data_name,
+--- a/src/infrastructure/persistence/catalog_store.ts
++++ b/src/infrastructure/persistence/catalog_store.ts
+@@ -566,6 +566,16 @@
+       this.db.exec("ROLLBACK");
+       throw error;
+     }
++    // A local timing hook, not a receipt. Observe only successful commits and
++    // expose no names, ids, content or arguments. Never fail a completed write.
++    try {
++      if (Deno.env.get("SWAMP_DATA_TIMINGS") === "1") {
++        console.error(JSON.stringify({
++          dataCommit: Date.now(),
++          created: Date.parse(row.created_at),
++        }));
++      }
++    } catch { /* tracing unavailable */ }
+   }
+ 
+   #upsertNewVersionRows(row: CatalogRow): void {
+@@ -1322,6 +1332,29 @@
+     }
+   }
+ 
++  /** Hold a single read transaction for internal keyset pages. No callbacks
++   * doing I/O or asynchronous work belong inside this snapshot. */
++  readSnapshot<T>(collect: () => T): T {
++    this.db.exec("BEGIN");
++    try {
++      if (this.readMeta("populated") !== "true") {
++        throw new Error("Catalog is not populated");
++      }
++      const value = collect();
++      this.db.exec("COMMIT");
++      return value;
++    } catch (error) {
++      this.db.exec("ROLLBACK");
++      throw error;
++    }
++  }
++
++  // Include this catalog's own writes as well as foreign writes. Hints can be
++  // lost and are never evidence that an inventory or a read is current.
++  sharedWriteHint(): string | undefined {
++    return this.writeTracker?.foreignTokens("");
++  }
++
+   private invalidateOnForeignWrites(): void {
+     if (!this.writeTracker) return;
+     let seen: string;

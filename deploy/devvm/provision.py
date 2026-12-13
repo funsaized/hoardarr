@@ -20,6 +20,9 @@ def durable(path, value, mode=0o600):
     temporary = path.with_name(path.name + "." + str(uuid.uuid4()) + ".pending")
     descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
     with os.fdopen(descriptor, "w") as file:
+        # The public service identity must be readable even if sudo inherited umask 077.
+        if mode == 0o644:
+            os.fchmod(descriptor, mode)
         json.dump(value, file, indent=2)
         file.write("\n")
         file.flush()
@@ -91,7 +94,16 @@ if observation["swampPids"] or observation["workerPids"] or observation["torlink
 if args.mode != "finish":
     if repo.exists() and any(repo.iterdir()):
         raise RuntimeError("Rebuild requires a new empty ext4 checkout; preserve the previous directory for diagnosis")
-    repo.mkdir(parents=True, mode=0o700, exist_ok=True)
+    # Give only the mapped service group traversal of the new root-owned parent.
+    # Recursive mkdir under a private caller mask otherwise leaves the unit unable to chdir.
+    if not repo.parent.exists():
+        repo.parent.mkdir(mode=0o700)
+        os.chown(repo.parent, 0, owner.pw_gid)
+        repo.parent.chmod(0o710)
+    parent = repo.parent.lstat()
+    if repo.parent.is_symlink() or parent.st_uid != 0 or parent.st_mode & 0o022:
+        raise RuntimeError("The checkout requires a protected root-owned parent")
+    repo.mkdir(mode=0o700, exist_ok=True)
     if repo.resolve()!=repo or any(row["fstype"]!="ext4" for row in json.loads(subprocess.check_output(["findmnt","--json","--target",str(repo),"--output","FSTYPE"]))["filesystems"]):
         raise RuntimeError("The disposable checkout requires native guest ext4")
     for item in Path("/opt/hoardarr").iterdir():
