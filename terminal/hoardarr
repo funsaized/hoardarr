@@ -1,0 +1,128 @@
+#!/bin/bash
+# Keep a copy of the caller's tty settings outside the renderer process.
+show_help=0
+mouse=0
+synchronize=0
+disable_sync=0
+socket=
+commands=0
+expect_socket=0
+case ${TERM-} in
+    xterm-kitty|xterm-ghostty|foot|foot-extra) synchronize=1 ;;
+esac
+case ${TERM_PROGRAM-} in
+    ghostty|WezTerm|kitty) synchronize=1 ;;
+esac
+for flag in "$@"; do
+    if (( expect_socket )); then
+        socket=$flag
+        expect_socket=0
+        continue
+    fi
+    case $flag in
+        --socket) expect_socket=1 ;;
+        --socket=*) socket=${flag#--socket=} ;;
+        --commands|--owner) commands=1 ;;
+        --help) show_help=1 ;;
+        --mouse) mouse=1 ;;
+        --sync) synchronize=1 ;;
+        --no-sync|--ssh) disable_sync=1 ;;
+    esac
+done
+if (( show_help )) || [[ ! -t 0 || ! -t 1 ]]; then
+    cat <<'HELP'
+Hoardarr · use bin/hoardarr-terminal to open an installed library
+Hoardarr Demo · local synthetic fixtures only
+Run terminal/hoardarr [--session NAME] [--preset friday|quiet|busy|empty|offline]
+  --motion Still|Always|Skip   --delay MS   --ssh   --ascii   --plain
+  --color true|256|mono        --resume   --sync | --no-sync   --mouse
+Use --socket /tmp/DIR/read.sock for a shared read-only synthetic catalog.
+With --socket, --session NAME saves your position and local draft beside the socket.
+Add --commands --session NAME only in the disposable episode fixture.
+The following Friday scenario and decisions apply to standalone mode.
+Compatible local terminals use synchronized redraws automatically.
+With --mouse, click a place, title or poster to select it. Scroll to browse.
+Only the keyboard can confirm choices. Press Enter to see an illustrated title.
+Use : Actions, ? Keys or Tab in Ask for sample requests. q detaches in navigation.
+A named session shares Demo decisions across visits. Reset demo creates a new name.
+Use / to find a title or year. Tab offers matches. Enter searches.
+Press 3 for the illustrated Library. b toggles the filmstrip. Use Left and Right to browse.
+Try + on The Snow Line, then a and Tab for Sample refinement. Space marks rows.
+Compare two with c. In Ask use Tab for Sample Friday request. Review open choices with 5.
+In Queue, r compares Radio Salt releases. Confirm with Right then Enter. v opens a receipt.
+To exercise the branches, use : Drop response once, : Retained partial, : Stale evidence
+or : Inject copy conflict before selecting a release. Session sizes are simulated.
+Temporary copies and decisions live in /tmp/hoardarr-demo-UID/NAME.
+No work continues outside the demo. No network or media access.
+HELP
+    exit $((1 - show_help))
+fi
+# Use terminal hints only. Capability reports must never enter the editor.
+case ${TERM-} in
+    screen*|tmux*|dumb) disable_sync=1 ;;
+esac
+if (( disable_sync )) || [[ -n ${SSH_TTY-} || -n ${TMUX-} ]]; then
+    synchronize=0
+fi
+
+if [[ -n $socket ]]; then
+    [[ $socket =~ ^/(tmp/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*|run/hoardarr-terminal)/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$ ]] || {
+        echo "Expected a private terminal socket" >&2
+        exit 1
+    }
+    directory=${socket%/*}
+    # Deno requires run permission to signal this supervisor on Ctrl-Z.
+    permissions="unix:$socket"
+    if (( commands )); then permissions+=",unix:$directory/command.sock"; fi
+    runtime=(deno run --quiet --no-config --no-lock --no-npm --no-code-cache --cached-only --no-prompt --allow-run
+        --allow-read="$directory" --allow-write="$directory" --allow-net="$permissions"
+        --allow-env=HOARDARR_SYNC,HOARDARR_LEGACY_ORIGIN,SSH_TTY,NO_COLOR,COLORTERM,TERM --allow-sys=uid)
+    export DENO_NO_UPDATE_CHECK=1
+else
+    runtime=(node)
+fi
+
+saved=$(stty -g) || exit 1
+renderer=
+function restore_terminal() {
+    if (( synchronize )); then printf '\033[?2026l'; fi
+    if (( mouse )); then printf '\033[?1000l\033[?1006l'; fi
+    printf '\033[0m\033[?2004l\033[?7h\033[?25h\033[?1049l'
+    stty "$saved"
+}
+function enter_terminal() {
+    stty raw -echo -echonl -iexten || exit 1
+    printf '\033[?1049h\033[?25l\033[?7l\033[?2004h'
+}
+function stop_renderer() {
+    if [[ -n $renderer ]]; then
+        kill -TERM "$renderer" 2>/dev/null
+        wait "$renderer" 2>/dev/null
+    fi
+    exit "$1"
+}
+function suspend_terminal() {
+    [[ -n $renderer ]] || return
+    kill -STOP "$renderer" || return
+    restore_terminal
+    kill -STOP "$$"
+    enter_terminal
+    kill -CONT "$renderer"
+    kill -USR2 "$renderer"
+}
+
+trap restore_terminal EXIT
+trap 'stop_renderer 129' HUP
+trap 'stop_renderer 130' INT
+trap 'stop_renderer 131' QUIT
+trap 'stop_renderer 143' TERM
+trap suspend_terminal TSTP
+enter_terminal
+HOARDARR_SYNC=$synchronize "${runtime[@]}" "${BASH_SOURCE[0]%/*}/main.mjs" "$@" <&0 &
+renderer=$!
+# A trapped suspend interrupts wait. Reap the same process on resume.
+while true; do
+    wait "$renderer"
+    status=$?
+    kill -0 "$renderer" 2>/dev/null || exit "$status"
+done

@@ -9,7 +9,8 @@
     "docs:lint:changed": "python3 tools/docs_lint.py changed"
   },
   "fmt": {
-    "lineWidth": 100
+    "lineWidth": 100,
+    "exclude": ["tests/terminal/fixtures/trace.json"]
   },
   "exclude": [
     ".swamp",
