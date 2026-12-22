@@ -25,7 +25,22 @@ contains the builders. The tested local kit also includes the built artifacts.
 ## 2. Set the extension version
 
 Use `swamp auth whoami --json`, then `swamp extension version --manifest manifest.yaml --json`.
-Update the manifest, published behavior versions and matching built-in provider descriptors.
+Update the manifest, the versions and upgrade steps for changed behaviors, and their built-in
+provider descriptors. The terminal candidate uses `2026.12.22.1`. Check availability again before
+publishing.
+
+With the [demo prerequisites](../tutorials/first-run.md) and a Swamp sign-in, run the upgrade check
+from the repository root. It creates a disposable library from the v0.11.0 source, reopens the
+rollback copy, interrupts an upgrade and verifies recovery after the first new write.
+
+```sh
+previous=$(mktemp -d)
+git archive v0.11.0 | tar -x -C "$previous"
+python3 tests/owner_upgrade.py "$previous"
+```
+
+Remove the temporary source directory after the check. Never pass an installed project as the
+previous source.
 
 ## 3. Review the package
 
@@ -33,6 +48,12 @@ Run `swamp extension fmt manifest.yaml`, its `--check` mode,
 `swamp extension quality manifest.yaml --json`, and
 `swamp extension push manifest.yaml --dry-run --json`. Review and resolve the findings. Complete any
 content-hash-bound review required by that Swamp version before publication.
+
+The pinned Swamp checker looks for literal upgrade steps in each entry point. The public movie,
+episode, media files and network session behaviors share their steps with the installed versions. If
+the checker reports a missing array, run `deno task test`. The
+[extension tests](../../tests/extension_release_test.ts) compare each pair of upgrade chains and
+check their order and final versions.
 
 ## 4. Push and publish
 

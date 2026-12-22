@@ -257,7 +257,10 @@ assert a.keys() == b.keys(), a.keys() ^ b.keys()
 changes = [key for key in a if a[key] != b[key]]
 print("Changed definitions", [(key[0], a[key].get("name")) for key in changes], flush=True)
 if terminal:
-    compare_terminal_changes(a, b, changes, json.loads((before/"export.json").read_text())["installation"])
+    compare_terminal_changes(
+        a, b, changes, json.loads((before/"export.json").read_text())["installation"],
+        versioned_demo=True,
+    )
 else:
     assert all(key[0] == "model" for key in changes)
     expected = {

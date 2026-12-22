@@ -19,7 +19,7 @@ import {
   releaseHold,
 } from "./policy.ts";
 
-const MODEL_VERSION = "2026.12.12.1";
+const MODEL_VERSION = "2026.12.22.1";
 const SPEC_EPISODE = "episode";
 const SPEC_PLAN = "plan";
 const PLAN_INSTANCE = "plan-current";
@@ -1080,8 +1080,12 @@ export const definition = {
     description: "Retain history and allow an exact confirmed missing-copy request",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }, {
-    toVersion: MODEL_VERSION,
+    toVersion: "2026.12.12.1",
     description: "Preserve episode membership and the complete delivery history",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: MODEL_VERSION,
+    description: "Preserve episode receipts when selecting an alternate release",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: GlobalArgumentsSchema,

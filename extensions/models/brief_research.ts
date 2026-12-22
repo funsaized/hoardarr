@@ -190,10 +190,14 @@ type Context = Runtime & {
 /** Collect regional movie evidence for a specific edition of a discovery brief. */
 export const model = {
   type: "@funsaized/hoardarr/brief-research",
-  version: "2026.12.12.1",
+  version: "2026.12.22.1",
   upgrades: [{
     toVersion: "2026.12.12.1",
     description: "Keep the current research observations for each edition",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: "2026.12.22.1",
+    description: "Retain edition evidence and restrict offline curator research to the fixture",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: Globals,

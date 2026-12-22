@@ -16,7 +16,7 @@ const Args = z.object({
 /** Swamp behavior implementing provider operations. */
 export const model = {
   type: "@funsaized/hoardarr/provider",
-  version: "2026.11.25.2",
+  version: "2026.12.22.1",
   upgrades: [{
     toVersion: "2026.11.09.1",
     description: "Preserve existing arguments; new native settings are optional or defaulted",
@@ -28,6 +28,10 @@ export const model = {
   }, {
     toVersion: "2026.11.25.2",
     description: "Preserve settings for pipelined local delivery",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: "2026.12.22.1",
+    description: "Keep the current provider binding with optional media reservations",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: Globals,

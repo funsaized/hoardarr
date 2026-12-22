@@ -905,7 +905,7 @@ async function ingestDiscoveries(
 /** Plan acquisitions, reconcile transfers and record verified deliveries before cleanup. */
 export const model = {
   type: "@funsaized/hoardarr/pipeline",
-  version: "2026.12.12.1",
+  version: "2026.12.22.1",
   upgrades: [{
     toVersion: "2026.11.11.1",
     description: "Preserve existing arguments; new native settings are optional or defaulted",
@@ -1006,6 +1006,10 @@ export const model = {
   }, {
     toVersion: "2026.12.12.1",
     description: "Keep publication, transfer and switch records when upgrading the owner board",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: "2026.12.22.1",
+    description: "Preserve pending deliveries and release choices with optional hunt settings",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: Globals,

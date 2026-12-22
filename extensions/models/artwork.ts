@@ -88,7 +88,12 @@ async function provider(ctx: Context, subject: Subject) {
 /** Cache posters and stills with the media identities they describe. */
 export const model = {
   type: "@funsaized/hoardarr/artwork",
-  version: "2026.12.09.3",
+  version: "2026.12.22.1",
+  upgrades: [{
+    toVersion: "2026.12.22.1",
+    description: "Retain cached artwork and support clearing a subject selection",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }],
   globalArguments: Globals,
   resources: {
     artwork: {

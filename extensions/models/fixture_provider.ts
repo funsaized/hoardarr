@@ -77,7 +77,7 @@ const save = (ctx: Context, items: Torrent[]) =>
 /** Swamp behavior implementing fixture provider operations. */
 export const model = {
   type: "@funsaized/hoardarr/fixture",
-  version: "2026.11.12.1",
+  version: "2026.12.22.1",
   upgrades: [{
     toVersion: "2026.11.11.4",
     description: "Preserve existing arguments; new native settings are optional or defaulted",
@@ -85,6 +85,10 @@ export const model = {
   }, {
     toVersion: "2026.11.12.1",
     description: "Add isolated request metadata without changing fixture acquisition state",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: "2026.12.22.1",
+    description: "Keep fixture transfers and support release inspection and switching",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: Global,

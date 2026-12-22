@@ -887,7 +887,7 @@ async function exactAuthority(ctx: Context, m: Message, proposal: z.infer<typeof
 /** Record owner requests, decisions and replies against the selected library subjects. */
 export const model = {
   type: "@funsaized/hoardarr/requests",
-  version: "2026.12.12.1",
+  version: "2026.12.22.1",
   upgrades: [{
     toVersion: "2026.11.18.1",
     description: "Retain accepted requests",
@@ -911,6 +911,10 @@ export const model = {
   }, {
     toVersion: "2026.12.12.1",
     description: "Retain owner instructions and require exact receipt evidence on acknowledgement",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: "2026.12.22.1",
+    description: "Retain owner requests, replies and approvals when adding scoped commands",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: Globals,

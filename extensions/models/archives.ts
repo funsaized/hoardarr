@@ -70,7 +70,7 @@ async function writable<T>(ctx: Context, action: () => Promise<T>, requireIdle =
 /** Queue archive requests and track approvals, claims and completion for each copy. */
 export const model = {
   type: "@funsaized/hoardarr/archives",
-  version: "2026.12.12.1",
+  version: "2026.12.22.1",
   upgrades: [{
     toVersion: "2026.11.27.2",
     description: "Preserve installed settings and existing archive requests",
@@ -94,6 +94,10 @@ export const model = {
   }, {
     toVersion: "2026.12.12.1",
     description: "Keep outstanding archive requests and their original confirmation scope",
+    upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
+  }, {
+    toVersion: "2026.12.22.1",
+    description: "Keep queued archives and require the same reviewed copy at completion",
     upgradeAttributes: (old: Record<string, unknown>) => ({ ...old }),
   }],
   globalArguments: Globals,

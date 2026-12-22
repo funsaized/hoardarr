@@ -74,7 +74,7 @@ export const builtins: Descriptor[] = [
     id: "fixture",
     roles: ["discovery", "search", "downloader", "network"],
     type: "@funsaized/hoardarr/fixture",
-    version: "2026.11.12.1",
+    version: "2026.12.22.1",
     capabilities: ["torrent", "seed-time", "local-payload", "offline"],
     methods: {
       movies: "movies",

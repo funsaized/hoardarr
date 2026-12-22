@@ -23,7 +23,30 @@ APPEND={
 FIXTURE={"hunt","inspectPayload","sampleTransfers","detachStalled"}
 
 
-def compare_terminal_changes(a,b,changes,installation,*,applied=True):
+# The sealed qualification exports predate the registry version bump.
+# Require the precise old and new revisions for a fresh upgrade rehearsal.
+RELEASE="2026.12.22.1"
+PREVIOUS={
+    **dict.fromkeys(ROLES, "2026.11.25.2"),
+    **dict.fromkeys({"fixture","request-metadata"}, "2026.11.12.1"),
+    **dict.fromkeys({"movie-catalog","episode-catalog","requests","archives","pipeline","brief-research"},
+                    "2026.12.12.1"),
+    "artwork":"2026.12.09.3",
+}
+
+
+def expect_demo_revision(expected):
+    name=expected["name"]
+    assert expected["typeVersion"]==expected["currentTypeVersion"]==PREVIOUS[name]
+    assert expected["staleness"]=="current"
+    expected["typeVersion"]=expected["currentTypeVersion"]=RELEASE
+    if name in ROLES-{"destination-provider","files-provider"}:
+        descriptor=expected["globalArguments"]["descriptor"]
+        assert descriptor["id"]=="fixture" and descriptor["version"]==PREVIOUS["fixture"]
+        descriptor["version"]=RELEASE
+
+
+def compare_terminal_changes(a,b,changes,installation,*,applied=True,versioned_demo=False):
     config=a["installation","configuration"]
     demo=config["profile"]=="demo"
     native=config["profile"]=="devvm-nordvpn-local"
@@ -38,6 +61,9 @@ def compare_terminal_changes(a,b,changes,installation,*,applied=True):
         plus["torlink-search"]={"observeReleases"}
     required=ROLES | set(CHANGED) | set(plus)
     if applied and demo:required.add("hoardarr-acquisition")
+    if versioned_demo:
+        assert applied and demo
+        required.update(PREVIOUS)
     actual={a[k]["name"] for k in changes}
     assert actual==required,(actual-required,required-actual)
     hashes={}
@@ -57,6 +83,8 @@ def compare_terminal_changes(a,b,changes,installation,*,applied=True):
             assert after==expected
             continue
         assert k[0]=="model"
+        if versioned_demo:
+            expect_demo_revision(expected)
         old,new=[{m["name"]:m for m in row["methods"]} for row in (before,after)]
         assert len(new)==len(after["methods"]) and len(old)==len(before["methods"])
         assert set(new)==set(old)|plus.get(name,set()),(name,set(new)^set(old))

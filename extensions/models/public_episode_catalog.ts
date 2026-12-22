@@ -4,6 +4,6 @@ import { definition } from "./_lib/episode_catalog_definition.ts";
 export const model = {
   ...definition,
   type: "@funsaized/hoardarr/episode-catalog",
-  version: "2026.12.12.1",
+  version: "2026.12.22.1",
   upgrades: definition.upgrades,
 };
