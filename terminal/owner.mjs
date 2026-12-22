@@ -3,6 +3,7 @@ import { currentWindow } from "./shared.mjs";
 import { ask, go, hidden, top, windowCard } from "./model.mjs";
 import { edit, editor } from "./input.mjs";
 import { cells, shorten, split, wrap } from "./screen.mjs";
+import { artwork } from "./posters.mjs";
 import { createPages, ownerActions } from "./owner-pages.mjs";
 import { drawHunt, huntKey } from "./hunt.mjs";
 import { call, persist } from "./transport.mjs";
@@ -583,7 +584,7 @@ export function commands(m, path, name, flush, repaint) {
       if (hidden(m, s.ids).length) return;
       return pages.ask(text, s);
     },
-    manage: (id, hunt) => pages.open(id, hunt),
+    manage: (id, hunt) => pages.open(id, hunt, true),
     open: pages.open,
     receipt(id) {
       if (saved?.frame || busy || quarantine) return status();
@@ -637,11 +638,14 @@ export function draw(screen, m, s) {
     : 0;
   const extra = s.phase === "confirm" ? 3 : s.phase === "edit" ? 2 : items.length ? 2 : 0;
   const height = s.height = Math.max(1, h - 6 - listHeight - extra);
+  const posterHeight = s.poster && !m.plain && h >= 22 ? Math.min(7, height - 4) : 0;
+  if (posterHeight > 0) artwork(screen, s.poster, 2, 2, Math.min(width, 42), posterHeight);
+  const inset = Math.max(0, posterHeight);
   const text = s.lines.flatMap((line) => wrap(visible(line), width));
-  s.end = Math.max(0, text.length - height);
+  s.end = Math.max(0, text.length - height + inset);
   s.scroll = clamp(s.scroll, s.end);
-  text.slice(s.scroll, s.scroll + height).forEach((line, i) =>
-    put(i + 2, line, i === 0 ? "ice" : "")
+  text.slice(s.scroll, s.scroll + height - inset).forEach((line, i) =>
+    put(i + 2 + inset, line, i === 0 ? "ice" : "")
   );
   if (s.end) {
     put(

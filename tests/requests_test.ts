@@ -1586,3 +1586,29 @@ Deno.test("terminal journal survives every partial decision and a newer slot", a
     await Deno.remove(dir, { recursive: true });
   }
 });
+
+Deno.test("an explicit terminal question holds on its first inference failure and retries the same turn", () =>
+  temporary(async (root) => {
+    const h = harness(root), actor = "terminal-owner", key = crypto.randomUUID();
+    const id = messageId(actor, key);
+    const run = (op: string, args: Row) => h.run("requests", op, args);
+    const read = () => Message.parse(h.store("requests").get(id)?.attributes);
+    await run("putMessage", { actor, input: { key, text: "Where is my movie?", askAgent: true } });
+    await run("claimMessage", { actor: "pi", id });
+    await run("delayMessage", { id, token: read().claim!.token, inferenceFailed: true });
+    const revision = read().retryHold;
+    assert(revision && !read().retryAt);
+    await run("claimMessage", { actor: "pi", id });
+    assert(!read().claim);
+    const retry = { actor, id, revision, key: crypto.randomUUID() };
+    await run("retryMessage", retry);
+    await run("retryMessage", retry);
+    await run("claimMessage", { actor: "pi", id });
+    await run("replyMessage", {
+      actor: "pi",
+      id,
+      token: read().claim!.token,
+      reply: { kind: "answer", text: "Open the title receipt." },
+    });
+    assert(read().input.askAgent && read().reply?.kind === "answer" && !read().requestId);
+  }));

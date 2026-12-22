@@ -413,6 +413,7 @@ export function joinCatalog(raw: ReturnType<typeof JSON.parse>[]) {
           workingUntil: !d.reply ? d.claim?.until : undefined,
           waiting: !d.reply,
           answeredBy: d.answeredBy,
+          topic: d.input.text?.slice(0, 200),
           question: d.reply?.kind === "question"
             ? d.plan ? d.input.text.slice(0, 350) : d.reply.text.slice(0, 500)
             : null,

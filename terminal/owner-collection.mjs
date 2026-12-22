@@ -338,7 +338,7 @@ export function createCollection(c) {
       b("Compare · " + (nameOf(row) || row.id), () => candidate(row), String(row.id))
     );
   }
-  function details(subject, opts = {}, hunt = false) {
+  function details(subject, opts = {}, hunt = false, overview = false) {
     catalog("Title", { view: "library", filter: "all", item: subject, ...opts }, (d) => {
       if (!d.detail) {
         return panel("No current match", [
@@ -365,6 +365,26 @@ export function createCollection(c) {
       const disabled = w.actions.filter((a) => a.disabled).map((a) =>
         cap(a.action) + " · " + a.disabled
       );
+      if (overview) {
+        const page = panel(
+          name,
+          [
+            w.label,
+            w.next,
+            r.delivered && "Verified at delivery  " + r.delivered,
+            transfer && "Transfer  " + transfer.state,
+          ].filter(Boolean),
+          [
+            receipts[0] && b("Latest receipt", () => files(key, receipts[0].at)),
+            b("Ask about this title", () => c.draft({ subject: key })),
+            b("Manage", () => details(subject)),
+          ],
+        );
+        page.poster = key;
+        page.attached = key;
+        page.ask = () => c.draft({ subject: key });
+        return;
+      }
       const lines = [
         name,
         code(r),

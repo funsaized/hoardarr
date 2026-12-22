@@ -4,6 +4,10 @@
     "version": "0.1.1-rc.3",
     "archiveSha256": "3bf88135df67e77e730aee84e27ade0358d5854257e464016b0bc1b9205a6d05"
   },
+  "pi": {
+    "version": "1.10.0",
+    "sha256": "751cbf0ae60a3783a90c9490798cfdd79fa2e49fda1125ea8a87658af6a1b4f2"
+  },
   "lima": "2.3.0",
   "ubuntu": {
     "release": "release-20261016",

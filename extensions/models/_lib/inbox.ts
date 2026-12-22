@@ -36,6 +36,7 @@ export const MessageInput = z.strictObject({
   text: z.string().trim().min(1).max(4000),
   parent: MessageId.optional(),
   previous: MessageId.optional(),
+  askAgent: z.literal(true).optional(),
   subject: z.string().min(1).max(160).optional(),
   timezone: z.string().max(100).optional(),
 });

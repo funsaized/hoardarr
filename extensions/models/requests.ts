@@ -242,7 +242,9 @@ async function ownerIntake(ctx: Context, input: z.infer<typeof OwnerIntake>) {
     // Single-title terminal turns are reviewable even without a dispatcher.
     // Never infer permission from a conversation or from the saved wording.
     const exact = !message.parent && !message.previous ? named(message.text) : undefined;
-    const slots: Slot[] = exact
+    const slots: Slot[] = message.askAgent
+      ? []
+      : exact
       ? [{ kind: "title", ...exact }]
       : drafts(message.text, region ?? "US", message.timezone ?? "UTC");
     effect = async () => {
@@ -1700,8 +1702,12 @@ export const model = {
     },
     delayMessage: {
       description: "Keep a failed intake step eligible for a later retry",
-      arguments: z.object({ id: MessageId, token: z.uuid().optional() }),
-      execute: (args: { id: string; token?: string }, ctx: Context) =>
+      arguments: z.object({
+        id: MessageId,
+        token: z.uuid().optional(),
+        inferenceFailed: z.literal(true).optional(),
+      }),
+      execute: (args: { id: string; token?: string; inferenceFailed?: true }, ctx: Context) =>
         writable(ctx, async () => {
           const m = await readMessage(ctx, args.id);
           if (m.requestId || (args.token && (m.reply || m.claim?.token !== args.token))) {
@@ -1713,7 +1719,7 @@ export const model = {
           const retries = (m.retries ?? 0) + 1;
           // Exponential backoff, then one check daily. Cover a week offline
           // before requiring an explicit retry. Each attempt has its own claim.
-          const hold = retries >= maxTurnFailures;
+          const hold = args.inferenceFailed === true || retries >= maxTurnFailures;
           return await saveMessage(ctx, {
             ...m,
             claim: args.token ? null : m.claim,

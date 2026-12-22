@@ -18,6 +18,7 @@ export async function serve(
   root: string,
   start: Start & { binding: { installation: string; generation: string; uid: number } },
   ownerCommands?: boolean,
+  ownerAsk?: boolean,
 ) {
   const directory = await Deno.lstat(root);
   if (
@@ -184,6 +185,7 @@ export async function serve(
               kind: "ready",
               reader: start.reader ?? "session",
               ownerCommands,
+              ownerAsk,
               installation: start.binding.installation,
               generation: start.binding.generation,
               reset,

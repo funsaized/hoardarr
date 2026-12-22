@@ -26,7 +26,7 @@ import { readLibraryStats, statsAnswer } from "./library_stats.ts";
 import { ManageChoice, type SelectedSubject } from "./selected_management.ts";
 import { archiveCommand } from "./archive.ts";
 import { movieArchiveIntent, movieArchiveReview } from "./movie_archive_review.ts";
-import { streamingSocketCall } from "../extensions/models/_lib/socket.ts";
+import { socketCall, streamingSocketCall } from "../extensions/models/_lib/socket.ts";
 import { z } from "npm:zod@4.5.1";
 import {
   Brief,
@@ -295,7 +295,17 @@ export async function libraryCall(
       return await recentRuns(repo);
     case "automation.get":
       z.strictObject({}).parse(input);
-      return await automationReading(repo, config);
+      {
+        const rules = await automationReading(repo, config);
+        const inference = rules.agent === "pi"
+          ? await socketCall("/run/hoardarr/inbox-agent.sock", { check: "ready" }, 5000)
+            .then(
+              (v) => v?.ready ? "Adapter ready" : "Adapter unavailable",
+              () => "Adapter unavailable",
+            )
+          : "External adapter";
+        return { ...rules, inference };
+      }
     case "owner.read": {
       const query = OwnerQuery.parse(input);
       const [source, rules] = await Promise.all([catalog(repo), automationReading(repo, config)]);
@@ -771,7 +781,7 @@ export async function processInbox(repo: string, config: Config) {
   const nativePi = !!config.guest && config.guest.inboxAgent !== "external";
   const pending = rows.find((m) =>
     eligible(m) && !m.reply && (!m.claim || Date.parse(m.claim.until) <= Date.now()) &&
-    m.actor !== "terminal-owner" && (nativePi ||
+    (m.actor !== "terminal-owner" || nativePi && m.input.askAgent) && (nativePi ||
       ["board", "operator"].includes(m.actor) &&
         (named(m.input.text) || m.input.text.startsWith("/brief ")))
   );
@@ -800,7 +810,7 @@ export async function processInbox(repo: string, config: Config) {
       prior = link ? rows.find((item) => item.id === link) : undefined;
     }
     const parent = previous ? publicMessage(previous) : null;
-    const selection = m.input.parent && previous?.reply?.kind === "question"
+    const selection = !m.input.askAgent && m.input.parent && previous?.reply?.kind === "question"
       ? previous.reply.options?.find((o) => o.label === m.input.text)
       : null;
     if (selection) {
@@ -847,7 +857,8 @@ export async function processInbox(repo: string, config: Config) {
       );
     }
     const preview = channel.send;
-    const archive = movieArchiveIntent(m, (id) => rows.find((row) => row.id === id));
+    const archive = !m.input.askAgent &&
+      movieArchiveIntent(m, (id) => rows.find((row) => row.id === id));
     if (archive) {
       let reply;
       if ("reply" in archive) reply = archive.reply;
@@ -909,6 +920,18 @@ export async function processInbox(repo: string, config: Config) {
         subject: selectedBrief ? { brief: selectedBrief.brief.settings } : subject,
       }, (text) => preview("Writing a reply", text)),
     );
+    if (
+      m.input.askAgent && !["answer", "question", "stats", "find"].includes(interpretation.kind)
+    ) {
+      return publicMessage(
+        (await write(repo, "replyMessage", {
+          actor,
+          id: m.id,
+          token: m.claim!.token,
+          reply: { kind: "answer", text: "Use Add a title or Manage to review this action." },
+        }))!,
+      );
+    }
     let reply: z.infer<typeof Reply>;
     let slots: Slot[] | undefined;
     if (interpretation.kind === "question" || interpretation.kind === "answer") {
@@ -997,7 +1020,11 @@ export async function processInbox(repo: string, config: Config) {
       }))!,
     );
   } catch (error) {
-    await write(repo, "delayMessage", { id: m.id, token: m.claim!.token });
+    await write(repo, "delayMessage", {
+      id: m.id,
+      token: m.claim!.token,
+      ...(m.input.askAgent ? { inferenceFailed: true } : {}),
+    });
     throw error;
   } finally {
     await channel.send("Turn finished", "", true);

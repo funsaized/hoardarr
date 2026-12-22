@@ -388,6 +388,7 @@ export function attach(m, path, name, repaint, now) {
       // A replacement host can disable writes on the same generation.
       if (m.owner) {
         m.ownerCommands = f.ownerCommands === true;
+        m.ownerAsk = f.ownerAsk === true;
         for (const sheet of m.stack) if (sheet.phase === "confirm") sheet.yes = false;
       }
       if (changed) m.commands?.bind(f.installation, f.generation);

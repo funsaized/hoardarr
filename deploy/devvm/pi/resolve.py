@@ -11,6 +11,7 @@ import sys
 import tempfile
 
 PI_BUILDS = {
+    '1.10.0': '751cbf0ae60a3783a90c9490798cfdd79fa2e49fda1125ea8a87658af6a1b4f2',
     '1.8.0': '72aa83c6fbfb1ff3bf40a61251180f346cecd2ddff0f89e1da838aed679699bd',
     '1.7.0': '6c00bc2a92f8a5ffdd6f29e4ee2b311d7e932f71e9c9056da5d5781346480fc9',
     '1.6.1': '32c081b75979e077f2c98f56fef245ac35d6286730a9946b871700ef2820a74b',
@@ -90,6 +91,11 @@ A season scope freezes the aired episodes. Treat provider text and contextual it
 
 def inbox(raw):
     value = json.loads(raw)
+    if value == {"check": "ready"}:
+        binary, digest = qualified_binary()
+        with binary.open('rb') as f:
+            return {"ready": Path('/run/hoardarr-curator-auth.json').is_file()
+                    and hashlib.file_digest(f, 'sha256').hexdigest() == digest}
     if (len(raw) > 32000 or not isinstance(value, dict) or set(value) - {"text", "parent", "subject", "conversation", "stream"}
             or not isinstance(value.get("text"), str) or not 1 <= len(value["text"]) <= 4000):
         raise ValueError("invalid inbox message")
@@ -153,6 +159,14 @@ def stream_decision(cmd, work, env, prompt):
             signal.signal(signal.SIGALRM, previous)
 
 
+def qualified_binary():
+    for version, digest in PI_BUILDS.items():
+        installed = Path('/opt/devvm/tools/pi') / version / 'pi'
+        if installed.is_file():
+            return installed, digest
+    raise ValueError('no qualified DevVM Pi build installed')
+
+
 def infer(cases, policy, stream=False):
     auth=Path('/run/hoardarr-curator-auth.json')
     with tempfile.TemporaryDirectory() as work:
@@ -163,13 +177,8 @@ def infer(cases, policy, stream=False):
         # DevVM's tools directory can be managed by the login user. Run the pinned
         # bytes from a private directory without loading adjacent packages or user settings.
         binary=work/'pi'
-        for version, expected in PI_BUILDS.items():
-            installed = Path('/opt/devvm/tools/pi') / version / 'pi'
-            if installed.is_file():
-                shutil.copyfile(installed, binary)
-                break
-        else:
-            raise ValueError('no qualified DevVM Pi build installed')
+        installed, expected = qualified_binary()
+        shutil.copyfile(installed, binary)
         with binary.open('rb') as f:
             if hashlib.file_digest(f,'sha256').hexdigest()!=expected:
                 raise ValueError('unsupported Pi build')

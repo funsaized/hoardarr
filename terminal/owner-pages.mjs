@@ -129,7 +129,7 @@ export function createPages(context) {
         "Title, year or episode",
         (value) => {
           if (!value) throw Error();
-          ask(value, sheet);
+          ask(value, { ...sheet, lookup: true });
         },
       );
     }
@@ -200,6 +200,20 @@ export function createPages(context) {
       ...(subject ? ["Subject  " + subject] : []),
     ];
     if (ids.length <= 1) {
+      if (m.ownerAsk && !sheet.lookup) {
+        const label = "Send question" + (row ? " about " + row.title : "");
+        options.unshift(b(label, () =>
+          review(label, "messages.put", {
+            text,
+            ...subject ? { subject } : {},
+            ...link,
+            askAgent: true,
+          }, [
+            text,
+            ...target,
+            "Save this turn and authorize an agent reply. Provider charges may apply.",
+          ])));
+      }
       options.push(
         b(
           "Save " + (sheet.parent ? "reply" : "message"),
@@ -499,8 +513,12 @@ export function createPages(context) {
         row.actor + " · " + row.state + " · " + row.createdAt,
         row.text,
         row.reply?.text ||
-        (row.working
+        (row.retryHold
+          ? "Reply failed. Retry this turn to try again."
+          : row.working
           ? "Turn in progress"
+          : row.askAgent
+          ? "Waiting for the inbox agent"
           : "No reply recorded. Free text waits for a connected adapter. Use Find for a local review."),
         ...(row.reply?.choices || []),
         row.responder ? "Answered by " + row.responder : "",
@@ -509,6 +527,7 @@ export function createPages(context) {
       const page = panel("Thread", lines, links);
       if (!row.reply && row.state === "saved" && !row.retryHold) {
         page.interval = row.working ? 500 : 3000;
+        let lastRead = 0;
         page.live = async () => {
           const { event } = await context.request("messages.progress", { id });
           if (m.stack.at(-1) !== page || page.help) return;
@@ -516,7 +535,16 @@ export function createPages(context) {
           page.lines = event && !event.done
             ? [...lines, "Draft · " + event.phase, event.text]
             : lines;
-          if (event?.done) page.note = "Preview ended · R to check the saved turn";
+          if (Date.now() - lastRead >= 5000) {
+            lastRead = Date.now();
+            const latest = await context.request("messages.get", { id });
+            if (m.stack.at(-1) !== page || page.help) return;
+            if (latest.reply || latest.retryHold || latest.state !== "saved") {
+              m.stack.pop();
+              thread(id);
+              return;
+            }
+          }
           context.repaint();
         };
       }
@@ -553,7 +581,11 @@ export function createPages(context) {
     if (info.requestId || /^r-[a-f0-9]{64}$/.test(info.id)) {
       choices.push(b("Track request", () => requestStatus(info.requestId || info.id)));
     }
-    if (info.id?.startsWith("msg-")) choices.push(b("Read conversation", () => thread(info.id)));
+    if (info.id?.startsWith("msg-")) {
+      choices.push(
+        b(frame.input?.askAgent ? "Read agent reply" : "Read conversation", () => thread(info.id)),
+      );
+    }
     if (info.brief?.id || info.briefId) {
       choices.push(b("View brief", () => briefs.briefPage(info.brief?.id || info.briefId)));
     }
@@ -572,13 +604,18 @@ export function createPages(context) {
     choices.push(b("Evidence", () => facts("Result", info)));
     return choices;
   }
-  function open(id, hunt) {
+  function open(id, hunt, manage = false) {
     const row = selected(id);
     if (!row) return index();
     if (/^r-[a-f0-9]{64}$/.test(row.id)) return requestStatus(row.id);
     if (row.id.startsWith("msg-")) return thread(row.id);
     if (hunt && /^[me]-[1-9]\d*$/.test(row.key || row.id)) return context.hunt(row.key || row.id);
-    return library.details(row.key || row.id, {}, hunt);
+    return library.details(
+      row.key || row.id,
+      {},
+      hunt,
+      !manage && !hunt && /^m-/.test(row.key || row.id),
+    );
   }
   function desk(action, id, kind) {
     if (action === "history" || action === "plan") return threads();

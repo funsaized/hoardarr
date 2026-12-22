@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import runpy
 from pathlib import Path
 import shutil
 import subprocess
@@ -24,6 +25,9 @@ parser.add_argument("--terminal-qualification", action="store_true",
 args = parser.parse_args()
 source = Path(__file__).resolve().parents[2]
 pins = json.loads((source / "deploy/devvm/pins.json").read_text())
+pi = pins["pi"]
+if runpy.run_path(str(source / "deploy/devvm/pi/resolve.py"))["PI_BUILDS"].get(pi["version"]) != pi["sha256"]:
+    raise RuntimeError("The inbox adapter must support the pinned DevVM Pi binary")
 output = Path(args.output).resolve()
 output.mkdir(parents=True, exist_ok=False)
 runtime = output / "runtime"

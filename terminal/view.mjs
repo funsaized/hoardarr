@@ -349,7 +349,7 @@ function listing(s, m, g) {
   };
   if (!m.ready && m.shared) return header(m.fresh + " · no reading yet", warn);
   if (!m.ready) return header("Checking library · no reading yet", warn);
-  if (m.shared && r.window && !small && r.place !== 3 && !r.strip) {
+  if (m.shared && r.window && !small && r.place !== 3 && r.place !== 0 && !r.strip) {
     const p = r.window,
       at = p.ids.indexOf(r.id);
     header(
@@ -403,7 +403,7 @@ function listing(s, m, g) {
   }
   const classic = r.place === 0 &&
     !small &&
-    ["friday", "offline"].includes(m.preset) &&
+    (m.shared || ["friday", "offline"].includes(m.preset)) &&
     !r.sort &&
     !r.filter &&
     !m.d.receipt;
@@ -470,21 +470,55 @@ function listing(s, m, g) {
     }
   }
   if (classic && !compare) {
-    header(
-      wide
-        ? "ARRIVED SINCE FRI 11 DEC          Year   Time   Verified"
-        : "ARRIVED SINCE FRI 11 DEC         Year   Time    Verified",
-    );
-    row("snow", 3);
-    row("quay", 4);
-    s.put(x, 6, "IN FLIGHT", key);
-    row("ferry", 7);
-    s.put(x, 9, "YOUR CALL", warn);
-    row("orchard", 10);
-    if (end >= 22 && !m.plain && !m.ssh) {
-      filmstrip(s, m, a, left + 1, 14, right - left - 2, end - 14);
+    const groups = [
+      [
+        "arrived",
+        m.shared
+          ? "ARRIVED"
+          : wide
+          ? "ARRIVED SINCE FRI 11 DEC          Year   Time   Verified"
+          : "ARRIVED SINCE FRI 11 DEC         Year   Time    Verified",
+        ["snow", "quay"],
+      ],
+      ["flight", "IN FLIGHT", ["ferry"]],
+      ["decision", "YOUR CALL", ["orchard"]],
+      ["library", "LIBRARY", []],
+    ].map(([section, heading, fixture]) => ({
+      section,
+      heading,
+      ids: m.shared
+        ? a.filter((id) => {
+          const item = windowCard(r.window, id);
+          return (item?.section ??
+            (item?.phase === "decision" ? "decision" : item?.recent ? "arrived" : "flight")) ===
+            section;
+        })
+        : fixture,
+    })).filter((group) => group.ids.length);
+    const artRows = m.shared && !m.plain && !m.ascii && end >= 26 ? 9 : 0;
+    const capacity = Math.max(1, end - y - groups.length * 2 + 1 - artRows);
+    const counts = groups.map(() => 0);
+    for (let n = 0; n < capacity; n++) {
+      const next = counts.reduce(
+        (best, count, idx) =>
+          count < groups[idx].ids.length && (best < 0 || count < counts[best]) ? idx : best,
+        -1,
+      );
+      if (next < 0) break;
+      counts[next]++;
     }
-    if (end > 12) {
+    for (const [i, group] of groups.entries()) {
+      header(group.heading, group.section === "decision" ? warn : key);
+      const start = Math.max(0, group.ids.indexOf(r.id) - counts[i] + 1);
+      for (const id of group.ids.slice(start, start + counts[i])) row(id, y++);
+      y++;
+    }
+    const stripY = Math.max(14, y + 1);
+    if (end - stripY >= 8 && !m.plain && (m.shared ? !m.ascii : !m.ssh)) {
+      const media = m.shared ? a.filter((id) => windowCard(r.window, id)?.key) : a;
+      if (media.length) filmstrip(s, m, media, left + 1, stripY, right - left - 2, end - stripY);
+    }
+    if (!m.shared && end > 12) {
       const help = r.id === "ferry"
         ? "4 Queue    i Transfer details"
         : r.id === "orchard"
@@ -745,7 +779,7 @@ function desk(s, m, g) {
     );
     put(1, row ? [row.key, state(m, id), row.subtitle].filter(Boolean).join(" · ") : m.fresh);
     const selectedSample = reading(m, id);
-    const lead = selectedSample || m.shared.samples.get(p.lead?.hash);
+    const lead = selectedSample || (!row && m.shared.samples.get(p.lead?.hash));
     const detail = transferEvidence(row, selectedSample);
     if (detail) put(2, detail, key);
     if (lead && (!detail || bottom - y >= 5) && y + 2 < bottom) {
@@ -767,6 +801,9 @@ function desk(s, m, g) {
         }
         progress(s, m, x, y + at, Math.min(w - 7, 28), lead.percent, !stale, lead.pulse);
       }
+    }
+    if (row?.phase === "decision" && row.subtitle) {
+      wrap(row.subtitle, w).slice(0, 3).forEach((line, i) => put(2 + i, line));
     }
     if (wide) {
       put(7, m.owner ? "YOUR LIBRARY" : m.commands ? "LIBRARY FIXTURE" : "READ ONLY", key);

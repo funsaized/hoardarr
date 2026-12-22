@@ -24,6 +24,7 @@ export const publicMessage = (m: OwnerMessage) => ({
   plan: m.plan,
   attention: m.attention,
   text: m.input.text,
+  askAgent: m.input.askAgent,
   actor: m.actor,
   fromBrief: m.input.key.startsWith("brief/") || undefined,
   responder: m.reply && m.claim ? m.claim.actor : undefined,

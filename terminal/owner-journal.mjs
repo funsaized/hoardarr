@@ -556,6 +556,7 @@ export function createJournal(c) {
     read("Automation", "automation.get", {}, (r) => {
       panel("Automation and health", [
         r.profile + " · " + (r.enabled ? r.cron : "Schedule disabled") + " · " + r.agent,
+        "Ask  " + (r.inference || "Readiness unknown"),
         "Storage  " + r.storage + "   Admission  " + r.admission,
         "Downloader  " + (r.downloader || "unknown") + "   Owner  " + (r.owner || "none observed"),
         "Last check  " + (r.checkedAt || "unknown") + (r.stale ? " · stale" : ""),
@@ -602,7 +603,9 @@ export function createJournal(c) {
       panel("Settings", [
         "Session  " + m.sessionName + " · " + r.reader + " reader · " + r.profile,
         r.effects.length ? "Owner commands enabled" : "Read only",
-        "This terminal grants no paid inference or automatic acquisition.",
+        r.ownerAsk
+          ? "Send question authorizes one agent reply."
+          : "Agent replies require a connected adapter.",
         "Motion  " + m.mode + "   Contrast  " + m.theme + "   " + (m.ascii ? "ASCII" : "Unicode"),
         "These display choices apply to this named session.",
       ], [

@@ -34,14 +34,19 @@ function build(index: Index) {
   });
   const combined = [...queue, ...recent];
   const review = index.decisions.map(asEntry);
-  const tonight = [
-    ...new Set([
-      ...index.arrivals.slice(0, 8).map((e) => asEntry(e.card)),
-      ...queue.slice(0, 6),
-      ...review.slice(0, 3),
-    ]),
-  ];
-  if (!tonight.length) tonight.push(...index.orders.delivery.slice(0, 8));
+  const tonight: Entry[] = [];
+  const sections = new Map<string, Row["section"]>();
+  function addSection(section: Row["section"], entries: Entry[]) {
+    for (const entry of entries) {
+      if (sections.has(entry.card.id)) continue;
+      sections.set(entry.card.id, section);
+      tonight.push(entry);
+    }
+  }
+  addSection("arrived", index.arrivals.slice(0, 8).map((e) => asEntry(e.card)));
+  addSection("flight", queue.slice(0, 6));
+  addSection("decision", review.slice(0, 3));
+  if (!tonight.length) addSection("library", index.orders.delivery.slice(0, 8));
   function matches(query: Query) {
     if (query.view === "explore" && query.collection) {
       const selected = new Map(query.collection.map((id, i) => [id, i]));
@@ -151,7 +156,7 @@ function build(index: Index) {
         new Date(h.observedAt).toISOString().slice(11, 19) + "Z";
     }
   }
-  return { matches, byId, queue, lead, recovery };
+  return { matches, byId, queue, lead, recovery, sections };
 }
 function completed(row: Entry["row"]) {
   return !!row && row.handoff === "matched" && possessionOf(row) === "verified";
@@ -272,15 +277,19 @@ export function windowFor(
   const offset =
     Math.floor(Math.min(at < 0 ? query.offset : at, Math.max(0, list.length - 1)) / size) * size;
   const pin = query.anchor && at < 0 ? cached.byId.get(query.anchor) : undefined;
+  const card = (entry: Entry) => ({
+    ...project(entry),
+    section: query.view === "tonight" ? cached.sections.get(entry.card.id) : undefined,
+  });
   return {
     revision: reading.revision,
     observedAt: new Date(reading.observed).toISOString(),
     freshness,
     offset,
     total: list.length,
-    items: list.slice(offset, offset + size).map(project),
-    previous: list.slice(Math.max(0, offset - size), offset).map(project),
-    next: list.slice(offset + size, offset + 2 * size).map(project),
+    items: list.slice(offset, offset + size).map(card),
+    previous: list.slice(Math.max(0, offset - size), offset).map(card),
+    next: list.slice(offset + size, offset + 2 * size).map(card),
     pin: pin ? project(pin) : undefined,
     lead: cached.lead ? project(cached.lead) : undefined,
     titles: index.titles,

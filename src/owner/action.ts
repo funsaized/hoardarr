@@ -343,7 +343,12 @@ export async function handleAction(
     ) {
       throw Error("Native session required");
     }
-    if (op === "messages.put") input = MessageInput.parse(input);
+    if (op === "messages.put") {
+      input = MessageInput.parse(input);
+      if (input.askAgent && (!native || config.guest?.inboxAgent === "external")) {
+        throw Error("Native inbox agent required");
+      }
+    }
     if (op === "titles.request") {
       const { text, key: _, ...options } = input;
       if ("defer" in options) throw Error("Deferred request unsupported");

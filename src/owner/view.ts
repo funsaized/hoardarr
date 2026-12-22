@@ -214,6 +214,7 @@ const Message = z.object({
   subject: time,
   requestId: time,
   createdAt: text,
+  topic: text.optional(),
   question: time,
   retryAt: time,
   dispatch: time,
@@ -1505,7 +1506,9 @@ function mailIndex(data: CatalogData, records: Map<string, Row>, rowDecisions: C
     (m.question || m.retryHold) && !m.answeredBy
   ).map((m) => ({
     id: m.id,
-    title: m.question || "Resume a paused conversation?",
+    title: (m.retryHold ? "Retry" : "Review") + " · " +
+      (records.get(m.subject ?? "")?.title || m.topic || "conversation"),
+    subtitle: m.question || "Reply unavailable · open to retry",
     kind: "message",
     message: m.id,
     phase: "decision",

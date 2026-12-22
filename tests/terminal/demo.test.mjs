@@ -937,3 +937,64 @@ test("following Recent keeps the selected pin through the next Queue page", () =
   assert.deepEqual(rows(m), [active.id, pin.id]);
   assert.equal(state(m, pin.id), "Verified 00:14 · Recent");
 });
+
+test("Tonight groups demo and installed records at both reading sizes", () => {
+  for (const [w, h] of [[80, 24], [150, 42]]) {
+    const m = demo();
+    Object.assign(m, { w, h });
+    assert.match(render(m).text(), /ARRIVED SINCE[\s\S]*IN FLIGHT[\s\S]*YOUR CALL/);
+    const items = [
+      {
+        id: "m-23",
+        key: "m-23",
+        title: "Restored movie",
+        year: 2022,
+        section: "arrived",
+        phase: "library",
+        label: "Verified",
+      },
+      {
+        id: "e-11",
+        key: "e-11",
+        title: "Next episode",
+        section: "flight",
+        phase: "download",
+        label: "Queued",
+      },
+      {
+        id: "msg-12",
+        title: "Review episode choice",
+        subtitle: "Which season?",
+        section: "decision",
+        phase: "decision",
+        label: "Question",
+      },
+    ];
+    m.shared = { samples: new Map(), status: "Current" };
+    m.installed = true;
+    remember(items, m);
+    m.route.id = "msg-12";
+    m.route.window = {
+      ids: items.map((r) => r.id),
+      items,
+      total: 3,
+      revision: "fixture-1",
+      observedAt: "2026-12-22T14:00:00.000Z",
+      start: 0,
+      unread: 1,
+      decisions: 1,
+      transfers: 1,
+    };
+    const screen = render(m).text();
+    assert.match(
+      screen,
+      /ARRIVED[\s\S]*Restored movie[\s\S]*IN FLIGHT[\s\S]*Next episode[\s\S]*YOUR CALL[\s\S]*Review episode choice/,
+    );
+    if (w === 150) {
+      m.ssh = true;
+      m.route.id = "m-23";
+      assert.match(render(m).text(), /FILMSTRIP/);
+    }
+    forgetCards();
+  }
+});

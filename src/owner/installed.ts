@@ -38,15 +38,20 @@ const binding = await installedBinding(repo, native);
 if (native && (reader === "paged" || binding.installation !== config.guest!.installationId)) {
   throw Error("Native reader unavailable");
 }
-const server = await serve(root, {
-  repo,
-  installed: { native },
-  reader: reader === "paged" ? "paged" : "session",
-  sessionExecutable: reader === "paged" ? undefined : reader,
-  path: root + "/checkpoint",
-  binding,
-  sourceNotices: true,
-}, enabled);
+const server = await serve(
+  root,
+  {
+    repo,
+    installed: { native },
+    reader: reader === "paged" ? "paged" : "session",
+    sessionExecutable: reader === "paged" ? undefined : reader,
+    path: root + "/checkpoint",
+    binding,
+    sourceNotices: true,
+  },
+  enabled,
+  enabled && native && config.guest?.inboxAgent !== "external",
+);
 const project = server.project;
 const confirm = () => confirmBinding(repo, native, binding);
 const page = { view: "tonight", q: "", sort: "delivery", offset: 0, limit: 1 } as const;
@@ -177,6 +182,7 @@ async function read(raw: unknown) {
         generation: binding.generation,
         profile: config.profile,
         model: false,
+        ownerAsk: enabled && native && config.guest?.inboxAgent !== "external",
         automatic: false,
       },
     };

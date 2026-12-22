@@ -76,6 +76,7 @@ const Row = z.strictObject({
   key: token.optional(),
   title: z.string().max(512),
   label: z.string().max(120),
+  section: z.enum(["arrived", "flight", "decision", "library"]).optional(),
   recent: z.boolean().optional(),
   evidence: z.string().max(512).optional(),
   year: z.number().int().nullable().optional(),
@@ -112,6 +113,7 @@ export type Reply =
       reader: "paged" | "session";
       /** Advisory only. The separate command host authenticates every effect. */
       ownerCommands?: boolean;
+      ownerAsk?: boolean;
       installation: string;
       generation: string;
       reset: boolean;
