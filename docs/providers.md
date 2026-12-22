@@ -47,6 +47,12 @@ providerSettings:
 
 Run `apply`, `doctor` and `run`. The delivery workflow now uses the new behavior type.
 
+The built-in demo reserves staging and library space for its own fixture paths. A custom destination
+verifies its own storage and delivery receipts. Before changing providers, settle pending transfers
+and release choices, finish interrupted switches and pause automatic rules. The installer refuses to
+drop unresolved reservations. New automatic curator grants require the isolated built-in fixture
+providers and storage paths.
+
 The template imports `./local_destination.ts`, so copy it beside that file. When publishing a
 standalone package, include its imported modules in the Swamp manifest and follow the extension
 publishing checks.
@@ -87,9 +93,10 @@ the catalog, and separately authorizes local cleanup.
 
 ## Tests contributors must run
 
-Run `deno task test` and the native Swamp smoke test. Add contract tests for partial success,
-duplicate calls, cancellation, restarted calls, conflicting destinations, source drift, unsupported
-paths, and the provider's I/O failures. Test through a fresh installation with your descriptor
-selected to check that Swamp can actually load and execute it; a unit mock cannot prove that.
+Run `deno task test` and the signed-in demo test in `tests/swamp_smoke.sh`. Add contract tests for
+partial success, duplicate calls, cancellation, restarted calls, conflicting destinations, source
+drift, unsupported paths, and the provider's I/O failures. Test through a fresh installation with
+your descriptor selected to check that Swamp can actually load and execute it; a unit mock cannot
+prove that.
 
 [Back to the README](../README.md#reference)

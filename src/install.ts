@@ -6,8 +6,11 @@ import type { Config } from "./config.ts";
 import { encodeConfig } from "./config.ts";
 import { resolveProviders } from "./providers.ts";
 import { DescriptorSchema } from "../extensions/models/_lib/contracts.ts";
+import { Ledger, outstanding } from "../extensions/models/_lib/media_reservation.ts";
+import { Choice } from "../extensions/models/_lib/release_choice.ts";
+import { ReleaseSwitch } from "../extensions/models/_lib/switch_release.ts";
 import { workflowDefinitions } from "./workflows.ts";
-import { command, jsonCommand, swamp } from "./swamp.ts";
+import { command, jsonCommand, queryData, swamp } from "./swamp.ts";
 import { existingEntry, supersededFiles } from "./upgrade_files.ts";
 import { applyTransaction, RollbackError } from "./transaction.ts";
 import { leaseOperation, readLease } from "../extensions/models/_lib/runtime.ts";
@@ -180,6 +183,45 @@ export async function install(
     }
   }
 }
+// The reservation writer inspects the fixture's own payload roots. A third-party
+// destination owns its storage contract, even when selected in a demo.
+export function fixtureReservations(config: Config, repo: string) {
+  return config.profile === "demo" && config.providers.search === "fixture" &&
+    config.providers.downloader === "fixture" && config.providers.network === "fixture" &&
+    config.providers.destination === "local" &&
+    config.paths.staging === join(repo, "payload/downloads") &&
+    config.paths.library === join(repo, "payload/library");
+}
+
+type FixtureRecord = { spec: string; data: unknown };
+export function assertFixtureSettled(rows: FixtureRecord[]) {
+  let seen = false;
+  for (const row of rows) {
+    if (row.spec === "releaseChoice") {
+      if (Choice.parse(row.data).mode !== "automatic") {
+        throw Error("Resolve the saved release choice before changing demo providers");
+      }
+    } else if (row.spec === "releaseSwitch") {
+      if (!["committed", "cancelled"].includes(ReleaseSwitch.parse(row.data).phase)) {
+        throw Error("Finish the release switch before changing demo providers");
+      }
+    } else {
+      if (seen || row.spec !== "reservation") throw Error("Ambiguous fixture reservation ledger");
+      seen = true;
+      const state = Ledger.parse(row.data);
+      if (
+        outstanding(state).length || state.desk?.pending ||
+        state.account.charges.some((c) => c.uncertain || c.rule && c.actual === undefined) ||
+        state.desk?.rules.some((r) => r.status === "automatic" || r.status === "held")
+      ) {
+        throw Error(
+          "Resolve pending reservations and pause automatic rules before changing demo providers",
+        );
+      }
+    }
+  }
+}
+
 async function installUnlocked(
   config: Config,
   repo: string,
@@ -271,6 +313,23 @@ async function installUnlocked(
     "search",
   ], repo);
   const existing = new Map(definitions.results.map((d) => [d.name, d]));
+  const demo = fixtureReservations(config, repo);
+  if (config.profile === "demo" && !demo) {
+    if (config.curator?.automatic) {
+      throw Error("Automatic curator requires isolated fixture storage");
+    }
+    // A reconfiguration must not let an outstanding add or a pinned release
+    // fall through to a provider that cannot enforce its original reservation.
+    if (existing.has("requests") || existing.has("pipeline")) {
+      assertFixtureSettled(
+        await queryData<FixtureRecord>(
+          repo,
+          '(modelName == "requests" && specName in ["reservation","releaseChoice"]) || (modelName == "pipeline" && specName == "releaseSwitch")',
+          '{"spec":specName,"data":content}',
+        ),
+      );
+    }
+  }
   const define = async (name: string, type: string, globalArguments: Record<string, unknown>) => {
     const prior = existing.get(name);
     if (prior && prior.type !== type) {
@@ -396,9 +455,7 @@ async function installUnlocked(
       "@funsaized/hoardarr/provider",
       {
         definition: name,
-        ...(config.profile === "demo" && ["downloader", "destination"].includes(role)
-          ? { reserve: true }
-          : {}),
+        ...(demo && ["downloader", "destination"].includes(role) ? { reserve: true } : {}),
         descriptor: config.guest && id === "torlink" && role === "search"
           ? { ...descriptor, methods: { ...descriptor.methods, search: "boundedSearch" } }
           : descriptor,
@@ -436,9 +493,6 @@ async function installUnlocked(
   });
   const installation = config.guest?.installationId ??
     parse(await Deno.readTextFile(join(repo, ".swamp.yaml"))).repoId;
-  const demo = config.profile === "demo" && config.providers.search === "fixture" &&
-    config.providers.downloader === "fixture" && config.providers.network === "fixture" &&
-    config.providers.destination === "local";
   await define("requests", "@funsaized/hoardarr/requests", {
     supported: requestSupported,
     ownerSearch: {
@@ -456,7 +510,7 @@ async function installUnlocked(
       perSource: config.search.perSource,
       timeoutSeconds: config.search.timeoutSeconds,
     },
-    ...(config.profile === "demo"
+    ...(demo
       ? {
         curator: {
           discovery: actual.discovery,
@@ -504,7 +558,7 @@ async function installUnlocked(
   });
   await define("pipeline", "@funsaized/hoardarr/pipeline", {
     ...config.observation,
-    ...(config.profile === "demo"
+    ...(demo
       ? {
         huntSettings: {
           installation,
