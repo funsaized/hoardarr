@@ -1,11 +1,16 @@
 {
   "version": "5",
   "specifiers": {
+    "npm:@marcbachmann/cel-js@7.6.1": "7.6.1",
     "npm:yaml@2.8.1": "2.8.1",
     "npm:zod@4": "4.5.1",
     "npm:zod@4.5.1": "4.5.1"
   },
   "npm": {
+    "@marcbachmann/cel-js@7.6.1": {
+      "integrity": "sha512-YyY8yiDU07ByKb2rJUoNgMAkYeeDvkdrONBREV2MP9siAW7yNft0KfbIoonWTIMY0fGtv8og0EhzKx3Xsi1Nmg==",
+      "bin": true
+    },
     "yaml@2.8.1": {
       "integrity": "sha512-lcYcMxX2PO9XMGvAJkJ3OsNMw+/7FKes7/hgerGUYWIoWu5j/+YQqcZr5JnPZWzOsEBgMbSbiSTn/dv/69Mkpw==",
       "bin": true

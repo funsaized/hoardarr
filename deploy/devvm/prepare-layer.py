@@ -5,9 +5,12 @@ import gzip
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
+import subprocess
 import tarfile
+import tempfile
 import zipfile
 from public_inputs import portable_member, runtime_modes
 
@@ -16,6 +19,8 @@ parser.add_argument("--public-export", required=True)
 parser.add_argument("--artifacts", required=True)
 parser.add_argument("--output", required=True)
 parser.add_argument("--bundle-url", required=True)
+parser.add_argument("--terminal-qualification", action="store_true",
+                    help="Also verify the external comparison writer for a disposable test")
 args = parser.parse_args()
 source = Path(__file__).resolve().parents[2]
 pins = json.loads((source / "deploy/devvm/pins.json").read_text())
@@ -104,11 +109,50 @@ for directory in ["extensions", "src", "cli", "bin", "deploy", "docs", "examples
     shutil.copytree(source / directory,app / directory,ignore=shutil.ignore_patterns("*_test.ts","upstream_extensions.json","__pycache__"))
 for file in ["deno.json", "deno.lock", "manifest.yaml", "LICENSE", "README.md", "THIRD_PARTY_NOTICES.md"]:
     shutil.copy2(source / file, app / file)
+# Only tests/terminal/cel.ts needs the independent CEL interpreter. Deno
+# resolves all npm entries in a lock, including this test-only dependency.
+# Keep the checked-in test pin and ship only the runtime dependency closure.
+lock = json.loads((app / "deno.lock").read_text())
+test_only="@marcbachmann/cel-js@7.6.1"
+if test_only in lock["npm"]:
+    if lock["npm"][test_only].get("dependencies"):
+        raise RuntimeError("Review the test-only dependency closure")
+    del lock["npm"][test_only]
+    del lock["specifiers"]["npm:"+test_only]
+    (app / "deno.lock").write_text(json.dumps(lock,indent=2)+"\n")
+# The published image and qualification image have identical runtime contents.
+# Only the harness uses the extra unmodified comparison executable.
+if args.terminal_qualification:
+    verified("swamp-official", pins["swamp"]["sha256"])
+reader = pins["swamp"]["reader"]
+with (source / "deploy/devvm" / reader["patch"]).open("rb") as stream:
+    if hashlib.file_digest(stream, "sha256").hexdigest() != reader["patchSha256"]:
+        raise RuntimeError("Terminal reader patch differs from its pin")
+shutil.copy2(verified("swamp-reader", reader["sha256"]), runtime / "bin/swamp-reader")
+(runtime / "bin/swamp-reader").chmod(0o755)
+shutil.copy2(verified("swamp-reader-source.tar.gz", reader["sourceArchiveSha256"]),
+             runtime / "swamp-reader-source.tar.gz")
+for item in [*sorted((source / "terminal").glob("*.mjs")), source / "terminal/light.json",
+             source / "terminal/hoardarr", source / "tests/terminal/fixtures/friday.json"]:
+    if not item.is_file() or item.is_symlink():
+        raise RuntimeError("Expected a regular terminal source file")
+    target = app / item.relative_to(source)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(item, target)
 shutil.copy2(source / "deploy/devvm/bundle-manifest.py", runtime / "bundle-manifest.py")
 shutil.copy2(source / "deploy/devvm/pins.json",runtime / "pins.json")
 runtime_modes(runtime)
+# Check the exact installed modules against only the packaged offline cache.
+# Put compiled code, absolute paths and analysis databases in a throwaway copy.
+with tempfile.TemporaryDirectory() as temp:
+    deps=Path(temp)/"deno"
+    shutil.copytree(runtime/"deno-cache",deps)
+    subprocess.run([str(runtime/"bin/deno"),"check","--cached-only","--frozen",
+                    "cli/main.ts","deploy/devvm/generate-assets.ts","src/owner/action.ts",
+                    "src/owner/installed.ts"],check=True,cwd=app,
+                   env={"DENO_DIR":str(deps),"HOME":temp,"PATH":os.defpath,
+                        "DENO_NO_UPDATE_CHECK":"1"})
 # Import the manifest checker without changing any account or tool configuration.
-import subprocess
 subprocess.run(["python3",str(runtime / "bundle-manifest.py"),"create",str(runtime)],check=True)
 (runtime / "bundle-manifest.json").chmod(0o644)
 archive_path = output / "runtime.tar.gz"

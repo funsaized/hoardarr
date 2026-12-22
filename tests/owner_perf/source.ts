@@ -11,7 +11,7 @@ assert(config.profile === "demo" && !config.guest);
 assert(Object.values(config.providers).every((p) => ["fixture", "local"].includes(p)));
 const module = (name: string) => pathToFileURL(resolve(root, name)).href;
 const { catalogPredicate, catalogProjection, catalog }:
-  typeof import("../../deploy/board/service.ts") = await import(module("deploy/board/service.ts"));
+  typeof import("../../src/owner/projection.ts") = await import(module("src/owner/projection.ts"));
 const { catalogIndex }: typeof import("../../src/owner_view.ts") = await import(
   module("src/owner_view.ts")
 );

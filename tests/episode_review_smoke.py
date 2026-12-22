@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Submit an open board review through the command broker against a disposable Swamp catalog."""
+"""Submit an open episode review through the CLI or terminal broker against a disposable Swamp catalog."""
 import hashlib
 import json
 import shutil
@@ -19,7 +19,16 @@ def method(name, operation, value):
     stdin_command([swamp, "behavior", "run", name, operation, "--stdin", "--json"], value)
 
 
-cli("init", "--profile", "demo", "--no-pull")
+terminal_mode = sys.argv[1:] == ["--terminal"]
+if terminal_mode:
+    sys.path.insert(0,str(source/"tests/terminal"))
+    from durable import repo, call, query, broker as endpoint, stop, Path
+    import request_demo
+    request_demo.repo = repo
+    for file in ("installation","identity"):
+        Path(file).write_text(str(uuid.uuid4()))
+else:
+    cli("init", "--profile", "demo", "--no-pull")
 tracked = {"name": "Orbit", "tmdbId": 62, "category": "tv"}
 show = {"id": 41, "name": "Orbit", "premiered": None, "externals": {"imdb": None, "thetvdb": None}}
 episode = {"id": 31, "name": "Homecoming", "season": 1, "number": 2, "type": "regular",
@@ -73,13 +82,9 @@ other, = sw("data", "query", 'specName=="episode" && attributes.showName=="Elsew
             "--select", "content")["results"]
 assert other["tvmazeEpisodeId"] == 32 and other["status"] == "wanted"
 
-# Relocate only the appliance executable paths in this private copy of the broker.
-broker = repo / "review-broker.py"
-broker.write_text((source / "deploy/board/command.py").read_text().replace(
-    "/usr/local/bin/deno", deno).replace("/opt/hoardarr/cli/main.ts", str(repo / "cli/main.ts")))
 project = repo / "review-projection.ts"
-project.write_text("""import {catalogPredicate,catalogProjection} from './deploy/board/service.ts';
-import {reviewRows} from './deploy/board/reviews.ts';
+project.write_text("""import {catalogPredicate,catalogProjection} from './src/owner/projection.ts';
+import {reviewRows} from './src/owner/reviews.ts';
 const p=await new Deno.Command(Deno.args[0],{args:['data','query',catalogPredicate,'--select',catalogProjection,'--json']}).output();
 if(!p.success)throw Error(new TextDecoder().decode(p.stderr));
 const [review]=reviewRows(JSON.parse(new TextDecoder().decode(p.stdout)).results);
@@ -91,16 +96,53 @@ def display():
     return json.loads(subprocess.check_output([deno, "run", "-A", project, swamp], cwd=repo))
 
 
-def approve(c):
-    result = stdin_command([sys.executable, broker], {"action": "link", "target": "review-" + key,
-                           "revision": c["match"]["revision"], "candidate": 31, "match": 102})
-    return json.loads(result.stdout)
+def approve(c, expected=True):
+    result = cli("resolve", "link", "--target", "review-" + key,
+                 "--revision", c["match"]["revision"], "--candidate", "31", "--match", "102",
+                 expected=expected)
+    if not expected:
+        assert sw("report", "get", "@swamp/method-summary", "--model", "pipeline")["json"]["status"] == "failed"
+        assert "changed" in result.stderr.lower()
+    return result
 
 
 def versions():
     return sw("data", "query", 'version >= 0 && (name == "catalog-episode-102" || specName == "operatorDecision")',
               "--select", '{"name":name,"version":version}')["results"]
 
+
+if terminal_mode:
+    def command(op="library.review", **kw):
+        return dict(v=2,op=op,key=str(uuid.uuid4()),target="review-"+key,**kw,
+                    installation=Path("installation").read_text(),generation=Path("identity").read_text())
+    def apply(review,choice):
+        return command("library.apply",review=review["key"],ifMatch=review["library"]["ifMatch"],choice=choice)
+    writer=endpoint()
+    try:
+        first=call(command())
+        print(first.get("library",{}).get("choices"))
+        assert first["library"]["choices"]==["Link 31 to e-102","Exclude 31 for this revision"]
+        ingest("Takeoff","2026-03-11")
+        assert call(apply(first,0))["state"]=="rejected"
+        current=call(command())
+        exclusion=apply(current,1)
+        assert call(exclusion)["state"]=="accepted"
+        assert call(command())["library"]["choices"]==[]
+        seed({**episode,"airdate":"2026-03-11"})
+        reopened=call(command())
+        assert any(s.startswith("Reopened") for s in reopened["library"]["lines"])
+        link=apply(reopened,0)
+        assert call(link)["state"]=="accepted" and call(link)["state"]=="accepted"
+        item,=query('name=="catalog-episode-102"')
+        assert item["tvmazeEpisodeId"]==31 and item["episodeTitle"]=="Takeoff"
+        assert query('specName=="episode" && attributes.showName=="Elsewhere"')==[other]
+        print("Stale link rejected, excluded, reopened and linked. Elsewhere unchanged.")
+    except Exception:
+        print(sw("report","get","@swamp/method-summary","--model","requests")["markdown"][:1500])
+        raise
+    finally:
+        stop(writer)
+    sys.exit()
 
 original = display()
 assert original["name"] == original["match"]["title"] == "Homecoming"
@@ -113,28 +155,28 @@ for prior, update in [(original, None), (changed, {**episode, "airdate": "2026-0
     if update:
         seed(update)
     before = versions()
-    assert approve(prior) == {"status": "failed", "reason": "stale"}
-    sw("report", "get", "@swamp/method-summary", "--model", "pipeline")
+    approve(prior, expected=False)
     assert before == versions()
 current = display()
 method("episode-catalog", "transition", {"transitions": [{"tmdbEpisodeId": 102, "to": "wanted", "bytes": 50}]})
 assert display()["match"]["revision"] == current["match"]["revision"]
-assert approve(current)["status"] == "succeeded"
+approve(current)
 before = versions()
-assert approve(current)["status"] == "succeeded" and before == versions()
+approve(current)
+assert before == versions()
 row, = sw("data", "query", 'name == "catalog-episode-102"', "--select", "content")["results"]
 assert row["tvmazeEpisodeId"] == 31 and row["episodeTitle"] == "Takeoff"
-stale = stdin_command([sys.executable, broker], {"action": "exclude", "target": "review-" + key,
-                      "revision": current["revision"], "candidate": 31})
-assert json.loads(stale.stdout) == {"status": "failed", "reason": "stale"}
+stale = cli("resolve", "exclude", "--target", "review-" + key, "--revision", current["revision"],
+            "--candidate", "31", expected=False)
 assert sw("report", "get", "@swamp/method-summary", "--model", "pipeline")["json"]["status"] == "failed"
+assert "changed" in stale.stderr.lower()
 assert before == versions()
 owner = str(uuid.uuid4())
 method("coordinator", "acquire", {"owner": owner})
 method("pipeline", "ingestTracked", {"owner": owner})
 sw("behavior", "get", "coordinator")
 method("coordinator", "release", {"owner": owner})
-project.write_text("""import {catalog} from './deploy/board/service.ts';
+project.write_text("""import {catalog} from './src/owner/projection.ts';
 const {rows,closed}=await catalog(Deno.cwd());
 console.log(JSON.stringify({closed,pending:rows.filter(r=>r.review)}));""")
 result = display()

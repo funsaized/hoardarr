@@ -18,8 +18,8 @@ function childProcess(args: string[], repo: string | undefined, piped: boolean) 
 type Spare = { repo: string; child?: Deno.ChildProcess };
 const standby = new AsyncLocalStorage<Spare>();
 
-/** The native wrapper enables this only for the socket handling one board
- * frame. A blank pipe holds no behavior or inputs. The normal, authorized
+/** The native wrapper can prepare one Swamp process for a v1 owner
+ * request. A blank pipe holds no behavior or inputs. The normal, authorized
  * writer can claim it exactly once. A disconnected client sends nothing. */
 export async function withPreparedSwamp<T>(
   repo: string,
@@ -124,7 +124,7 @@ export async function queryData<T>(repo: string, predicate: string, select: stri
 
 type Page<T> = { results: T[]; limited: boolean; nextCursor?: string };
 
-// The board service has a fixed executable and a smaller permission set than the CLI.
+// Keep the paging rules identical for the operator and the read service.
 export async function queryPages<T>(
   predicate: string,
   select: string,

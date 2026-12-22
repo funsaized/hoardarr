@@ -1,6 +1,5 @@
 import { z } from "npm:zod@4.5.1";
 // Only the inbox worker publishes here. Swamp owns the durable conversation.
-export const chatSocket = "/run/hoardarr-board/chat.sock";
 const encoder = new TextEncoder();
 const messageId = /^msg-[a-f0-9]{64}$/;
 const maxFrame = 16384;
@@ -12,7 +11,9 @@ const Frame = z.strictObject({
 });
 export type ChatEvent = z.infer<typeof Frame>;
 
-export function chatPublisher(id: string, path = chatSocket) {
+export const terminalChat = "/run/hoardarr-terminal/chat.sock";
+
+export function chatPublisher(id: string, path = terminalChat) {
   let socket: Deno.UnixConn | undefined;
   const close = () => {
     try {
@@ -35,7 +36,7 @@ export function chatPublisher(id: string, path = chatSocket) {
         for (let pos = 0; pos < frame.length;) pos += await socket.write(frame.subarray(pos));
       } catch {
         close();
-      } // Losing the dashboard cannot interrupt an agent turn.
+      } // Losing a viewer cannot interrupt an agent turn.
     },
     close,
   };
@@ -43,8 +44,6 @@ export function chatPublisher(id: string, path = chatSocket) {
 
 export class ChatStreams {
   private latest = new Map<string, { event: ChatEvent; at: number }>();
-  private openStreams = 0;
-  private listeners = new Map<string, Set<(event: ChatEvent) => void>>();
 
   snapshot(id: string) {
     const saved = this.latest.get(id);
@@ -67,7 +66,6 @@ export class ChatStreams {
           this.latest.delete(event.id);
           this.latest.set(event.id, { event, at: Date.now() });
           if (this.latest.size > 32) this.latest.delete(this.latest.keys().next().value!);
-          for (const send of this.listeners.get(event.id) ?? []) send(event);
         }
         if (buffer.length >= maxFrame || encoder.encode(buffer).length >= maxFrame) return;
       }
@@ -78,60 +76,5 @@ export class ChatStreams {
         socket.close();
       } catch { /* already closed */ }
     }
-  }
-
-  subscribe(id: string, headers: HeadersInit, lifetime: AbortSignal | Promise<void>) {
-    if (this.openStreams >= 64) return new Response(null, { status: 503, headers });
-    let cleanup = () => {};
-    const body = new ReadableStream<Uint8Array>({
-      start: (controller) => {
-        const listeners = this.listeners.get(id) ?? new Set<(event: ChatEvent) => void>();
-        this.listeners.set(id, listeners);
-        const write = (frame: string) => {
-          if ((controller.desiredSize ?? 0) <= 0) {
-            cleanup();
-            return;
-          }
-          controller.enqueue(encoder.encode(frame));
-        };
-        const send = (event: ChatEvent) => write("data: " + JSON.stringify(event) + "\n\n");
-        listeners.add(send);
-        this.openStreams++;
-        const heartbeat = setInterval(() => write(": connected\n\n"), 15000);
-        let closed = false;
-        cleanup = () => {
-          if (closed) return;
-          closed = true;
-          clearInterval(heartbeat);
-          if (lifetime instanceof AbortSignal) lifetime.removeEventListener("abort", cleanup);
-          listeners.delete(send);
-          this.openStreams--;
-          if (!listeners.size) this.listeners.delete(id);
-          try {
-            controller.close();
-          } catch { /* browser cancelled */ }
-        };
-        if (lifetime instanceof AbortSignal) {
-          if (lifetime.aborted) return cleanup();
-          lifetime.addEventListener("abort", cleanup, { once: true });
-        } else {
-          // Deno reports an interrupted response by rejecting completed.
-          // A stream cancellation and request completion can both arrive.
-          lifetime.then(cleanup, cleanup);
-        }
-        write("retry: 1000\n\n");
-        const latest = this.snapshot(id);
-        if (latest) send(latest);
-      },
-      cancel: () => cleanup(),
-    }, { highWaterMark: 32 });
-    return new Response(body, {
-      headers: {
-        ...headers,
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-store, no-transform",
-        "X-Accel-Buffering": "no",
-      },
-    });
   }
 }

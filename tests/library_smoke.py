@@ -12,6 +12,14 @@ def cli(repo, *args, frame=None):
                              input=json.dumps(frame) if frame else None, text=True,
                              capture_output=True, timeout=300, check=False)
     if process.returncode:
+        if args[:1] == ("run",):
+            report = subprocess.run(
+                ["swamp", "report", "get", "@swamp/workflow-summary", "--workflow", "media", "--json"],
+                cwd=repo, capture_output=True, text=True, timeout=60,
+            )
+            # These fixtures live in TemporaryDirectory. Keep the diagnostics
+            # in the private test output before the synthetic checkout expires.
+            print(report.stdout or report.stderr, flush=True)
         raise RuntimeError(process.stderr[-1500:])
     return json.loads(process.stdout)
 

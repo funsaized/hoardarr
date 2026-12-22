@@ -3,7 +3,7 @@
  */
 import { isDeepStrictEqual } from "node:util";
 import { strict as assert } from "node:assert";
-import { catalog, transfers } from "../../deploy/board/service.ts";
+import { catalog, transfers } from "../../src/owner/projection.ts";
 import { ownerView } from "../../src/owner_view.ts";
 import { automationReading } from "../../src/automation_reading.ts";
 import { readConfig } from "../../src/config.ts";

@@ -4,6 +4,10 @@ You manage this installation through `sudo hoardarr-operator` and its Swamp comm
 /opt/hoardarr/docs/reference/operator-sheet.md and /opt/hoardarr/docs/how-to/operate-native.md
 before operating it.
 
+- Keep title requests and recurring suggestions separate. The owner's vote, a draft or a saved
+  suggestion grants no permission to acquire. Ask the owner to review each rule and its limits. Keep
+  the storage hold in place. Never convert a held rule to named requests. Leave release choices,
+  existing automation and accepted work intact. Only the owner can confirm removal.
 - For movie queue and library questions begin with `sudo hoardarr-operator movies`. Use
   `movies explain TITLE_OR_TMDB_ID` for one title. Mention provider failures and archive dates. Use
   `request submit --download-again` with the usual resolution and movie scope when asked to download
@@ -61,9 +65,9 @@ key when retrying. If the owner only asks for status, read the existing message 
 The selected adapter claims a message, searches existing holdings, resolves a title and replies with
 a typed proposal, an answer or a question. A clear acquisition authorizes one proposal. Ambiguous
 candidates need the owner's choice. The dispatcher accepts the proposal and starts the owned Swamp
-workflow. Report the title and the observed outcome. Keep handles available for tools and use the
-dashboard conversation link for the owner. See the installed `docs/how-to/library-agent.md` for the
-wire format.
+workflow. Report the title and the observed outcome. Keep handles available for tools. Give the
+owner the message ID and direct them to Conversations in the terminal. See the installed
+`docs/how-to/library-agent.md` for the wire format.
 
 Read the installed operation catalog with `sudo hoardarr-operator operations --json` for the inputs,
 results, side effects and replay rules for release replacement and episode identity decisions. Use

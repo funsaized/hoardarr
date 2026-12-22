@@ -1,5 +1,6 @@
 #!/usr/bin/env -S deno run --allow-all
-import { operationCatalog, operationForm, operationInputs } from "../deploy/board/reference.js";
+import { operationArguments } from "../src/owner/operations.ts";
+import { operationCatalog, operationForm, operationInputs } from "../src/owner/reference.js";
 import { Resolution } from "../extensions/models/_lib/attention.ts";
 import { previewIdentities } from "../src/identity.ts";
 import { movieSummary } from "../src/movies.ts";
@@ -45,7 +46,7 @@ import {
 } from "../src/migration_inventory.ts";
 
 import { traceCommand } from "../src/owner_trace.ts";
-import { boardSocketCall, libraryCall, processInbox, readFrame } from "../src/library_api.ts";
+import { boardCall, libraryCall, processInbox, readFrame } from "../src/library_api.ts";
 import { activeDatastore } from "../extensions/models/_lib/library_generation.ts";
 import { migrationCommand } from "../src/library_migration.ts";
 
@@ -57,7 +58,7 @@ apply      Generate and validate definitions from the selected configuration.
 doctor     Check runtime, extension loading and configured filesystem paths.
 confirm-series Choose a TVmaze series (--review KEY --id ID --revision TIME).
 identity   preview tracked-episode links, remaining conflicts and air-time holds.
-resolve    exclude|link|retry|resume|reseed|recheck --target KEY --revision VALUE [--candidate ID] [--match ID].
+resolve    exclude|link|retry|pause|resume|reseed|recheck --target KEY --revision VALUE [--candidate ID] [--match ID] [--control SESSION].
 plan       Preview catalog work; --refresh also refreshes discovery.
 run        Reconcile discovery, downloads, verified delivery and cleanup.
 archive    Preview, submit, inspect or cancel removal of exported local copies (archive help for options).
@@ -87,6 +88,7 @@ Fresh schedules are disabled. Swamp authentication is required even for the demo
 async function mainUnlocked(
   argv: string[],
   received?: { frame: unknown; activation: number },
+  receive?: (value: unknown) => void,
 ): Promise<void> {
   const action = argv[0] ?? "help";
   const option = (key: string, fallback?: string) => {
@@ -95,8 +97,9 @@ async function mainUnlocked(
   };
   const repo = resolve(option("--dir", Deno.cwd())!),
     configPath = resolve(option("--config", await configurationPath(repo))!);
-  const output = (value: unknown) =>
-    console.log(typeof value === "string" ? value : JSON.stringify(value, null, 2));
+  const output = receive ??
+    ((value: unknown) =>
+      console.log(typeof value === "string" ? value : JSON.stringify(value, null, 2)));
   if (["help", "--help", "-h"].includes(action)) {
     output(HELP);
     return;
@@ -217,11 +220,11 @@ async function mainUnlocked(
   const config = await readConfig(configPath);
   if (action === "library") {
     if (argv[1] === "board-call") {
-      if (!received) throw Error("Missing board frame");
+      if (!received) throw Error("Missing v1 frame");
       output(
         await traceCommand(
           received.frame,
-          (frame) => boardSocketCall(repo, config, frame),
+          (frame) => boardCall(repo, config, frame),
           received.activation,
         ),
       );
@@ -274,6 +277,7 @@ async function mainUnlocked(
         revision: option("--revision"),
         ...(option("--candidate") ? { candidate: Number(option("--candidate")) } : {}),
         ...(option("--match") ? { match: Number(option("--match")) } : {}),
+        ...(option("--control") ? { control: option("--control") } : {}),
       },
     );
     const result = await jsonCommand<Record<string, unknown>>([
@@ -630,7 +634,7 @@ export async function main(argv: string[]): Promise<void> {
     "recover-maintenance",
     "admit",
   ].includes(action) || (action === "library" && ["export", "activate"].includes(argv[1]));
-  // The board can connect before a command exists. Never acquire a lock,
+  // A v1 script can close its input without a command. Never acquire a lock,
   // resolve configuration or enter a behavior until the complete frame arrives.
   if (action === "library" && argv[1] === "board-call") {
     const activation = performance.now();
@@ -642,6 +646,25 @@ export async function main(argv: string[]): Promise<void> {
   }
   await withOperatorGate(repo, exclusive, () => mainUnlocked(argv));
 }
+/** Reuse the operator implementation and its gate, with no caller-selected flags. */
+export async function ownerOperation(
+  repo: string,
+  mode: string,
+  input: unknown,
+  confirm: () => Promise<void>,
+) {
+  const argv = [...operationArguments(mode, input), "--dir", repo];
+  if (argv[0] === "request") validateRequestOptions(argv);
+  return await withOperatorGate(repo, ["resolve", "confirm-series"].includes(argv[0]), async () => {
+    await confirm();
+    let result: unknown;
+    await mainUnlocked(argv, undefined, (value) => {
+      result = value;
+    });
+    return result;
+  });
+}
+
 if (import.meta.main) {
   try {
     await main(Deno.args);

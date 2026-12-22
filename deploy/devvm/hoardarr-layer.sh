@@ -42,8 +42,9 @@ if sys.argv[1] in grp.getgrnam('nordvpn').gr_mem:
 PY
 # No account was provisioned in this image. A remake rehydrates encrypted recovery state separately.
 sudo rm -rf /var/lib/nordvpn /root/.config/nordvpn
-sudo install -m 755 "$hoardarr_layer_tmp/runtime/bin/"{node,deno,swamp,agent-browser} /usr/local/bin/
+sudo install -m 755 "$hoardarr_layer_tmp/runtime/bin/"{node,deno,swamp,swamp-reader,agent-browser} /usr/local/bin/
 sudo install -m 644 "$hoardarr_layer_tmp/runtime/swamp-source.tar.gz" /opt/hoardarr-swamp-source.tar.gz
+sudo install -m 644 "$hoardarr_layer_tmp/runtime/swamp-reader-source.tar.gz" /opt/hoardarr-swamp-reader-source.tar.gz
 sudo install -d -m 755 /usr/share/hoardarr
 sudo cp -a "$hoardarr_layer_tmp/runtime/licenses" /usr/share/hoardarr/licenses
 sudo chown -R root:root /usr/share/hoardarr/licenses
@@ -71,6 +72,7 @@ sudo cp -a "$hoardarr_layer_tmp/runtime/deno-cache" /opt/hoardarr-cache
 # cp -a preserves that owner, so explicitly seal every runtime tree before use.
 sudo chown -R --no-dereference root:root /opt/torlink /opt/hoardarr /opt/hoardarr-public-extensions /opt/hoardarr-cache
 sudo chmod -R a+rX,go-w /opt/torlink /opt/hoardarr /opt/hoardarr-public-extensions /opt/hoardarr-cache
+sudo ln -s /opt/hoardarr/bin/hoardarr-terminal /usr/local/bin/hoardarr-terminal
 sudo install -m 755 /opt/hoardarr/bin/hoardarr-library /usr/local/bin/hoardarr-library
 sudo install -m 755 /opt/hoardarr/deploy/devvm/pi/launch.py /usr/local/bin/hoardarr-agent
 sudo install -m 755 /opt/hoardarr/deploy/devvm/exec.py /usr/local/libexec/hoardarr-exec

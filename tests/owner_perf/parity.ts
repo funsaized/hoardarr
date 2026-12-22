@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { fixtureRules, synthetic } from "../owner_fixture.ts";
 import { Automation, ownerView, withOwnerSummary } from "../../src/owner_view.ts";
 import { permittedOperations } from "../../src/library_contract.ts";
-import { catalog } from "../../deploy/board/service.ts";
+import { catalog } from "../../src/owner/projection.ts";
 import { readConfig } from "../../src/config.ts";
 import { savedTransfers } from "../../src/owner_snapshot.ts";
 
@@ -168,8 +168,8 @@ if (repo) {
   const config = await readConfig(repo + "/hoardarr.yaml");
   assert(config.profile === "demo" && !config.guest);
   const source = await catalog(repo);
-  const { catalog: original }: typeof import("../../deploy/board/service.ts") = await import(
-    from("deploy/board/service.ts")
+  const { catalog: original }: typeof import("../../src/owner/projection.ts") = await import(
+    from("src/owner/projection.ts")
   );
   assert.deepEqual(source, await original(repo));
   compare(source, synthetic(1).downloads, inputs.filter((_, i) => i % 6 === 0));

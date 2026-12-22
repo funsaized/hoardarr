@@ -71,8 +71,8 @@ const boardOps = new Set([
 
 export function permittedOperations(principal: string) {
   const allowed = operations.filter((value) =>
-    (principal !== "board" || boardOps.has(value)) &&
-    (!ownerOps.includes(value) || ["board", "operator"].includes(principal)) &&
+    (!["board", "terminal-owner"].includes(principal) || boardOps.has(value)) &&
+    (!ownerOps.includes(value) || ["board", "terminal-owner", "operator"].includes(principal)) &&
     (!["archives.confirm", "history.get"].includes(value) ||
       principal === "operator")
   );
@@ -92,4 +92,23 @@ export const LibraryProblem = z.strictObject({
 type Problem = z.infer<typeof LibraryProblem>;
 export function problem(error: Problem["error"], review: Problem["review"]): Problem {
   return { version: 1, error, review };
+}
+
+// Separate endpoint. Never merge this allowlist into the v1 board or adapter.
+export { Frame as TerminalFrame } from "../extensions/models/_lib/terminal_command.ts";
+export function terminalOperations(endpoint: string, enabled: boolean) {
+  return endpoint !== "terminal-owner" ? [] : enabled
+    ? [
+      "curator.compose",
+      "curator.review",
+      "curator.apply",
+      "episode.review",
+      "episode.get",
+      "library.review",
+      "library.apply",
+      "release.review",
+      "release.apply",
+      "command.status",
+    ]
+    : ["command.status"];
 }

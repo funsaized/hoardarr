@@ -1,7 +1,7 @@
 /** The command socket uses Swamp's last telemetry, with its original time. Never poll a provider. */
 import { span } from "./owner_trace.ts";
 import { z } from "npm:zod@4.5.1";
-import { transfers } from "../deploy/board/service.ts";
+import { transfers } from "./owner/projection.ts";
 import {
   TransferObservation,
   TransferSample,

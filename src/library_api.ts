@@ -1,11 +1,12 @@
-import { fileProjection, idInput, messagePage, pageInput, publicMessage } from "./board_reading.ts";
+import { previewCopies } from "./owner/removals.ts";
+import { fileProjection, idInput, messagePage, pageInput, publicMessage } from "./owner_reading.ts";
 import { BriefQuery, ListBriefs, previewSettings, readBrief } from "./brief_reading.ts";
 import { LibraryProblem, permittedOperations, problem, Request } from "./library_contract.ts";
 import { CheckCopy, CopyReading } from "../extensions/models/_lib/copy_inspection.ts";
 import { DecideMessage, RetryMessage } from "../extensions/models/_lib/inbox.ts";
 import { CuratorDraft, named, type Slot } from "../extensions/models/_lib/owner_intent.ts";
 import { commandTransfers, readSamples } from "./owner_snapshot.ts";
-import { automationReading, installationPolicy, recentRuns } from "./automation_reading.ts";
+import { automationReading, recentRuns } from "./automation_reading.ts";
 import { incidentReading, OwnerQuery, ownerView, possessionOf } from "./owner_view.ts";
 import {
   Acknowledge,
@@ -13,14 +14,14 @@ import {
   filePage,
   FileRecord,
 } from "../extensions/models/_lib/arrivals.ts";
-import { ArtworkEdit, artworkRevision } from "../extensions/models/_lib/artwork.ts";
+import { artworkRevision, ArtworkUpdate } from "../extensions/models/_lib/artwork.ts";
 import { CopySelection, Rename } from "../extensions/models/_lib/collection.ts";
 import { Proposal } from "../extensions/models/_lib/inbox.ts";
 import { libraryItemId } from "../extensions/models/_lib/catalog_identity.ts";
 import { chatPublisher } from "./chat_stream.ts";
 import { Verdict } from "../extensions/models/_lib/identity_resolution.ts";
 import { HistoryLocator, historyRecord, HistorySearch, historySearch } from "./library_history.ts";
-import { catalog } from "../deploy/board/service.ts";
+import { catalog } from "./owner/projection.ts";
 import { readLibraryStats, statsAnswer } from "./library_stats.ts";
 import { ManageChoice, type SelectedSubject } from "./selected_management.ts";
 import { archiveCommand } from "./archive.ts";
@@ -171,8 +172,36 @@ async function editBrief(
   actor: string,
 ) {
   const args =
-    (op === "briefs.save" ? SaveBrief : op === "briefs.decide" ? BriefDecision : BriefCommand)
+    (op === "briefs.save"
+      ? actor === "terminal-owner"
+        ? SaveBrief.extend({ useTaste: z.boolean().optional() })
+        : SaveBrief
+      : op === "briefs.decide"
+      ? BriefDecision
+      : BriefCommand)
       .parse(input);
+  // An old automatic rule may be paused, but its saved setting is never
+  // consent for a new manual run or resume. Report this as a known refusal
+  // before dispatch. The behavior repeats the check under the writer lock.
+  if (actor === "terminal-owner" && (op === "briefs.resume" || op === "briefs.run")) {
+    const { id, revision } = BriefCommand.parse(args);
+    const [row] = await query(
+      repo,
+      'modelName == "requests" && specName == "brief" && name == ' +
+        JSON.stringify("brief-" + id),
+    );
+    const current = Brief.parse(row);
+    if (current.revision !== revision || current.settings.acquisition !== "suggestions") {
+      return LibraryProblem.parse({
+        ...problem(current.revision === revision ? "blocked" : "conflict", "discover"),
+        evidence: {
+          id,
+          revision: String(current.revision),
+          state: current.paused ? "paused" : "active",
+        },
+      });
+    }
+  }
   const result = JSON.parse(
     await command(
       ["behavior", "run", "requests", briefWriteOps[op], "--stdin", "--json"],
@@ -278,7 +307,7 @@ export async function libraryCall(
         stale: false,
         refreshing: false,
       };
-      const owner = principal === "operator" || principal === "board";
+      const owner = principal === "operator" || ["board", "terminal-owner"].includes(principal);
       return ownerView(
         owner ? source : { ...source, messages: [], saved: [], briefs: [] },
         live.rows,
@@ -374,7 +403,7 @@ export async function libraryCall(
       );
     }
     case "artwork.change": {
-      const args = ArtworkEdit.parse(input);
+      const args = ArtworkUpdate.parse(input);
       await command(
         ["behavior", "run", "requests", "changeArtwork", "--stdin", "--json"],
         repo,
@@ -432,36 +461,12 @@ export async function libraryCall(
       return { id: m.requestId, count: r.count };
     }
     case "copies.preview": {
-      const owner = crypto.randomUUID(), catalogSelection = CopySelection.parse(input);
-      await command(
-        ["behavior", "run", "archives", "submit", "--stdin", "--json"],
+      return await previewCopies(
         repo,
-        JSON.stringify({ owner, ownerReview: true, catalogSelection, dryRun: true, verify: true }),
+        config,
+        { catalogSelection: CopySelection.parse(input) },
+        principal === "terminal-owner",
       );
-      const [r] = await query<
-        {
-          previewId?: string;
-          fileCount: number;
-          bytes: number;
-          files?: { key: string; path: string; bytes: number; currentSha256: string }[];
-          items: { title: string; outcome: string }[];
-        }
-      >(repo, 'modelName == "archives" && name == ' + JSON.stringify("archive-preview-" + owner));
-      return {
-        id: r.previewId ?? null,
-        manifest: r.files?.map((f) => ({
-          subject: f.key,
-          path: f.path.startsWith(config.paths.library + "/")
-            ? f.path.slice(config.paths.library.length + 1)
-            : f.path.split("/").at(-1),
-          bytes: f.bytes,
-          sha256: f.currentSha256,
-        })),
-        files: r.fileCount,
-        bytes: r.bytes,
-        titles: r.items.filter((i) => i.outcome === "would-archive").map((i) => i.title),
-        needsReview: r.items.some((i) => i.outcome === "needs-review" || i.outcome === "skipped"),
-      };
     }
     case "copies.remove": {
       const { id } = z.strictObject({ id: z.uuid() }).parse(input);
@@ -475,13 +480,13 @@ export async function libraryCall(
           ownerReview: true,
         }),
       );
-      if (principal === "board" && result.status === "needs-review") {
+      if (["board", "terminal-owner"].includes(principal) && result.status === "needs-review") {
         return LibraryProblem.parse({
           ...problem("conflict", "library"),
           evidence: { id, state: result.status, bytesRemoved: result.bytesRemoved },
         });
       }
-      return result;
+      return principal === "terminal-owner" ? { ...result, removal: id } : result;
     }
     case "follows.finale": {
       const args = ResolveFinale.parse(input);
@@ -568,7 +573,7 @@ export async function libraryCall(
     case "messages.list": {
       const { offset, limit } = pageInput.parse(input);
       const rows = (await allMessages(repo)).reverse().filter((m) =>
-        principal !== "board" || !m.input.key.startsWith("slot/")
+        !["board", "terminal-owner"].includes(principal) || !m.input.key.startsWith("slot/")
       ).slice(offset, offset + limit).map(publicMessage);
       return messagePage(rows, limit);
     }
@@ -614,6 +619,7 @@ export async function libraryCall(
     case "library.stats":
       return await readLibraryStats(
         z.strictObject({ range: StatsView.shape.range.default("24h") }).parse(input).range,
+        config.guest ? undefined : repo,
       );
     case "library.find": {
       const { text } = z.strictObject({ text: z.string().trim().min(1).max(500) }).parse(input);
@@ -670,7 +676,9 @@ const AgentChoice = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("brief"),
     action: z.enum(["save", "edit", "pause", "resume", "run"]),
-    settings: BriefSettings.partial().omit({ text: true }).optional(),
+    settings: BriefSettings.partial().omit({ text: true }).extend({
+      acquisition: z.literal("suggestions").optional(),
+    }).optional(),
   }),
 ]);
 export async function processInbox(repo: string, config: Config) {
@@ -683,6 +691,11 @@ export async function processInbox(repo: string, config: Config) {
   if (reserved) {
     const slot = reserved.plan!.findIndex((p) => p.command && p.choice && !p.result);
     const { choice, actor, revision, command: key } = reserved.plan![slot];
+    if (actor === "terminal") {
+      // Resume only the immutable command, under the same writer checks.
+      const { resumeTerminal } = await import("./owner/commands.ts");
+      return await resumeTerminal(repo, key!);
+    }
     try {
       return publicMessage(
         (await write(repo, "decideMessage", {
@@ -758,7 +771,7 @@ export async function processInbox(repo: string, config: Config) {
   const nativePi = !!config.guest && config.guest.inboxAgent !== "external";
   const pending = rows.find((m) =>
     eligible(m) && !m.reply && (!m.claim || Date.parse(m.claim.until) <= Date.now()) &&
-    (nativePi ||
+    m.actor !== "terminal-owner" && (nativePi ||
       ["board", "operator"].includes(m.actor) &&
         (named(m.input.text) || m.input.text.startsWith("/brief ")))
   );
@@ -903,7 +916,7 @@ export async function processInbox(repo: string, config: Config) {
     } else if (interpretation.kind === "stats") {
       await preview("Reading library stats");
       const { range, metric } = interpretation;
-      const reading = await readLibraryStats(range);
+      const reading = await readLibraryStats(range, config.guest ? undefined : repo);
       reply = { kind: "answer", text: statsAnswer(reading, metric), stats: { range, metric } };
     } else if (interpretation.kind === "brief") {
       const { action, settings } = interpretation;
@@ -1011,20 +1024,19 @@ export async function readFrame(input: ReadableStream<Uint8Array>, allowIdleClos
   return JSON.parse(new TextDecoder().decode(data.subarray(0, n)));
 }
 
-/** Only the private socket accepts this envelope. Never add it to the public v1 operations. */
-export async function boardSocketCall(repo: string, config: Config, raw: unknown) {
-  if (z.strictObject({ installationPolicy: z.literal(1) }).safeParse(raw).success) {
-    return await installationPolicy(repo, config, true).catch(() =>
-      problem("unavailable", "operations")
-    );
-  }
-  return await boardCall(repo, config, raw);
+/** Keep the v1 script identity and return only public review references. */
+export async function boardCall(repo: string, config: Config, raw: unknown) {
+  return await ownerCall(repo, config, raw, "board");
 }
 
-/** Board socket errors contain only public categories and current, safe review references. */
-export async function boardCall(repo: string, config: Config, raw: unknown) {
+export async function ownerCall(
+  repo: string,
+  config: Config,
+  raw: unknown,
+  principal: "board" | "terminal-owner",
+) {
   try {
-    return await libraryCall(repo, config, raw, "board");
+    return await libraryCall(repo, config, raw, principal);
   } catch (error) {
     const frame = Request.safeParse(raw);
     const { op, input } = frame.data ?? { op: "", input: {} as Record<string, unknown> };
@@ -1037,7 +1049,7 @@ export async function boardCall(repo: string, config: Config, raw: unknown) {
           op === "library.rename"
       ? "library"
       : "operations";
-    if (!permittedOperations("board").includes(op)) return problem("unauthorized", review);
+    if (!permittedOperations(principal).includes(op)) return problem("unauthorized", review);
     if (error instanceof z.ZodError) return problem("invalid", review);
     if (
       /changed|conflict|already (?:used|reserved|answered|belongs)|revision|stale|selection|approval differs|matching request was accepted|preview missing or expired|unknown (?:brief|catalog|verified)|refresh before|no missing copies|different (?:evidence|request)/i

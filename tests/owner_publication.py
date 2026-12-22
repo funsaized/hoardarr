@@ -59,12 +59,14 @@ def exercise(stage):
     assert model.is_file() and model.resolve().is_relative_to(repo)
     original = model.read_text()
     marker = "Injected offline interruption " + stage
-    entry = "commit" if stage == "before" else "cleanup"
+    entry = "commit" if stage != "after" else "cleanup"
     anchor = re.search(
         r"\n    " + entry + r": \{.*?await assertLease\(ctx.repoDir, args.owner\);", original, re.S
     )
     assert anchor
     at = anchor.end()
+    if stage == "between":
+        at = original.index("        await transition(ctx, args.item,",original.index('await ctx.writeResource("deliveryReceipt"',at))
     guard = '\n        if (args.item.key === "e-102") throw Error("' + marker + '");'
     model.write_text(original[:at] + guard + original[at:])
     result = subprocess.run(
@@ -94,7 +96,10 @@ def exercise(stage):
     assert len(list(staging.rglob("*S01E02*.mkv"))) == 1
     receipt = call(repo, "files.get", subject="e-102")
     detail = call(repo, "owner.read", item="e-102")["detail"]
-    if stage == "before":
+    if stage == "between":
+        assert detail["work"]["possession"] != "verified"
+        assert len(swamp("data","query",'specName=="deliveryReceipt"',"--select","content")["results"]) == 1
+    elif stage == "before":
         assert not receipt and detail["work"]["phase"] == "verifying", detail
     else:
         assert len(receipt) == 1 and detail["work"]["possession"] == "verified"
@@ -120,5 +125,5 @@ def exercise(stage):
 
 if __name__ == "__main__":
     for boundary in sys.argv[1:] or ["before", "after"]:
-        assert boundary in ("before", "after")
+        assert boundary in ("before", "between", "after")
         exercise(boundary)

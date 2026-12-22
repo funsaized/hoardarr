@@ -1,0 +1,66 @@
+#!/bin/bash
+# Keep the owner's first key out of the broker startup path. Only the service
+# imports Python and verifies the companion before accepting connections.
+set -euo pipefail
+umask 077
+program=$(readlink -f -- "$0")
+app=${program%/bin/hoardarr-terminal}
+for arg do
+    case $arg in
+        --serve|--help|-h) exec /usr/bin/python3 -I "$app/src/owner/broker.py" "$@" ;;
+    esac
+done
+function usage_error() {
+    echo 'Use hoardarr-terminal --help for installation and display options.' >&2
+    exit 2
+}
+user_dir=${HOARDARR_TERMINAL_DIR:-$PWD}
+runtime=
+name=owner
+access=--owner
+flags=()
+while (( $# )); do
+    option=${1%%=*}
+    case $option in
+        --session|--dir|--runtime|--motion|--color)
+            if [[ $1 = *=* ]]; then
+                value=${1#*=}
+            else
+                shift
+                value=${1-}
+            fi
+            [[ -n $value && $value != --* ]] || usage_error
+            case $option in
+                --session) name=$value ;;
+                --dir) user_dir=$value ;;
+                --runtime) runtime=$value ;;
+                *) flags+=("$option" "$value") ;;
+            esac ;;
+        --observe) [[ $option = "$1" ]] || usage_error; access=--installed ;;
+        --mouse|--ssh|--ascii|--plain|--sync|--no-sync|--resume)
+            [[ $option = "$1" ]] || usage_error
+            flags+=("$option") ;;
+        *) usage_error ;;
+    esac
+    shift
+done
+[[ $UID -ne 0 && $name =~ ^[a-zA-Z0-9_-]{1,40}$ ]] || usage_error
+if [[ -z $runtime ]]; then
+    if [[ $app = /opt/hoardarr && -f /etc/hoardarr/instance.json ]]; then
+        runtime=/run/hoardarr-terminal
+    else
+        repo=$(realpath -e -- "$user_dir")
+        id=$(printf %s "$repo" | sha256sum)
+        runtime=/tmp/hoardarr-$UID-${id:0:12}
+    fi
+fi
+[[ $runtime =~ ^/(tmp/[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,67}|run/hoardarr-terminal)$ ]] || usage_error
+if [[ ! -O $runtime || -L $runtime || ! -S $runtime/read.sock || -L $runtime/read.sock ]]; then
+    echo 'Start hoardarr-terminal --serve for this installation first.' >&2
+    exit 1
+fi
+if [[ ! -t 0 || ! -t 1 ]]; then
+    echo 'An interactive terminal is required. Use the library CLI for scripts.' >&2
+    exit 1
+fi
+exec "$app/terminal/hoardarr" --socket "$runtime/read.sock" --session "$name" "$access" "${flags[@]}"

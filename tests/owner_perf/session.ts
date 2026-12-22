@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { QuerySession } from "../../src/query_session.ts";
 import { readConfig } from "../../src/config.ts";
-import { catalogPredicate, catalogProjection } from "../../deploy/board/service.ts";
+import { catalogPredicate, catalogProjection } from "../../src/owner/projection.ts";
 const [repo, n = "5"] = Deno.args;
 const config = await readConfig(repo + "/hoardarr.yaml");
 assert(config.profile === "demo" && !config.guest);

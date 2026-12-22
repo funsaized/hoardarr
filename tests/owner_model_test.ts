@@ -1,11 +1,9 @@
 import { strict as assert } from "node:assert";
 import { payload, temporary } from "./helpers.ts";
 import { verifyArrivals } from "../extensions/models/_lib/arrivals.ts";
-import { catalogEngine, type Job } from "../deploy/board/catalog-engine.ts";
-import { type Binding, checkpoint } from "../deploy/board/catalog-state.ts";
-import { boardTransport } from "../deploy/board/library-socket.ts";
+import { catalogEngine, type Job } from "../src/owner/catalog-engine.ts";
+import { type Binding, checkpoint } from "../src/owner/catalog-state.ts";
 import { swamp, withPreparedSwamp } from "../src/swamp.ts";
-import { boardGuard } from "../deploy/board/guard.ts";
 import { fixtureRules } from "./owner_fixture.ts";
 import { Automation, ownerView } from "../src/owner_view.ts";
 import { QuerySession } from "../src/query_session.ts";
@@ -18,7 +16,7 @@ import {
   restoreEntries,
   scope,
   type Source,
-} from "../deploy/board/catalog-model.ts";
+} from "../src/owner/catalog-model.ts";
 const epoch = "2026-08-01T00:00:00.000Z";
 function record(name: string, number: number, at = epoch): Entry {
   const d: Descriptor = [
@@ -638,203 +636,6 @@ Deno.test("an arrival must still identify exactly one matching manifest when the
       },
     }, [opened]);
   }));
-
-Deno.test("a closed or blocked guard never opens admission or asserts that a missing mount is present", async () => {
-  let gone = false, changes = 0, renewal = 0;
-  const guard = boardGuard(
-    () => changes++,
-    () => renewal++,
-    () =>
-      gone
-        ? Promise.reject(Error("missing"))
-        : Promise.resolve({ owner: null, admission: "open", storage: rule.storage }),
-  );
-  assert.equal(guard.apply(rule).admission, "unknown");
-  await guard.observe({ rules: rule });
-  assert.equal(guard.apply(rule).admission, "open");
-  gone = true;
-  await guard.observe({ rules: rule });
-  assert.equal(guard.apply(rule).storage, "unconfirmed");
-  gone = false;
-  await guard.observe({ rules: rule });
-  assert.equal(renewal, 1);
-  assert.equal(changes, 3);
-});
-Deno.test("back-to-back saves keep two private connections and never postpone a due policy check", async () => {
-  await temporary(async (root) => {
-    let time = 100;
-    const path = root + "/board.sock";
-    using listener = Deno.listen({ transport: "unix", path });
-    const channel = boardTransport(path, () => time);
-    await channel.prepare();
-    using first = await listener.accept();
-    time += 3000;
-    await channel.prepare();
-    using second = await listener.accept();
-    assert.equal(channel.policyLead(), 12000);
-    const reply = async (socket: Deno.UnixConn) => {
-      const bytes = new Uint8Array(1024);
-      const n = await socket.read(bytes);
-      assert(n && await socket.read(bytes.subarray(n)) === null);
-      await socket.write(new TextEncoder().encode('{"ok":true}'));
-      await socket.closeWrite();
-      return JSON.parse(new TextDecoder().decode(bytes.subarray(0, n)));
-    };
-    for (const socket of [first, second]) {
-      const input = { op: "messages.put", id: time };
-      const saved = channel.send(input);
-      assert.equal(channel.policyLead(), 8000);
-      assert.deepEqual(await reply(socket), input);
-      assert.deepEqual(await saved, { ok: true });
-      time += 1500;
-    }
-    time += 4000;
-    assert.equal(channel.policyLead(), 12000);
-    channel.close();
-  });
-});
-Deno.test("a finished foreground command can replenish its peer before the next policy check", async () => {
-  await temporary(async (root) => {
-    let time = 0;
-    const path = root + "/board.sock";
-    using listener = Deno.listen({ transport: "unix", path });
-    const channel = boardTransport(path, () => time);
-    try {
-      await channel.prepare();
-      using first = await listener.accept();
-      time += 3000;
-      await channel.prepare();
-      using peer = await listener.accept();
-      time += 3000;
-      const saved = channel.send({ op: "messages.put" });
-      const bytes = new Uint8Array(1024);
-      const n = await first.read(bytes);
-      assert(n && await first.read(bytes.subarray(n)) === null);
-      await first.write(new TextEncoder().encode('{"ok":true}'));
-      await first.closeWrite();
-      assert.deepEqual(await saved, { ok: true });
-      time += 1500;
-      await channel.prepare();
-      assert.equal(channel.policyLead(), 8000);
-      channel.close();
-      assert.equal(await peer.read(bytes), null);
-      const next = listener.accept().catch(() => null);
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      using replacement = await Promise.race([next, null]);
-      assert(replacement);
-      assert.equal(await replacement.read(bytes), null);
-    } finally {
-      channel.close();
-    }
-  });
-});
-Deno.test("an idle board replaces one old writer without issuing a command or dropping its peer", async () => {
-  await temporary(async (root) => {
-    let time = 0;
-    const path = root + "/board.sock";
-    using listener = Deno.listen({ transport: "unix", path });
-    const channel = boardTransport(path, () => time);
-    try {
-      await channel.prepare();
-      using first = await listener.accept();
-      time = 3000;
-      await channel.prepare();
-      using second = await listener.accept();
-      const buffer = new Uint8Array(1024);
-      const retired = first.read(buffer);
-      time += 60000;
-      await channel.prepare();
-      // The old process must receive EOF without even a partial input.
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        assert.equal(
-          await Promise.race([
-            retired,
-            new Promise<string>((done) => {
-              timer = setTimeout(() => done("not retired"), 500);
-            }),
-          ]),
-          null,
-        );
-      } finally {
-        clearTimeout(timer);
-      }
-      using replacement = await listener.accept();
-      time += 59000;
-      await channel.prepare();
-      for (const socket of [second, replacement]) {
-        const frame = { op: "messages.put", id: time++ };
-        const saved = channel.send(frame);
-        const n = await socket.read(buffer);
-        assert(n && await socket.read(buffer.subarray(n)) === null);
-        assert.deepEqual(JSON.parse(new TextDecoder().decode(buffer.subarray(0, n))), frame);
-        await socket.write(new TextEncoder().encode('{"ok":true}'));
-        await socket.closeWrite();
-        assert.deepEqual(await saved, { ok: true });
-      }
-    } finally {
-      channel.close();
-    }
-  });
-});
-
-Deno.test("a policy refresh cannot consume the prepared writer while every viewer is away", async () => {
-  await temporary(async (root) => {
-    const path = root + "/board.sock";
-    using listener = Deno.listen({ transport: "unix", path });
-    const channel = boardTransport(path);
-    await channel.prepare();
-    using reserved = await listener.accept();
-    const policy = channel.send({ installationPolicy: 1 }, true);
-    using background = await listener.accept();
-    const writer = channel.send({ op: "messages.put" });
-    const answer = async (socket: Deno.UnixConn) => {
-      const bytes = new Uint8Array(1024);
-      const n = await socket.read(bytes);
-      assert(n && await socket.read(bytes.subarray(n)) === null);
-      const frame = JSON.parse(new TextDecoder().decode(bytes.subarray(0, n)));
-      await socket.write(new TextEncoder().encode('{"ok":true}'));
-      await socket.closeWrite();
-      return frame;
-    };
-    const [first, second] = await Promise.all([answer(reserved), answer(background)]);
-    await Promise.all([policy, writer]);
-    channel.close();
-    assert.deepEqual(first, { op: "messages.put" });
-    assert.deepEqual(second, { installationPolicy: 1 });
-  });
-});
-Deno.test("private socket standby sends zero bytes before an actual command, never replays lost responses", async () => {
-  await temporary(async (root) => {
-    const path = root + "/board.sock";
-    using listen = Deno.listen({ transport: "unix", path });
-    const channel = boardTransport(path);
-    await channel.prepare();
-    const first = await listen.accept();
-    channel.close();
-    assert.equal(await first.read(new Uint8Array(1)), null);
-    first.close();
-    await channel.prepare();
-    const next = await listen.accept();
-    const result = channel.send({ test: 1 });
-    const buffer = new Uint8Array(100);
-    const size = await next.read(buffer);
-    assert(size && (await next.read(buffer.subarray(size))) === null);
-    const frame = new TextDecoder().decode(buffer.subarray(0, size));
-    assert.deepEqual(JSON.parse(frame), { test: 1 });
-    await next.write(new TextEncoder().encode('{"ok":true}'));
-    next.close();
-    assert.deepEqual(await result, { ok: true });
-    await channel.prepare();
-    const last = await listen.accept();
-    const lost = assert.rejects(channel.send({ test: 2 }));
-    assert(await last.read(buffer));
-    assert.equal(await last.read(buffer), null);
-    last.close();
-    await lost;
-    channel.close();
-  });
-});
 
 Deno.test("a preloaded query session still checks the datastore before accepting its first query", async () => {
   await temporary(async (root) => {

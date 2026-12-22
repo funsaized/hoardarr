@@ -13,18 +13,32 @@ jobs:
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
         with:
           deno-version: v2.9.8
+      - name: Install the terminal cell decoder
+        run: sudo apt-get update && sudo apt-get install -y libvterm-dev
       - run: deno task check && deno task test
+      - run: deno fmt --check extensions src cli terminal tests docs README.md
+      - run: node --test tests/terminal/*.test.mjs
       - run: python3 -m unittest discover -s tests -p '*_test.py'
+      - run: python3 -m unittest discover -s tests/terminal -p '*_test.py'
+      - name: Compare incremental and full terminal frames
+        run: |
+          node tests/terminal/compare.mjs --cells "$RUNNER_TEMP/frames.json"
+          python3 tests/terminal/check_frames.py "$RUNNER_TEMP/frames.json"
+      - run: python3 tests/docs_links.py
+      - name: Build and verify the pinned terminal reader
+        run: python3 deploy/devvm/build-swamp-reader.py --reader --fetch --output "$RUNNER_TEMP/reader"
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
+          build-contexts: hoardarr-reader=${{ runner.temp }}/reader
           load: true
           tags: hoardarr:release
           labels: org.opencontainers.image.source=https://github.com/funsaized/hoardarr
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - run: docker run --rm --entrypoint deno hoardarr:release task check
+      - run: docker run --rm --network none --entrypoint hoardarr-terminal hoardarr:release --help
       - run: docker run --rm hoardarr:release init --profile compose-vpn-local --dir /tmp/install-check
       - run: tests/network_isolation.sh
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
@@ -46,5 +60,5 @@ jobs:
           git archive --format=tar.gz --prefix="hoardarr-$version/" HEAD -o "release/hoardarr-$version.tar.gz"
           cd release
           sha256sum "hoardarr-$version.tar.gz" > SHA256SUMS
-          printf 'Hoardarr: recoverable media workflows, VPN container profile, and native DevVM source kit.\n\nContainer: `%s`\n\nSee the README and migration guide before upgrading. Scheduling starts disabled.\n' "$image" > notes.md
+          printf 'Hoardarr owner terminal with the VPN container profile and native DevVM source kit.\n\nContainer: `%s`\n\nRead the README and docs/migration.md before upgrading. New installations start with scheduling disabled.\n' "$image" > notes.md
           gh release create "$GITHUB_REF_NAME" "hoardarr-$version.tar.gz" SHA256SUMS --title "Hoardarr $version" --notes-file notes.md

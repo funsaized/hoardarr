@@ -1,9 +1,5 @@
-import { libraryStats, TransferMeter, validRange } from "../deploy/board/stats.ts";
-import { deliveryEvents, transfers } from "../deploy/board/service.ts";
-import { readLibraryStats, statsAnswer } from "../src/library_stats.ts";
-import { Reply } from "../extensions/models/_lib/inbox.ts";
-import { libraryCall } from "../src/library_api.ts";
-import { nativeConfig } from "./native_config.ts";
+import { libraryStats, TransferMeter, validRange } from "../src/owner/stats.ts";
+import { deliveryEvents, transfers } from "../src/owner/projection.ts";
 
 function equal(actual: unknown, expected: unknown) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -163,40 +159,4 @@ Deno.test("stats distinguish coverage, verified deliveries, and an unmeasured pe
     false,
     false,
   ]);
-});
-Deno.test("agent reads aggregate stats through the board socket and stores a typed chart destination", async () => {
-  const dir = await Deno.makeTempDir();
-  const socket = dir + "/stats.sock";
-  const meter = new TransferMeter();
-  const value = libraryStats("1h", meter, [], [], false, false, epoch);
-  const server = Deno.serve({ path: socket, onListen: () => {} }, (req) => {
-    equal(new URL(req.url).pathname + new URL(req.url).search, "/api/stats?summary=1&range=1h");
-    return Response.json(value);
-  });
-  try {
-    const snapshot = await readLibraryStats("1h", socket);
-    equal(snapshot.range, "1h");
-    equal(
-      statsAnswer(snapshot, "transfers"),
-      "The catalog recorded 0 verified deliveries in the past hour.",
-    );
-    equal(
-      statsAnswer(snapshot, "activeMs"),
-      "Active-time observations are unavailable for the past hour.",
-    );
-    const reply = {
-      kind: "answer",
-      text: statsAnswer(snapshot, "coverage"),
-      stats: { range: "1h", metric: "coverage" },
-    };
-    equal(Reply.parse(reply), reply);
-    const capabilities = await libraryCall(dir, nativeConfig(dir), {
-      version: 1,
-      op: "capabilities",
-    }, "board") as { operations: string[] };
-    equal(capabilities.operations.includes("library.stats"), true);
-  } finally {
-    await server.shutdown();
-    await Deno.remove(dir, { recursive: true });
-  }
 });

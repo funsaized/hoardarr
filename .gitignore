@@ -15,6 +15,9 @@ hoardarr.yaml
 !.env.example
 dist/
 node_modules/
+/mise.local.toml
+/.playwright-mcp/
+/.ruff_cache/
 
 # Generated installation definitions are not application source
 /models/

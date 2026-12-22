@@ -3,11 +3,12 @@ import { durableJson, syncDirectory } from "../extensions/models/_lib/durable.ts
 import { fileHash } from "../extensions/models/local_destination.ts";
 import { z } from "npm:zod@4.5.1";
 import { createHash } from "node:crypto";
-const managed = [
+const previous = [
   "extensions",
   "src",
   "cli",
   "bin",
+  "terminal",
   "deploy",
   "docs",
   "examples",
@@ -27,6 +28,8 @@ const managed = [
   "manifest.yaml",
   "hoardarr.yaml",
 ];
+// Never remove a new managed path while restoring an older, narrower archive.
+const managed = [...previous, "licenses", "THIRD_PARTY_NOTICES.md"];
 async function exists(path: string) {
   try {
     await Deno.lstat(path);
@@ -36,6 +39,8 @@ async function exists(path: string) {
     throw e;
   }
 }
+// Restore owned files with their original modes. The operator runs with a
+// private umask that applies to newly created files, including the archive.
 async function tar(args: string[]) {
   const result = await new Deno.Command("tar", { args, stdout: "null", stderr: "piped" }).output();
   if (!result.success) throw new Error(new TextDecoder().decode(result.stderr));
@@ -76,7 +81,7 @@ export async function applyTransaction(repo: string, action: () => Promise<void>
     (options.externalManaged ?? []).map(async (path) => ({ path, existed: await exists(path) })),
   );
   const journal = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     repo,
     owner: options.owner ?? null,
     phase: "preparing",
@@ -142,11 +147,16 @@ export async function applyTransaction(repo: string, action: () => Promise<void>
             await Deno.remove(join(repo, name), { recursive: true });
           }
         }
-        await tar(["-xf", archive, "-C", repo]);
+        await tar(["-xpf", archive, "-C", repo]);
         for (const [index, entry] of external.entries()) {
           if (await exists(entry.path)) await Deno.remove(entry.path, { recursive: true });
           if (entry.existed) {
-            await tar(["-xf", join(temporary, `external-${index}.tar`), "-C", dirname(entry.path)]);
+            await tar([
+              "-xpf",
+              join(temporary, `external-${index}.tar`),
+              "-C",
+              dirname(entry.path),
+            ]);
           }
           await syncDirectory(dirname(entry.path));
         }
@@ -172,7 +182,7 @@ export async function applyTransaction(repo: string, action: () => Promise<void>
 }
 
 const ApplyJournal = z.object({
-  schemaVersion: z.literal(1),
+  schemaVersion: z.union([z.literal(1), z.literal(2)]),
   repo: z.string(),
   owner: z.string().nullable(),
   phase: z.string(),
@@ -220,16 +230,16 @@ export async function recoverApplyTransaction(
       !journal.archiveHashes["before.tar"] ||
       journal.external.some((e, i) => e.existed && !journal.archiveHashes[`external-${i}.tar`])
     ) throw new Error("Interrupted-apply backup is incomplete");
-    for (const name of managed) {
+    for (const name of journal.schemaVersion === 1 ? previous : managed) {
       if (await exists(join(repo, name))) {
         await Deno.remove(join(repo, name), { recursive: true });
       }
     }
-    await tar(["-xf", join(directory, "before.tar"), "-C", repo]);
+    await tar(["-xpf", join(directory, "before.tar"), "-C", repo]);
     for (const [index, entry] of journal.external.entries()) {
       if (await exists(entry.path)) await Deno.remove(entry.path, { recursive: true });
       if (entry.existed) {
-        await tar(["-xf", join(directory, `external-${index}.tar`), "-C", dirname(entry.path)]);
+        await tar(["-xpf", join(directory, `external-${index}.tar`), "-C", dirname(entry.path)]);
       }
       await syncDirectory(dirname(entry.path));
     }

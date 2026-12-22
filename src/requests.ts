@@ -1,4 +1,4 @@
-import { operationForm, operationInputs } from "../deploy/board/reference.js";
+import { operationForm, operationInputs } from "./owner/reference.js";
 /** Operator request commands. Conversations use the same typed Swamp boundary as the CLI. */
 import type { Config } from "./config.ts";
 import { command, queryData, swamp } from "./swamp.ts";

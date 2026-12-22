@@ -8,6 +8,7 @@ import { resolveProviders } from "./providers.ts";
 import { DescriptorSchema } from "../extensions/models/_lib/contracts.ts";
 import { workflowDefinitions } from "./workflows.ts";
 import { command, jsonCommand, swamp } from "./swamp.ts";
+import { existingEntry, supersededFiles } from "./upgrade_files.ts";
 import { applyTransaction, RollbackError } from "./transaction.ts";
 import { leaseOperation, readLease } from "../extensions/models/_lib/runtime.ts";
 import { durableJson, durableRemove } from "../extensions/models/_lib/durable.ts";
@@ -46,13 +47,18 @@ export async function exists(path: string): Promise<boolean> {
   }
 }
 export async function copyTree(from: string, to: string): Promise<void> {
+  await existingEntry(to, true);
   await Deno.mkdir(to, { recursive: true });
   for await (const entry of Deno.readDir(from)) {
     if (entry.isSymlink) throw new Error(`Refusing symlink: ${entry.name}`);
     if (entry.isDirectory) await copyTree(join(from, entry.name), join(to, entry.name));
     else if (
       entry.isFile && !entry.name.endsWith("_test.ts") && entry.name !== "upstream_extensions.json"
-    ) await Deno.copyFile(join(from, entry.name), join(to, entry.name));
+    ) {
+      const path = join(to, entry.name);
+      await existingEntry(path, false);
+      await Deno.copyFile(join(from, entry.name), path);
+    }
   }
 }
 
@@ -134,9 +140,20 @@ export async function install(
   });
   let release = true;
   try {
+    const target = resolve(repo);
+    if (await Deno.realPath(target) !== target) throw new Error("Expected a canonical checkout");
+    const prior = target === sourceRoot ? [] : await supersededFiles(target);
     await applyTransaction(
       repo,
       async () => {
+        if (target !== sourceRoot) {
+          const current = await supersededFiles(target);
+          if (current.length !== prior.length || current.some((path, i) => path !== prior[i])) {
+            throw new Error("The previous installation changed during backup");
+          }
+          // Each old file has a known digest. Remove empty directories last.
+          for (const path of current) await Deno.remove(path);
+        }
         await installUnlocked(config, repo, options);
       },
       config.guest
@@ -203,6 +220,7 @@ async function installUnlocked(
         "src",
         "cli",
         "bin",
+        "terminal",
         "deploy",
         "examples",
         "licenses",
@@ -220,6 +238,7 @@ async function installUnlocked(
         "THIRD_PARTY_NOTICES.md",
       ]
     ) {
+      await existingEntry(join(repo, filename), false);
       await Deno.copyFile(join(sourceRoot, filename), join(repo, filename));
     }
   }
@@ -377,6 +396,9 @@ async function installUnlocked(
       "@funsaized/hoardarr/provider",
       {
         definition: name,
+        ...(config.profile === "demo" && ["downloader", "destination"].includes(role)
+          ? { reserve: true }
+          : {}),
         descriptor: config.guest && id === "torlink" && role === "search"
           ? { ...descriptor, methods: { ...descriptor.methods, search: "boundedSearch" } }
           : descriptor,
@@ -412,8 +434,47 @@ async function installUnlocked(
     browser: Boolean(config.guest),
     feeds: config.movieReleaseFeeds ?? [],
   });
+  const installation = config.guest?.installationId ??
+    parse(await Deno.readTextFile(join(repo, ".swamp.yaml"))).repoId;
+  const demo = config.profile === "demo" && config.providers.search === "fixture" &&
+    config.providers.downloader === "fixture" && config.providers.network === "fixture" &&
+    config.providers.destination === "local";
   await define("requests", "@funsaized/hoardarr/requests", {
     supported: requestSupported,
+    ownerSearch: {
+      installation,
+      policies: config.policies,
+      switching: config.switching,
+      staging: config.paths.staging,
+      floor: config.download.minFreeBytes,
+      provider: demo
+        ? "fixture"
+        : config.guest && config.providers.search === "torlink"
+        ? "torlink"
+        : "offline",
+      ...(config.guest ? { interface: config.guest.vpnInterface } : {}),
+      perSource: config.search.perSource,
+      timeoutSeconds: config.search.timeoutSeconds,
+    },
+    ...(config.profile === "demo"
+      ? {
+        curator: {
+          discovery: actual.discovery,
+          policy: config.curator ?? {},
+          regional: config.interests.limit,
+          region: config.interests.region,
+          enabled: config.interests.movies,
+          feeds: config.movieReleaseFeeds,
+        },
+        huntSettings: {
+          installation,
+          policies: config.policies,
+          switching: config.switching,
+          staging: config.paths.staging,
+          floor: config.download.minFreeBytes,
+        },
+      }
+      : {}),
     ...(config.providers.destination === "local" ? { libraryRoot: config.paths.library } : {}),
     resolveMethod: selected.discovery.methods.resolveTitle ?? "resolveTitle",
     retryHours: config.television.retryHours,
@@ -443,9 +504,19 @@ async function installUnlocked(
   });
   await define("pipeline", "@funsaized/hoardarr/pipeline", {
     ...config.observation,
+    ...(config.profile === "demo"
+      ? {
+        huntSettings: {
+          installation,
+          policies: config.policies,
+          switching: config.switching,
+          staging: config.paths.staging,
+          floor: config.download.minFreeBytes,
+        },
+      }
+      : {}),
     reviewedTmdbAliases: config.reviewedTmdbAliases,
-    installationId: config.guest?.installationId ??
-      parse(await Deno.readTextFile(join(repo, ".swamp.yaml"))).repoId,
+    installationId: installation,
     requestModel: "requests",
     ...(config.guest
       ? {

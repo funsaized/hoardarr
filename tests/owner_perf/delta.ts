@@ -4,17 +4,16 @@ import { isDeepStrictEqual } from "node:util";
 import { readConfig } from "../../src/config.ts";
 import { jsonCommand } from "../../src/swamp.ts";
 import { QuerySession } from "../../src/query_session.ts";
-import { catalog } from "../../deploy/board/service.ts";
-import {
-  metadata,
-  reconcile,
-  type Snapshot,
-  type Source,
-} from "../../deploy/board/catalog-model.ts";
+import { catalog } from "../../src/owner/projection.ts";
+import { metadata, reconcile, type Snapshot, type Source } from "../../src/owner/catalog-model.ts";
 import { batch, extension } from "./seed.ts";
 
 const [repo, size] = Deno.args;
-assert(["500", "5000"].includes(size) && repo === "/var/lib/astra-perf-" + size + "/control");
+assert(["500", "5000"].includes(size));
+if (repo !== "/var/lib/astra-perf-" + size + "/control") {
+  const { storageFixture } = await import("../terminal/storage_fixture.ts");
+  assert.equal(repo, (await storageFixture()).repo);
+}
 assert.equal(await Deno.realPath(repo), repo);
 const config = await readConfig(repo + "/hoardarr.yaml");
 assert(config.profile === "demo" && !config.guest);
@@ -23,7 +22,7 @@ assert(Object.values(config.paths).every((p) => p.startsWith(repo + "/payload/")
 const token = crypto.randomUUID();
 const type = "@funsaized/hoardarr/requests";
 const path = repo + "/extensions/models/seed_change.ts";
-const reader = new QuerySession(repo, 600000);
+const reader = new QuerySession(repo, 600000, Deno.args[2]);
 let bodies = 0, inventories = 0, hints = 0, snapshot: Snapshot | undefined;
 const db: Source = {
   hint() {

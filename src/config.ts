@@ -1,5 +1,6 @@
 /** User-owned configuration. Generated Swamp definitions are an implementation detail. */
 import { z } from "npm:zod@4.5.1";
+import { CuratorPolicy } from "../extensions/models/_lib/curator.ts";
 import { SwitchPolicy } from "../extensions/models/_lib/switch_release.ts";
 import { StorageSchema } from "../extensions/models/_lib/storage.ts";
 import { parse, stringify } from "npm:yaml@2.8.1";
@@ -20,6 +21,7 @@ export const ConfigSchema = z.object({
     adapterUser: z.string().regex(/^[a-z_][a-z0-9_-]{0,30}$/).optional(),
     inboxAgent: z.enum(["pi", "external"]).optional(),
     identityAgent: z.boolean().optional(),
+    // Preserve the legacy setting on upgrades. No service consumes it.
     boardOrigin: z.string().url().refine((value) => {
       const url = new URL(value);
       return url.protocol === "https:" && url.origin === value;
@@ -44,6 +46,7 @@ export const ConfigSchema = z.object({
     network: binding.default("gluetun"),
   }).strict(),
   reviewedTmdbAliases: z.record(z.uuid(), z.number().int().positive()).default({}),
+  curator: CuratorPolicy.optional(),
   movieReleaseFeeds: z.array(binding).max(8).default([]),
   providerFiles: z.array(absolutePath).default([]),
   providerSettings: z.record(z.string(), z.record(z.string(), z.unknown())).default({}),
@@ -113,6 +116,17 @@ export const ConfigSchema = z.object({
   tmdbKey: credential.default('${{ vault.get("hoardarr", "TMDB_API_KEY") }}'),
 }).strict().superRefine((c, ctx) => {
   const native = c.profile === "devvm-nordvpn-local";
+  if (
+    c.curator?.automatic && (c.profile !== "demo" ||
+      c.providers.destination !== "local" || c.providers.downloader !== "fixture" ||
+      c.providers.discovery !== "fixture" || c.providers.search !== "fixture" ||
+      c.providers.network !== "fixture")
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      message: "Automatic curator requires isolated fixture providers",
+    });
+  }
   if (native !== Boolean(c.guest)) {
     ctx.addIssue({
       code: "custom",
@@ -212,6 +226,9 @@ export function defaultConfig(
   return ConfigSchema.parse({
     schemaVersion: 2,
     profile,
+    // Only the fictional demo starts with a regional program. Keep the
+    // parser's defaults for earlier files which omitted individual fields.
+    interests: { movies: profile === "demo" },
     paths: { staging: `${root}/downloads`, state: `${root}/state`, library: `${root}/library` },
     providers: {
       discovery: profile === "demo" ? "fixture" : "tmdb",

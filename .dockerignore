@@ -1,4 +1,8 @@
 .git
+.github
+.playwright-mcp
+.ruff_cache
+mise.local.toml
 .vale
 .swamp
 .swamp-sources.yaml
@@ -21,3 +25,13 @@ payload
 **/*.pyc
 deploy/devvm/qualification/results
 **/*.pcap
+**/node_modules
+**/.swamp
+**/.hoardarr
+**/secrets
+**/vaults
+**/*.pem
+**/*.key
+**/*.cast
+**/*.log
+**/*_test.ts

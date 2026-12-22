@@ -1,6 +1,8 @@
 """Upgrade a demo created by the previous checkout. Never accept an installed project as a target."""
 
 import collections
+import hashlib
+import stat
 import json
 import os
 from pathlib import Path
@@ -9,10 +11,13 @@ import subprocess
 import sys
 import tempfile
 from uuid import uuid4
+from terminal.check_mapping import verify, restore_demo, version
+from terminal.compare_contracts import compare_terminal_changes
 
 previous = Path(sys.argv[1]).resolve()
 current = Path(__file__).resolve().parents[1]
 astra = "version: 2026.12.11.1" in (previous / "manifest.yaml").read_text().splitlines()
+terminal = "version: 2026.12.12.1" in (previous / "manifest.yaml").read_text().splitlines()
 old_environment = os.environ.copy()
 if "HOARDARR_PREVIOUS_SWAMP" in old_environment:
     old_environment["HOARDARR_SWAMP"] = old_environment.pop("HOARDARR_PREVIOUS_SWAMP")
@@ -22,9 +27,9 @@ before, after, generation = root / "before", root / "after", root / "generation"
 print("Disposable upgrade", root, flush=True)
 
 
-def cli(source, *args, frame=None):
+def cli(source, *args, frame=None, directory=repo):
     result = subprocess.run(
-        [source / "bin/hoardarr", *args, "--dir", repo, "--json"],
+        [source / "bin/hoardarr", *args, "--dir", directory, "--json"],
         env=old_environment if source == previous else os.environ,
         input=json.dumps(frame) if frame else None,
         text=True,
@@ -68,13 +73,40 @@ def compare_reading():
     return policy, detail["row"], sorted(r["id"] for r in detail["intents"])
 
 
+def old_surface(directory):
+    """Compare every deployed byte and mode, not only the file replaced last."""
+    paths = [
+        directory / "deploy/board",
+        directory / "deploy/devvm/hoardarr-board-tunnel@.service",
+        directory / "src/board_reading.ts",
+        directory / "src/board_policy.ts",
+    ]
+    if not any(p.exists() or p.is_symlink() for p in paths):
+        return {}
+    assert paths[0].is_dir() and not paths[0].is_symlink()
+    result = {}
+    for part in [*paths, *paths[0].rglob("*")]:
+        if not part.exists() and not part.is_symlink():
+            continue
+        mode = part.lstat().st_mode
+        assert stat.S_ISREG(mode) or stat.S_ISDIR(mode)
+        result[str(part.relative_to(directory))] = (
+            mode, hashlib.sha256(part.read_bytes()).hexdigest() if part.is_file() else None
+        )
+    assert sum(name.startswith("deploy/board/") and bool(value[1])
+               for name, value in result.items()) == 42
+    return result
+
+
 def interrupt_upgrade():
-    # Only this process and the child it waits for own this new demo directory.
-    # Astra already has the new HTML. Interrupt after replacing a changed script.
-    asset = "deploy/board/board.js" if astra else "deploy/board/index.html"
+    # Only this process and its child own this newly created demo.
+    snapshot = old_surface(repo)
+    assert snapshot and not (current / "deploy/board").exists()
+    asset = "src/install.ts"
     script = r"""
 import { applyTransaction, recoverApplyTransaction } from "./src/transaction.ts";
 import { readConfig } from "./src/config.ts";
+import { supersededFiles } from "./src/upgrade_files.ts";
 import { strict as assert } from "node:assert";
 const [repo, journalRoot, owner, asset, interrupted] = Deno.args;
 const file = repo + "/" + asset;
@@ -83,6 +115,9 @@ assert.equal(config.profile, "demo");
 assert.equal(config.guest, undefined);
 if (!interrupted) {
   await applyTransaction(repo, async () => {
+    const files = await supersededFiles(repo);
+    assert(files.length >= 45);
+    for (const path of files) await Deno.remove(path);
     await Deno.copyFile(asset, file);
     Deno.exit(88);
   }, { journalRoot, owner });
@@ -110,8 +145,11 @@ if (!interrupted) {
     ]
     exited = subprocess.run(command, cwd=current, timeout=120)
     assert exited.returncode == 88 and page.read_bytes() != original
+    assert old_surface(repo) == {}
     subprocess.run([*command, str(exited.returncode)], cwd=current, check=True, timeout=120)
     assert page.read_bytes() == original
+    assert old_surface(repo) == snapshot
+    print("Recovered", len(snapshot), "legacy paths with identical modes and hashes", flush=True)
     print("Recovered the previous assets after exit 88", flush=True)
 
 
@@ -168,7 +206,7 @@ assert follow["execution"]["status"] == "succeeded"
 old("run")
 old("run")
 settings = dict(
-    text="Mysteries every Friday" if astra else "Weekly mysteries",
+    text="Mysteries every Friday" if astra or terminal else "Weekly mysteries",
     cadence="friday",
     timezone="America/New_York",
     region="US",
@@ -199,26 +237,41 @@ assert (
     == proof["groups"]["staging-file"] + proof["groups"]["library-file"]
 )
 assert proof["requests"] == 2
+if terminal:
+    original = version(repo,message["id"],1)
+    assert original["content"]["input"]["text"]=="Which year?"
+    rollback = root/"rollback"
+    restore_demo(current,repo,rollback)
+    assert original==version(rollback,message["id"],1)
+    replay = cli(previous,"library","call",frame=dict(version=1,op="requests.get",input={"id":follow["requestId"]}),directory=rollback)
+    assert replay["requests"][0]["revision"]==status["revision"]
+    assert (rollback/"extensions/models/requests.ts").read_bytes()==(previous/"extensions/models/requests.ts").read_bytes()
+    print("Previous release reopened the rollback copy and read the same partial request",flush=True)
 interrupt_upgrade()
 new("apply", "--no-pull")
+assert old_surface(repo) == {}
+print("No superseded assets left in the upgraded checkout", flush=True)
 new("library", "export", "--hash-files", "--out", after)
 a, b = records(before), records(after)
 assert a.keys() == b.keys(), a.keys() ^ b.keys()
 changes = [key for key in a if a[key] != b[key]]
 print("Changed definitions", [(key[0], a[key].get("name")) for key in changes], flush=True)
-assert all(key[0] == "model" for key in changes)
-expected = {
-    "episode-catalog",
-    "movie-catalog",
-    "brief-research",
-    "requests",
-    "archives",
-    "pipeline",
-}
-if not astra:
-    expected.update({"fixture", "request-metadata"})
-assert {a[k]["name"] for k in changes} == expected
-assert all(a[key].get("id") == b[key].get("id") for key in changes)
+if terminal:
+    compare_terminal_changes(a, b, changes, json.loads((before/"export.json").read_text())["installation"])
+else:
+    assert all(key[0] == "model" for key in changes)
+    expected = {
+        "episode-catalog",
+        "movie-catalog",
+        "brief-research",
+        "requests",
+        "archives",
+        "pipeline",
+    }
+    if not astra:
+        expected.update({"fixture", "request-metadata"})
+    assert {a[k]["name"] for k in changes} == expected
+    assert all(a[key].get("id") == b[key].get("id") for key in changes)
 assert compare_reading() == installed
 print("Matched admission, schedule, installed limits, switch policy and shared partial hash")
 status2 = call(current, "requests.get", id=follow["requestId"])["requests"][0]
@@ -228,4 +281,28 @@ assert [r["key"] for r in status2["items"]] == [r["key"] for r in status["items"
 assert call(current, "messages.get", id=message["id"])["state"] == "question"
 assert call(current, "briefs.get", id=brief_id)["brief"]["settings"]["cadence"] == "friday"
 print("Matched all evidence and payloads", dict(collections.Counter(k[0] for k in a)))
-shutil.rmtree(root)
+if terminal:
+    inventory = root / "mapping"
+    mapped = new("library", "export", "--hash-files", "--mapping", "--out", inventory)
+    assert mapped["unresolved"] == 0 and mapped["matchedDeliveries"] == proof["deliveries"]
+    new("library", "import", "--from", inventory, "--into", root / "mapped")
+    verified = new("library", "verify", "--from", inventory, "--against", root / "mapped")
+    assert verified["mapping"] == mapped["mapping"] and verified["passed"]
+    print("Verified", verified, flush=True)
+    print("Recomputed",verify(inventory,root/"mapped",repo/"payload/library",repo/"payload/downloads"),flush=True)
+    assert original==version(repo,message["id"],1)
+    args={"text":"Keep this note after the update","key":str(uuid4()),"previous":message["id"]}
+    sent=call(current,"messages.put",**args)
+    assert sent["actor"]=="operator" and sent["previous"]==message["id"]
+    recovery=root/"recovery"
+    restore_demo(current,repo,recovery)
+    assert original==version(recovery,message["id"],1)
+    exact=cli(current,"library","call",frame=dict(version=1,op="messages.put",input=args),directory=recovery)
+    assert sent==exact
+    assert version(repo,sent["id"],1)==version(recovery,sent["id"],1)
+    recovered=cli(current,"library","call",frame=dict(version=1,op="requests.get",input={"id":follow["requestId"]}),directory=recovery)
+    assert recovered["requests"][0]["revision"]==status2["revision"]
+    assert (recovery/"extensions/models/requests.ts").read_bytes()==(current/"extensions/models/requests.ts").read_bytes()
+    print("Forward recovery",sent["id"],"same key, version, issuer, prior question and partial request", flush=True)
+if os.getenv("HOARDARR_KEEP_UPGRADE") != "1":
+    shutil.rmtree(root)

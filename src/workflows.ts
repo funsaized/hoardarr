@@ -298,12 +298,15 @@ export function workflowDefinitions(config: Config, ids: Record<string, string>)
       ? expr("steps.health.outputs.records + steps.binding.outputs.records")
       : records("health"),
   }, native ? "binding" : "health"));
-  if (native) {
+  const reconcile = native || config.profile === "demo";
+  if (reconcile) {
     acquisition.push(
       method("switch-releases", "pipeline", "switchReleases", owned, "capabilities"),
     );
   }
-  acquisition.push(plan("search-plan", "acquisition", native ? "switch-releases" : "capabilities"));
+  acquisition.push(
+    plan("search-plan", "acquisition", reconcile ? "switch-releases" : "capabilities"),
+  );
   const noSearch = 'size(steps["search-plan"].outputs.queries) == 0';
   acquisition.push(skip(
     call(
@@ -665,7 +668,7 @@ export function workflowDefinitions(config: Config, ids: Record<string, string>)
   ];
 }
 
-// Project the installed DAG into labels for the board. Inputs can contain installation data.
+// Project the installed DAG into labels for the owner. Inputs can contain installation data.
 export function workflowReference(config: Config) {
   type ReferenceStep = {
     name: string;

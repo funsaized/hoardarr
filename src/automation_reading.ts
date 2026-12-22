@@ -8,7 +8,7 @@ import { resolveProviders } from "./providers.ts";
 import { Automation } from "./owner_view.ts";
 import { effectiveConfiguration } from "./install.ts";
 import { assertStorage } from "../extensions/models/_lib/storage.ts";
-import { Policy, type RegionalRow, weeklyReading } from "./board_policy.ts";
+import { Policy, type RegionalRow, weeklyReading } from "./owner_policy.ts";
 import { jsonCommand, queryData } from "./swamp.ts";
 import type { Config } from "./config.ts";
 

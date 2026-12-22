@@ -39,7 +39,7 @@ const projection = {
 type Model = keyof typeof projection;
 type Row = [string, string, object];
 
-function* records(model: Model, count: number, epoch: number, jpeg: string): Generator<Row> {
+export function* records(model: Model, count: number, epoch: number, jpeg: string): Generator<Row> {
   const episodes = 120, movies = count - episodes, now = when(epoch, 0);
   const target = (i: number) => "m-" + i;
   const held = Math.floor(count * .536);
@@ -308,7 +308,7 @@ function* records(model: Model, count: number, epoch: number, jpeg: string): Gen
 
 // The extension inherits each existing behavior's resource schemas and Swamp lock.
 // Keep the one-use method and its random guard outside every shipped bundle.
-export function extension(type: string, repo: string, guard: string) {
+export function extension(type: string, repo: string, guard: string, timestampFile?: string) {
   return `import {z} from "npm:zod@4.5.1";
 export const extension = {
   type:${JSON.stringify(type)},
@@ -321,6 +321,13 @@ export const extension = {
   }) throw Error("Wrong demo");
       const dataHandles=[];
       for (const [spec,name,value] of rows) dataHandles.push(await ctx.writeResource(spec,name,value));
+      ${
+    timestampFile
+      ? `await Deno.writeTextFile(${
+        JSON.stringify(timestampFile)
+      },String(Date.now()),{createNew:true,mode:0o600});`
+      : ""
+  }
       return {dataHandles};
     },
   }}],

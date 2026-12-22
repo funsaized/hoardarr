@@ -16,7 +16,7 @@ services:
       - ./secrets/gluetun-auth.toml:/gluetun/auth/config.toml:ro
     restart: unless-stopped
   torlink:
-    image: ${HOARDARR_IMAGE:-ghcr.io/funsaized/hoardarr:0.2.0}
+    image: ${HOARDARR_IMAGE:-hoardarr:local}
     network_mode: service:gluetun
     depends_on:
       gluetun: {condition: service_healthy}
@@ -32,12 +32,13 @@ services:
       - ./payload/state:/state
     restart: unless-stopped
   hoardarr:
-    image: ${HOARDARR_IMAGE:-ghcr.io/funsaized/hoardarr:0.2.0}
+    image: ${HOARDARR_IMAGE:-hoardarr:local}
     network_mode: service:gluetun
     depends_on:
       gluetun: {condition: service_healthy}
       torlink: {condition: service_started}
     command: [serve]
+    stop_grace_period: 150s
     user: ${HOARDARR_UID:-1000}:${HOARDARR_GID:-1000}
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]

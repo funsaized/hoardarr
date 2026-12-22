@@ -468,7 +468,7 @@ Deno.test("research is data, contradictory identity blocks acquisition, and alia
   );
 });
 
-import { episodeCoverage } from "../deploy/board/reviews.ts";
+import { episodeCoverage } from "../src/owner/reviews.ts";
 import { weeklyAdmission } from "../extensions/models/_lib/release_feed.ts";
 Deno.test("unrequested provider slots never create demand, coverage counts span pages and hold through filters", () => {
   const rows = Array.from(

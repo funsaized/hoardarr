@@ -5,9 +5,9 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { readConfig } from "../../src/config.ts";
 import { QuerySession } from "../../src/query_session.ts";
-import { reconcile } from "../../deploy/board/catalog-model.ts";
-import { boardLibrary, indexedReads } from "../../deploy/board/catalog-library.ts";
-import { checkpoint } from "../../deploy/board/catalog-state.ts";
+import { reconcile } from "../../src/owner/catalog-model.ts";
+import { indexedReads, ownerLibrary } from "../../src/owner/catalog-library.ts";
+import { checkpoint } from "../../src/owner/catalog-state.ts";
 import { libraryCall } from "../../src/library_api.ts";
 import { permittedOperations } from "../../src/library_contract.ts";
 import { Automation, ownerView } from "../../src/owner_view.ts";
@@ -17,8 +17,8 @@ const [root, repo, dir] = Deno.args;
 const config = await readConfig(repo + "/hoardarr.yaml");
 assert(config.profile === "demo" && !config.guest);
 const from = (file: string) => pathToFileURL(resolve(root, file)).href;
-const old: typeof import("../../deploy/board/service.ts") = await import(
-  from("deploy/board/service.ts")
+const old: typeof import("../../src/owner/projection.ts") = await import(
+  from("src/owner/projection.ts")
 );
 const roles: typeof import("../../src/library_api.ts") = await import(from("src/library_api.ts"));
 const views: typeof import("../../src/owner_view.ts") = await import(from("src/owner_view.ts"));
@@ -58,7 +58,7 @@ try {
   assert(clean.value === value && clean.changed.size === 0);
   const expected = await old.catalog(repo);
   eq(value.source, expected);
-  const read = boardLibrary(value.entries);
+  const read = ownerLibrary(value.entries);
   const reading = { revision: "v1", changed: observed, observed, stale: false, refreshing: false };
   const configView = Automation.parse(fixtureRules);
   const all = permittedOperations("operator");

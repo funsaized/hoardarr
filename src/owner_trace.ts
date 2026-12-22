@@ -8,6 +8,8 @@ type Stage =
   | "queue"
   | "shared"
   | "socket"
+  | "subscribe"
+  | "overflow"
   | "activation"
   | "standby"
   | "commit"
@@ -25,6 +27,7 @@ type Stage =
   | "miss"
   | "hit"
   | "available"
+  | "settle"
   | "discard"
   | "write"
   | "conflict"
@@ -34,8 +37,11 @@ type Stage =
   | "loop"
   | "failure"
   | "inventory"
+  | "hint"
   | "target"
   | "publish"
+  | "evidence"
+  | "revoke"
   | "restore"
   | "save"
   | "refresh"
@@ -46,8 +52,12 @@ type Stage =
   | "stats"
   | "agent"
   | "startup"
+  | "worker"
   | "deadline";
 interface Counts {
+  // Use the time checked at the fence, even if a clock correction occurs
+  // between the check and printing its trace.
+  at?: number;
   rows?: number;
   bytes?: number;
   children?: number;
@@ -58,6 +68,7 @@ interface Counts {
   clients?: number;
   committed?: number;
   created?: number;
+  observed?: number;
 }
 const flag = "HOARDARR_OWNER_TRACE";
 export const tracing =
@@ -103,13 +114,7 @@ export function sampleLoop(signal?: AbortSignal) {
   signal?.addEventListener("abort", () => clearInterval(timer), { once: true });
 }
 
-// Only the private board-to-CLI channel carries this envelope. The public frame stays strict.
-export function traceEnvelope(frame: unknown) {
-  const id = traceId();
-  if (!id) return frame;
-  const value = { trace: id, frame };
-  return new TextEncoder().encode(JSON.stringify(value)).length < 32768 ? value : frame;
-}
+// The v1 diagnostic envelope is valid only when tracing is enabled.
 export async function traceCommand<T>(
   raw: unknown,
   run: (frame: unknown) => Promise<T>,

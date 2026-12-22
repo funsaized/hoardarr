@@ -1,5 +1,6 @@
-import { get } from "node:http";
-import type { LibraryStats, StatsMetric, StatsRange } from "../deploy/board/stats.ts";
+import { createHash } from "node:crypto";
+import { z } from "npm:zod@4.5.1";
+import type { LibraryStats, StatsMetric, StatsRange } from "./owner/stats.ts";
 
 type Reading = Pick<
   LibraryStats,
@@ -20,40 +21,89 @@ type Reading = Pick<
   | "catalogStale"
   | "liveStale"
 >;
-export function readLibraryStats(
-  range: StatsRange,
-  socketPath = "/run/hoardarr-board/http.sock",
-): Promise<Reading> {
-  return new Promise((resolve, reject) => {
-    const req = get({
-      socketPath,
-      headers: { Host: "127.0.0.1:9184" },
-      path: "/api/stats?summary=1&range=" + range,
-      signal: AbortSignal.timeout(8000),
-    }, (res) => {
-      if (res.statusCode !== 200) {
-        res.resume();
-        reject(Error("Library stats unavailable"));
-        return;
+const quantity = z.int().nonnegative();
+const field = quantity.nullable();
+const Reading = z.strictObject({
+  range: z.enum(["1h", "24h", "7d"]),
+  start: quantity,
+  end: quantity,
+  bytes: field,
+  transfers: field,
+  activeMs: field,
+  localBytes: field,
+  localCopies: field,
+  totalCopies: field,
+  coveragePct: field,
+  verifiedBytes: field,
+  sampledMs: quantity,
+  observedSince: field,
+  partialHistory: z.boolean(),
+  catalogStale: z.boolean(),
+  liveStale: z.boolean(),
+});
+
+export async function terminalStats(range: StatsRange, directory: string): Promise<Reading> {
+  const meta = await Deno.lstat(directory);
+  if (
+    !meta.isDirectory || meta.uid !== Deno.uid() || meta.mode! & 0o077 ||
+    await Deno.realPath(directory) !== directory
+  ) throw Error("Untrusted stats directory");
+  const path = directory + "/command.sock";
+  const socket = await Deno.lstat(path);
+  if (!socket.isSocket || socket.uid !== meta.uid || socket.mode! & 0o077) {
+    throw Error("Untrusted stats socket");
+  }
+  const conn = await Deno.connect({ transport: "unix", path });
+  const timeout = setTimeout(() => {
+    try {
+      conn.close();
+    } catch { /* already closed */ }
+  }, 8000);
+  try {
+    const packet = new TextEncoder().encode(
+      JSON.stringify({
+        v: 2,
+        op: "library.stats",
+        input: { range, summary: true },
+      }) + "\n",
+    );
+    for (let p = 0; p < packet.length;) p += await conn.write(packet.subarray(p));
+    const buf = new Uint8Array(16000);
+    let n = 0;
+    while (n < buf.length) {
+      const len = await conn.read(buf.subarray(n));
+      if (len === null) break;
+      n += len;
+      if (buf[n - 1] === 10) {
+        const value = Reading.parse(
+          JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buf.subarray(0, n))),
+        );
+        if (value.range !== range || value.end <= value.start) throw Error("Invalid stats period");
+        return value;
       }
-      let text = "";
-      res.setEncoding("utf8");
-      res.on("error", reject);
-      res.on("data", (part) => {
-        text += part;
-        if (text.length > 16000) req.destroy(Error("Stats response exceeded limit"));
-      });
-      res.on("end", () => {
-        try {
-          resolve(JSON.parse(text));
-        } catch {
-          reject(Error("Invalid stats response"));
-        }
-      });
-    });
-    req.on("error", reject);
-  });
+    }
+    throw Error("Incomplete stats response");
+  } finally {
+    clearTimeout(timeout);
+    try {
+      conn.close();
+    } catch { /* timeout */ }
+  }
 }
+export async function readLibraryStats(
+  range: StatsRange,
+  localRepo?: string,
+): Promise<Reading> {
+  if (localRepo) {
+    const suffix = createHash("sha256").update(await Deno.realPath(localRepo)).digest("hex").slice(
+      0,
+      12,
+    );
+    return await terminalStats(range, "/tmp/hoardarr-" + Deno.uid() + "-" + suffix);
+  }
+  return await terminalStats(range, "/run/hoardarr-terminal");
+}
+
 export function statsAnswer(reading: Reading, metric: StatsMetric) {
   const labels = { "1h": "past hour", "24h": "past 24 hours", "7d": "past seven days" };
   const parts: string[] = [];

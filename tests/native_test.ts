@@ -128,25 +128,6 @@ Deno.test("commissioning receipts accept recorded upgrade waivers without relaxi
   assert(!CommissionSchema.safeParse({ ...receipt, unreviewed: true }).success);
 });
 
-Deno.test("native board follows the media service through starts and maintenance stops", async () => {
-  const { guestAssets } = await import("../src/native.ts");
-  await temporary(async (root) => {
-    const config = nativeConfig(root);
-    await guestAssets(config, config.guest!.repoRoot, root);
-    const board = await Deno.readTextFile(root + "/hoardarr-board.service");
-    const swamp = await Deno.readTextFile(root + "/hoardarr-swamp.service");
-    assert(board.includes("PartOf=hoardarr-swamp.service"));
-    assert(board.includes("unix:/run/hoardarr-board/http.sock"));
-    const socket = "/run/hoardarr/board-command.sock";
-    assert(board.includes("--allow-write=/run/hoardarr-board," + socket));
-    assert(board.includes("unix:" + socket));
-    const worker = await Deno.readTextFile(root + "/hoardarr-board-command@.service");
-    assert(worker.includes("User=" + config.guest!.user));
-    assert(worker.includes("StandardInput=socket"));
-    assert(/^Wants=.*hoardarr-board\.service/m.test(swamp));
-  });
-});
-
 Deno.test("native curator mounts the enrolled login credential and keeps the media project inaccessible", async () => {
   if (Deno.build.os !== "linux") return;
   const account = (await Deno.readTextFile("/etc/passwd")).split("\n").map((s) => s.split(":"))
@@ -163,7 +144,47 @@ Deno.test("native curator mounts the enrolled login credential and keeps the med
     const unit = await Deno.readTextFile(root + "/units/hoardarr-identity-agent@.service");
     assert(unit.includes(account[5] + '/.pi/agent/auth.json":/run/hoardarr-curator-auth.json'));
     assert(!unit.includes(config.guest!.home + "/.pi/"));
+    assert(unit.includes("-/run/hoardarr-terminal"));
     assert(unit.includes('InaccessiblePaths="-' + root + '"'));
     assert(unit.includes("NoNewPrivileges=yes") && unit.includes("IPAddressDeny=any"));
+  });
+});
+
+Deno.test("the installed command broker stops with Swamp and hides private state from research", async () => {
+  const { guestAssets } = await import("../src/native.ts");
+  await temporary(async (root) => {
+    const config = nativeConfig(root);
+    config.guest!.boardOrigin = "https://former.example.invalid";
+    const upgraded = ConfigSchema.parse(config);
+    assert(upgraded.guest!.boardOrigin === config.guest!.boardOrigin);
+    await guestAssets(upgraded, upgraded.guest!.repoRoot, root);
+    const unit = await Deno.readTextFile(root + "/hoardarr-terminal.service");
+    const swamp = await Deno.readTextFile(root + "/hoardarr-swamp.service");
+    const browser = await Deno.readTextFile(root + "/hoardarr-research-browser@.service");
+    assert(/^Wants=.*hoardarr-terminal\.service/m.test(swamp));
+    for (
+      const key of [
+        "Requisite=hoardarr-swamp.service",
+        "PartOf=hoardarr-swamp.service",
+        "hoardarr-egress-guard.service",
+        "User=" + config.guest!.user,
+        "RuntimeDirectoryMode=0700",
+        "NoNewPrivileges=yes",
+        "UMask=0077",
+        "hoardarr-exec /opt/hoardarr/bin/hoardarr-terminal --serve --enable",
+      ]
+    ) assert(unit.includes(key));
+    assert(!unit.includes("--paged"));
+    for await (const file of Deno.readDir(root)) {
+      assert(!file.name.startsWith("hoardarr-board"));
+      if (file.name.endsWith(".service") || file.name.endsWith(".socket")) {
+        const text = await Deno.readTextFile(root + "/" + file.name);
+        assert(!text.includes("former.example.invalid"));
+        assert(!text.includes("/run/hoardarr-board"));
+        assert(!text.includes("hoardarr-board"));
+        assert(!text.includes("/run/hoardarr/board-"));
+      }
+    }
+    assert(browser.includes("-/run/hoardarr-terminal"));
   });
 });

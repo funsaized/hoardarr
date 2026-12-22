@@ -1,5 +1,5 @@
 import { deepStrictEqual, equal, ok } from "node:assert/strict";
-import { statsReadings } from "../deploy/board/stats-readings.js";
+import { statsReadings } from "../terminal/stats-readings.mjs";
 
 function harness() {
   type Reading = { range: string; end: number; active: object[] };
@@ -55,7 +55,7 @@ Deno.test("Stats keeps the visible range during a cold switch and serves warm ra
   }
 });
 
-Deno.test("Stats reconciles overlapping live events, errors and hiding the dashboard", async () => {
+Deno.test("Stats reconciles overlapping live events, errors and hiding the statistics panel", async () => {
   const { state, loads, finish } = harness();
   try {
     state.select("24h");

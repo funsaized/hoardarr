@@ -1,79 +1,43 @@
 # Use your agent with Hoardarr
 
-Use **Ask** from any page. Select a title first to attach it. Check the name beside the message and
-remove it if you mean something else. Press Enter to send or Shift+Enter to start a new line. Press
-`/` to focus the composer. A draft stays in this tab when you change pages. A saved conversation has
-a link you can open on another device with access to your library.
+Press `a` to write a question or resume a draft. Check the subject and conversation on the review
+screen. Use Ctrl+R to change the subject or remove the link. `Esc` saves the local draft in your
+named session. Press `t` to return to a saved conversation. A draft can disappear when you replace
+the image. Use the saved message ID to check what reached the installation.
 
 ## Give Hoardarr two jobs
 
-Try this in **Ask**.
+Suppose you want to follow a season and find three short mysteries every Friday. You can ask for
+both in one message. Check each result separately. You can also use these controls without a model.
 
-> Keep up with this season, find three short mysteries every Friday, and only bother me about
-> choices you can’t make.
+1. Press `N` to find the show. Check the year, series ID, existing copies and season number. Choose
+   the scope you want. Leave the final episode blank if you don't know it yet.
+2. Press `R` for Requests. Check which episodes Hoardarr accepted. Set the finale once you know the
+   last episode number. Stopping a follow preserves the episodes you already requested.
+3. Press `B` for Briefs. Set the region, time zone, Friday schedule, genre, runtime and limit.
+   Review the preview and save a suggestion brief. Press `G` to review Friday's picks.
+4. Press `J` for Decisions and `X` for Transfers. Open Automation with `H` to see when Swamp can
+   run. A deferred request needs a scheduled or manual run. Torlink continues active transfers
+   between runs.
 
-1. Choose **Review brief**. The draft interprets “short” as at most 99 minutes. Change that limit if
-   you meant something else. Check the time zone and region. **Preview brief** starts no work.
-   **Save brief** schedules suggestions.
-2. Return to **Decisions** in **Today**. Select **Choose title and scope**, enter the show and check
-   the match. Check the year, source, existing holdings and season number. Leave the final episode
-   blank if you don't know it yet.
-3. Open **Track request** to see the accepted episodes. Use **Set finale** once you know the last
-   episode number. The follow ends when the request includes every episode through that number.
-   **Stop following** ends future additions immediately. Both choices keep accepted episodes. For a
-   single episode, try “Get Hoardarr Fixture Series S01E02” in a demo. **Library** also has **Add a
-   title** if you prefer direct controls.
-4. Check **Today** for decisions and new files. Routine checks and repairs stay in **Activity**. If
-   progress stops, open **Transfers** for the last growth, the evidence behind a wait and the
-   conditions for the next check. A completed download still needs verification.
+A saved message and a live reply can both precede acceptance. After a disconnect, check
+**Operations** and the original key before trying again. Swamp keeps the durable conversation. The
+private service carries reply progress without an HTTP endpoint.
 
-A saved message, a live reply and an accepted request mean different things. Reopen the conversation
-to see the recorded result for each part. While Pi is unavailable, you can still use the controls.
-The native dispatcher handles exact named requests. Swamp runs the media schedule and Torlink
-continues active transfers between runs. Open **Automation** to check when Swamp can run. A deferred
-request needs an eligible scheduled or manual run.
-
-For a movie you can identify without a provider lookup, select **Add a title**, choose a movie, then
-select the option to use a title and year you verified. Check the source in the results. This
-records your identification. A matching release still has to pass the installation's rules.
-
-To check a delivery, select its receipt. On a local destination, **Check local files** compares the
-files with the manifest. If the volume is available and every file in that copy is missing, you can
-request that copy again. If you removed the copy deliberately, use **Get copy** from **Archived**.
-If the volume goes offline, **Check copies** lists the affected records. Restore the volume before
-checking individual files. No new requests follow from the outage. Before removing anything else,
-[export and verify the files](archive-library.md).
-
-If a movie you requested turns out to be the wrong release, open its title in **Library**. **Report
-wrong release** excludes that release and leaves the file in place. You can find the title again
-under **Check copies**. After exporting the file, open **Manage** and **Remove this copy**. Review
-the paths, sizes and hashes. Only confirming removal reopens the request. The receipt stays in the
-library.
-
-A private reverse proxy must pass same-origin `POST /api/library` for sending messages and reading
-conversations. Allow server-sent events on `GET /api/library/live/<message-id>/stream` for live
-replies and on `GET /api/changes` for dashboard updates. Set `guest.boardOrigin` to the dashboard’s
-HTTPS origin and keep the proxy on the private network.
+Press `V` to check a delivery against its manifest. Restore an offline volume before deciding a file
+is missing. Use **Report wrong release** on a title to exclude the release and keep the old receipt.
+[Export and verify the files](archive-library.md) before you confirm removal.
 
 ## Create a discovery brief
 
-Open **Discover** and choose **New brief** or **Edit example**. A one-time brief queues work when
-you save it. Friday briefs become eligible at 10 AM in the selected time zone. A media run must
-reach the brief step that Friday. **Run now** queues a separate occurrence. Open a past run to see
-its original picks and evidence. **Ask about this** attaches the brief to a message.
+Use the fields for firm limits. Storefront runtimes round up to whole minutes, so a film that runs
+99 minutes and 30 seconds can miss a 99-minute limit. Review the evidence for each pick. Save or
+pass on a suggestion, or request a specific copy. A one-time run and a recurring brief have separate
+histories.
 
-Use the fields for firm limits. Storefront runtimes round up to whole minutes, so a 99 minute, 30
-second film can miss a 99 minute limit. Preferences and exclusions match reported genres. After you
-pass a film or mark a local match useful, you can preview a change to this brief’s genres. Only
-saving the edit changes the rule.
-
-A new brief suggests picks for review. Choose automatic requests in the brief when you want it to
-acquire eligible picks. Pausing or editing the brief ends its previous revision's authority to
-request new copies. Accepted requests stay in the library queue.
-
-Open **Why this?** to review the source links and outstanding facts. **Save** keeps a pick in the
-brief's collection and **Get** requests a copy. **Pass** dismisses a pick for the brief and **Undo**
-restores it. When the title has a verified copy, **View file** opens its receipt and file manifest.
+Keep new automatic acquisitions off on shared storage and live providers. Pausing or editing a brief
+ends its previous revision's authority to request new copies. Requests that Hoardarr already
+accepted stay in the queue.
 
 From an operator terminal, use the same JSON interface with `briefs.list`, `briefs.get`,
 `briefs.save`, `briefs.run`, `briefs.pause`, `briefs.resume`, and `briefs.decide`. Use the current
@@ -151,7 +115,7 @@ The owner can edit, save or decline each proposal. The writer only accepts an in
 the original owner message explicitly names the same title and scope and the lookup produced one
 exact match. The owner reviews other proposals in **Ask**. A harness cannot save a standing
 instruction, turn on automatic requests or confirm removal. See the
-[operation and role table](../reference/owner-board.md) for the browser, socket and operator
+[operation and role table](../reference/terminal-access.md) for the terminal, socket and operator
 permissions.
 
 A season or series request freezes the episodes aired by acceptance. A `follow` expands when
@@ -166,7 +130,7 @@ An external curator reads versioned identity questions with `cases.pending` and 
 with `cases.reply`. The next reconciliation checks the current evidence before recording the
 decision.
 
-`cases.get` reads saved evidence for a dashboard item. In **Activity**, open **Repairs** to attach a
+`cases.get` reads saved evidence for an identity decision. In Actions, open **Repairs** to attach a
 source incident to **Ask**. A later observation can change the evidence. Follow the link back to
 **Repairs** to check which titles still need attention.
 

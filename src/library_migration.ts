@@ -18,6 +18,12 @@ import {
 import { inventoryDigest } from "../extensions/models/_lib/migration.ts";
 import { durableJson, durableRemove, syncDirectory } from "../extensions/models/_lib/durable.ts";
 import { ownershipDirectory, readLease } from "../extensions/models/_lib/runtime.ts";
+import {
+  libraryMapping,
+  MappingContext,
+  verifyMapping,
+} from "../extensions/models/_lib/library_mapping.ts";
+import { assertStorage, canonicalDirectory } from "../extensions/models/_lib/storage.ts";
 import { fileHash } from "../extensions/models/local_destination.ts";
 import type { Config } from "./config.ts";
 import { ensureIdle } from "./install.ts";
@@ -62,7 +68,13 @@ async function copyEvidence(from: string, directory: string, hash: string) {
     }
   }
 }
-async function walkFiles(root: string, group: string, hash: boolean, capture?: string) {
+async function walkFiles(
+  root: string,
+  group: string,
+  hash: boolean,
+  capture?: string,
+  identities = false,
+) {
   const rows: SourceRecord[] = [];
   async function walk(relative: string) {
     const path = join(root, relative);
@@ -74,13 +86,26 @@ async function walkFiles(root: string, group: string, hash: boolean, capture?: s
       for await (const entry of Deno.readDir(path)) await walk(join(relative, entry.name));
     } else {
       const value: Row = { bytes: stat.size, modified: stat.mtime?.toISOString() ?? null };
+      if (identities) {
+        value.identity = {
+          device: String(stat.dev),
+          inode: String(stat.ino),
+          bytes: stat.size,
+          modified: stat.mtime?.getTime() ?? null,
+          changed: stat.ctime?.getTime() ?? null,
+        };
+      }
       if (hash || capture) value.sha256 = await fileHash(path);
       if (capture) {
         value.blob = value.sha256;
         await copyEvidence(path, capture, String(value.blob));
       }
-      const end = await Deno.stat(path);
-      if (end.size !== stat.size || end.mtime?.getTime() !== stat.mtime?.getTime()) {
+      const end = await Deno.lstat(path);
+      if (
+        !end.isFile || end.isSymlink || end.dev !== stat.dev || end.ino !== stat.ino ||
+        end.ctime?.getTime() !== stat.ctime?.getTime() || end.size !== stat.size ||
+        end.mtime?.getTime() !== stat.mtime?.getTime()
+      ) {
         throw Error("File changed during export: " + path);
       }
       rows.push({ group, key: relative, value });
@@ -93,10 +118,70 @@ async function walkFiles(root: string, group: string, hash: boolean, capture?: s
   return rows;
 }
 
-export async function exportLibrary(repo: string, config: Config, hash: boolean, output: string) {
+// Fingerprint the installed control checkout even when the export tool runs
+// from a newer image. Do not inventory the rest of the user's project.
+export async function localRuntime(repo: string) {
+  await canonicalDirectory(repo);
+  const paths = ["manifest.yaml", "deno.lock", "deno.json"];
+  async function collect(dir: string) {
+    await canonicalDirectory(join(repo, dir));
+    for await (const entry of Deno.readDir(join(repo, dir))) {
+      const name = join(dir, entry.name);
+      if (entry.isSymlink) throw Error("Symlink in installed code: " + name);
+      if (
+        entry.isDirectory && !entry.name.startsWith(".") &&
+        !["node_modules", "__pycache__"].includes(entry.name)
+      ) await collect(name);
+      if (
+        entry.isFile && !/_test\.ts$/.test(name) &&
+        (/\.(ts|mjs|js|py|sh)$/.test(name) || dir === "bin" || name === "terminal/hoardarr" ||
+          name === "terminal/light.json" || name === "src/owner/operations.json" ||
+          name === "deploy/board/operations.json")
+      ) paths.push(name);
+    }
+  }
+  for (
+    const dir of [
+      "src",
+      "cli",
+      "extensions/models",
+      "extensions/reports",
+      "bin",
+      "deploy",
+      "terminal",
+    ]
+  ) {
+    if (dir === "terminal") {
+      try {
+        await Deno.lstat(join(repo, dir));
+      } catch (e) {
+        if (e instanceof Deno.errors.NotFound) continue;
+        throw e;
+      }
+    }
+    await collect(dir);
+  }
+  const files = [];
+  for (const name of paths.sort()) {
+    const path = join(repo, name);
+    if (!(await Deno.lstat(path)).isFile) throw Error("Missing installed file: " + name);
+    files.push([name, await fileHash(path)]);
+  }
+  return inventoryDigest(files);
+}
+export async function exportLibrary(
+  repo: string,
+  config: Config,
+  hash: boolean,
+  output: string,
+  observedAt?: string,
+) {
   const confirmIdle = async () => {
     await ensureIdle(repo);
-    if (config.guest) await assertGuestStopped(config, repo);
+    if (config.guest) {
+      await assertGuestStopped(config, repo);
+      if (observedAt) await assertStorage(config.guest.storage);
+    }
     if (await readLease(join(await ownershipDirectory(repo), "lease.json"))) {
       throw Error("Recover or drain the active writer before exporting");
     }
@@ -110,6 +195,20 @@ export async function exportLibrary(repo: string, config: Config, hash: boolean,
     key: "configuration",
     value: z.json().parse(config),
   }];
+  if (observedAt) {
+    if (!hash) throw Error("Mapping requires --hash-files");
+    const g = config.guest;
+    const current = g ? await activeGeneration(g.projectRoot, g.installationId) : null;
+    source.push({
+      group: "installation",
+      key: "mapping-v1",
+      value: {
+        observedAt,
+        runtime: g ? await runtimeIdentity() : await localRuntime(repo),
+        generation: current?.name ?? "original",
+      },
+    });
+  }
   for (const group of ["model", "workflow"]) {
     const { results } = await jsonCommand<{ results: Row[] }>([group, "search"], repo);
     for (const row of results) {
@@ -140,14 +239,7 @@ export async function exportLibrary(repo: string, config: Config, hash: boolean,
   if (marker.datastore) {
     // Read the searchable facts with Swamp. Preserve the complete native store as one opaque object.
     // This avoids 100,000 individual calls to retrieve historical payloads during a fenced cutover.
-    const metadata = await jsonCommand<{ results: Row[]; limited: boolean }>([
-      "data",
-      "query",
-      "version >= 0",
-      "--select",
-      projectFields(currentFields),
-    ], repo);
-    if (metadata.limited) throw Error("Incomplete native history");
+    const metadata = await queryData<Row>(repo, "version >= 0", projectFields(currentFields));
     const kinds = [
       "movie",
       "episode",
@@ -161,6 +253,39 @@ export async function exportLibrary(repo: string, config: Config, hash: boolean,
       "operatorDecision",
       "refreshStatus",
       "archive",
+      ...(observedAt
+        ? [
+          "message",
+          "brief",
+          "briefRevision",
+          "briefRun",
+          "briefDecision",
+          "copyReading",
+          "arrivalMark",
+          "arrivalReading",
+          "artworkChoice",
+          "identitySuggestion",
+          "reservation",
+          "releaseChoice",
+          "terminalChoice",
+          "terminalCommand",
+          "ownerCommand",
+          "ownerTaste",
+          "ownerComparison",
+          "observedReleases",
+          "resolution",
+          "releaseSwitch",
+          "feedBudget",
+          "feedReview",
+          "transferObservation",
+          "archiveIntent",
+          "requestFairness",
+          "layout",
+          "submissionState",
+          "searchState",
+          "metadataRetry",
+        ]
+        : []),
     ];
     const current = await queryData<Row>(
       repo,
@@ -168,7 +293,7 @@ export async function exportLibrary(repo: string, config: Config, hash: boolean,
       projectFields([...currentFields, "content", "contentEncoding"]),
     );
     const facts = new Map(current.map((row) => [dataKey(row), row]));
-    for (const meta of metadata.results) {
+    for (const meta of metadata) {
       const key = dataKey(meta), row = facts.get(key) ?? meta;
       source.push({ group: "swamp", key, value: row });
       facts.delete(key);
@@ -282,14 +407,19 @@ export async function exportLibrary(repo: string, config: Config, hash: boolean,
       source.push(...batch);
     }}
   source.push(
-    ...await walkFiles(config.paths.library, "library-file", hash),
-    ...await walkFiles(config.paths.staging, "staging-file", hash),
+    ...await walkFiles(config.paths.library, "library-file", hash, undefined, !!observedAt),
+    ...await walkFiles(config.paths.staging, "staging-file", hash, undefined, !!observedAt),
   );
   if (config.providers.downloader === "torlink") {
     source.push({
       group: "downloader",
       key: "state",
-      value: z.json().parse(await readTorlinkState(config.paths.state)),
+      value: z.json().parse(
+        await readTorlinkState(
+          config.paths.state,
+          config.profile === "compose-vpn-local" ? "compose" : "initialized",
+        ),
+      ),
     });
     source.push(...await walkFiles(config.paths.state, "downloader-file", false, output));
   }
@@ -366,13 +496,37 @@ async function lockedTarget<T>(directory: string, apply: () => Promise<T>) {
   }
 }
 
+type Bundle = ReturnType<typeof validateExport>;
+function mappingContext(bundle: Bundle) {
+  const record = bundle.records.find((r) => r.group === "installation" && r.key === "mapping-v1");
+  return record ? MappingContext.parse(record.value) : null;
+}
+async function readMapping(directory: string, bundle: Bundle) {
+  const context = mappingContext(bundle);
+  if (!context) return null;
+  return verifyMapping(bundle, await readJson(join(directory, "mapping-v1.json")), context);
+}
+function summary(mapping: ReturnType<typeof libraryMapping> | null) {
+  return mapping
+    ? {
+      mapping: mapping.digest,
+      unresolved: mapping.unresolved.length,
+      matchedDeliveries: mapping.matchedDeliveries,
+    }
+    : {};
+}
+
 export async function migrationCommand(argv: string[], repo: string, config: Config) {
   const [mode, ...rest] = argv;
   const args = new Map<string, string>();
-  let hash = false;
+  let hash = false, mappingRequested = false;
   while (rest.length) {
     const key = rest.shift()!;
     if (key === "--json") continue;
+    if (key === "--mapping" && mode === "export") {
+      mappingRequested = true;
+      continue;
+    }
     if (key === "--hash-files" && mode === "export") {
       hash = true;
       continue;
@@ -443,9 +597,28 @@ export async function migrationCommand(argv: string[], repo: string, config: Con
     await protect(target);
     await stageDirectory(target);
     return await lockedTarget(target, async () => {
-      const bundle = await exportLibrary(repo, config, hash, target);
+      let observedAt;
+      if (mappingRequested) {
+        if (!hash) throw Error("Mapping requires --hash-files");
+        try {
+          observedAt = mappingContext(validateExport(await readJson(join(target, "export.json"))))
+            ?.observedAt;
+        } catch (e) {
+          if (!(e instanceof Deno.errors.NotFound)) throw e;
+        }
+        observedAt ??= new Date().toISOString();
+      }
+      const bundle = await exportLibrary(repo, config, hash, target, observedAt);
+      const context = mappingContext(bundle);
+      const mapping = context ? libraryMapping(bundle, context) : null;
       await store(target, "export.json", bundle);
-      return { export: target, records: bundle.records.length, digest: bundle.digest };
+      if (mapping) await store(target, "mapping-v1.json", mapping);
+      return {
+        ...summary(mapping),
+        export: target,
+        records: bundle.records.length,
+        digest: bundle.digest,
+      };
     });
   }
   if (!["import", "verify"].includes(mode)) throw Error("Use library export, import or verify");
@@ -454,6 +627,7 @@ export async function migrationCommand(argv: string[], repo: string, config: Con
     throw Error("Use separate export and generation directories");
   }
   const bundle = validateExport(await readJson(join(from, "export.json")));
+  const mapping = await readMapping(from, bundle);
   const blobs = new Set(
     bundle.records.flatMap(({ value }) =>
       value && typeof value === "object" && !Array.isArray(value) && typeof value.blob === "string"
@@ -476,6 +650,7 @@ export async function migrationCommand(argv: string[], repo: string, config: Con
       if (storeBlob) await verifyDatastore("import", target, storeBlob);
       await store(target, "source.json", bundle);
       await store(target, "catalog.json", expected);
+      if (mapping) await store(target, "mapping-v1.json", mapping);
     });
   }
   for (const hash of blobs) {
@@ -486,17 +661,21 @@ export async function migrationCommand(argv: string[], repo: string, config: Con
     ) throw Error("Generation object differs: " + hash);
   }
   if (storeBlob && mode === "verify") await verifyDatastore("verify", target, storeBlob);
-  const actual = await readJson(join(target, "source.json"));
+  await readMapping(target, bundle);
+  const actual = validateExport(await readJson(join(target, "source.json")));
   const records = SourceRecord.array().parse(actual.records);
   const comparison = compareRecords(bundle.records, records);
   const catalogMatches =
     inventoryDigest(await readJson(join(target, "catalog.json"))) === inventoryDigest(expected);
-  const passed = comparison.passed && catalogMatches &&
+  const passed = (!mapping || !mapping.unresolved.length) && comparison.passed && catalogMatches &&
     actual.installation === bundle.installation && actual.digest === bundle.digest &&
     actual.version === bundle.version;
-  if (!passed) throw Error(JSON.stringify({ ...comparison, passed, catalogMatches }));
+  if (!passed) {
+    throw Error(JSON.stringify({ ...comparison, ...summary(mapping), passed, catalogMatches }));
+  }
   return {
     passed,
+    ...summary(mapping),
     generation: target,
     groups: Object.fromEntries(
       [...new Set(records.map((r) => r.group))].map((group) => [
@@ -549,6 +728,9 @@ export async function activateGeneration(
   };
   await fence();
   const bundle = validateExport(await readJson(join(dir, "source.json")));
+  const mapping = await readMapping(dir, bundle);
+  const observedAt = mapping?.context.observedAt;
+  if (mapping?.unresolved.length) throw Error("Unresolved inventory differences");
   if (bundle.digest !== verified || bundle.installation !== g.installationId) {
     throw Error("Verified export belongs to another generation");
   }
@@ -590,7 +772,7 @@ export async function activateGeneration(
       (r.group === "library-file" || r.group === "staging-file") && typeof r.value === "object" &&
       r.value !== null && "sha256" in r.value
     );
-    const fresh = await exportLibrary(repo, config, hashFiles, dir);
+    const fresh = await exportLibrary(repo, config, hashFiles, dir, observedAt);
     const parity = compareRecords(bundle.records, fresh.records);
     if (!parity.passed) throw Error("Final inventory differs: " + JSON.stringify(parity));
     checkpoint = { generation: gen, marker };
@@ -614,8 +796,8 @@ export async function activateGeneration(
     const files = bundle.records.filter((r) => ["library-file", "staging-file"].includes(r.group));
     const hash = files.some((r) => r.value && typeof r.value === "object" && "sha256" in r.value);
     const now = [
-      ...await walkFiles(config.paths.library, "library-file", hash),
-      ...await walkFiles(config.paths.staging, "staging-file", hash),
+      ...await walkFiles(config.paths.library, "library-file", hash, undefined, !!observedAt),
+      ...await walkFiles(config.paths.staging, "staging-file", hash, undefined, !!observedAt),
     ];
     if (!compareRecords(files, now).passed) throw Error("Media changed during interrupted cutover");
   }

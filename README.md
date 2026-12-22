@@ -6,6 +6,8 @@ rules and puts the finished files in your library, named and sorted by movie or 
 [![CI](https://github.com/funsaized/hoardarr/actions/workflows/ci.yml/badge.svg)](https://github.com/funsaized/hoardarr/actions/workflows/ci.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
+![Hoardarr Tonight with a fictional Friday library](docs/images/tonight.png)
+
 ## Why Hoardarr
 
 Say you're catching up on an older season when a new episode airs. Hoardarr gives the new episode
@@ -13,11 +15,11 @@ priority, then returns to the gaps in your collection. You decide how much work 
 run. A busy week of movie releases has its own allowance, so you can leave movie discovery on while
 working through a long TV backlog.
 
-You can also ask for one episode. Type “Get Severance (2022) S01E03” in **Ask** on the native
-dashboard. If two shows match, choose the right one. Once Hoardarr accepts the request, you can
-close the browser. [Swamp](https://github.com/swamp-club/swamp) runs the schedule, and Torlink keeps
-downloading between runs. Routine processing uses no model calls. When the file is ready, Hoardarr
-checks its size and hash, records where it landed, and only then cleans up the staged copy.
+You can also ask for one episode. Type “Get Severance (2022) S01E03” in **Ask** in the owner
+terminal. If two shows match, choose the right one. Once Hoardarr accepts the request, you can
+detach the terminal. [Swamp](https://github.com/swamp-club/swamp) runs the schedule, and Torlink
+keeps downloading between runs. Routine processing uses no model calls. When the file is ready,
+Hoardarr checks its size and hash, records where it landed, and only then cleans up the staged copy.
 
 The native appliance keeps the VPN inside the VM. Your host keeps its own routes, including
 Tailscale, and you can still reach the guest through its management connection if the media VPN
@@ -29,6 +31,9 @@ you left off.
 [Look up a command](#command-reference)
 
 ## Reference
+
+[Terminal controls and permissions](docs/reference/terminal-access.md) ·
+[Upgrade from the dashboard](docs/migration.md) · [Documentation](docs/README.md)
 
 | What you want to do                                            | Where to start                                                                                                                              |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -43,10 +48,28 @@ you left off.
 
 ## Quick start
 
-The demo takes a synthetic movie all the way into a local library. You can inspect the resulting
-file and catalog before setting up a VPN or supplying a TMDB key. On Linux, install Deno 2.9.8 and
-the [pinned official Swamp build](#runtime-inputs). Sign in to Swamp so it can install the public
-extensions.
+### Try Tonight without an account
+
+In the source checkout, open a terminal and run this with Bash and Node 22.21.1.
+
+```sh
+terminal/hoardarr --preset friday
+```
+
+Press `3` to browse the library, `/` to find _Radio Salt_ and `Enter` to open a title. Use `:` for
+Actions, `?` for help and `q` from a list to leave. The tour uses fictional data and makes no
+network requests. Try `--motion Still` for a quiet opening.
+
+### Run a local installation
+
+For the local Linux release kit, verify its digest and follow `INSTALL.md` in the kit. It includes
+the tools for an offline tour, a separate demo installation and the pinned reader. Keep that
+installation separate from any active library.
+
+The following commands use a source checkout. The demo takes a synthetic movie all the way into a
+local library. You can inspect the resulting file and catalog before setting up a VPN or supplying a
+TMDB key. On Linux, install Deno 2.9.8 and the [pinned official Swamp build](#runtime-inputs). Sign
+in to Swamp so it can install the public extensions.
 
 ```sh
 git clone https://github.com/funsaized/hoardarr.git
@@ -56,12 +79,25 @@ bin/hoardarr init --profile demo --dir "$HOME/hoardarr-demo"
 bin/hoardarr doctor --dir "$HOME/hoardarr-demo"
 bin/hoardarr run --dir "$HOME/hoardarr-demo"
 bin/hoardarr status --dir "$HOME/hoardarr-demo"
+bin/hoardarr run --dir "$HOME/hoardarr-demo"
 ```
 
 The demo writes harmless text files with media filenames. It uses no torrent peers, VPN or TMDB
 account. Its synthetic downloads finish immediately; delivery and cleanup use the real filesystem
 implementation. Look under `~/hoardarr-demo/payload/library/Movies/Hoardarr Demo (2026)`. A
 completed run reports `lease: null`. Running it again preserves completed catalog entries.
+
+To open Tonight on this installation, use Bash, Python 3.11 or later and a UTF-8 terminal. Start the
+service in one shell. Use the [pinned reader](#build-the-query-reader) as `swamp-reader` on `PATH`,
+or append `--paged` to use the slower upstream CLI. Omit `--enable` for read-only use.
+
+```sh
+bin/hoardarr-terminal --dir "$HOME/hoardarr-demo" --serve --enable
+```
+
+Wait for `Ready`. From a second shell in the same checkout, run
+`bin/hoardarr-terminal --dir "$HOME/hoardarr-demo"`. Use `q` from navigation to detach. Reconnect
+with the same command. Stop the service with Ctrl+C after any pending work settles.
 
 To include the fixture episode, add this to the generated `hoardarr.yaml`, then run `apply` and
 `run` with the same `--dir`:
@@ -77,6 +113,22 @@ interests:
 Scheduling starts disabled. `plan` previews saved work but writes workflow history and reports;
 `plan --refresh` also performs discovery and updates the catalog. Use `status` for read-only
 inspection.
+
+### Build the query reader
+
+On Linux x86-64 the [build script](deploy/devvm/build-swamp-reader.py) needs Python 3.11 or later,
+Git, curl, patch and network access. It fetches the pinned revision and dependencies, runs the
+reader tests and checks the source and binary digests before writing the new directory.
+
+```sh
+reader="$(mktemp -d)/reader"
+python3 deploy/devvm/build-swamp-reader.py --reader --fetch --output "$reader"
+ln -s swamp-hoardarr "$reader/swamp-reader"
+export PATH="$reader:$PATH"
+```
+
+Use that shell for the service. Keep the reader and its source together. Builds share a fixed
+temporary directory for reproducibility, so run one at a time.
 
 ## Run modes
 
@@ -96,9 +148,9 @@ large batch can take time. Between runs the downloader keeps working.
 
 On the native profile, startup checks the installation identity, enrolled storage and commissioning
 record. Compose relies on Gluetun's firewall and container network namespace. You operate both
-through the CLI or Swamp. The native profile includes Pi and the
-[owner board](#find-your-way-around-the-library). You can review decisions, check transfers and see
-which episodes you have. Operators can also start a media run.
+through the CLI or Swamp. Open the [owner terminal](#find-your-way-around-the-library) to review
+decisions, inspect transfers and see which episodes you have. The native profile also includes Pi.
+Routine use works without a model.
 
 ## Installation
 
@@ -157,12 +209,17 @@ Acquire these runtime files into a private artifacts directory:
 | ------------------------------ | ----------------------------------------- |
 | `swamp-hoardarr`               | Pinned native Swamp derivative binary     |
 | `swamp-hoardarr-source.tar.gz` | Its complete corresponding source archive |
+| `swamp-reader`                 | Pinned query companion                    |
+| `swamp-reader-source.tar.gz`   | Matching companion source                 |
 | `deno.zip`                     | Official pinned Linux x86-64 Deno archive |
 | `node.tar.xz`                  | Official pinned Linux x64 Node archive    |
 
-Acquire the locked `.deb` packages from authenticated Ubuntu and NordVPN repositories on an Ubuntu
-26.04 build guest, using `apt-get download PACKAGE=VERSION` for each lock entry. The builder checks
-the package hashes. Do not export runtime inputs or caches from a credentialed production guest.
+Build both Swamp variants with the
+[native build guide](docs/how-to/native-devvm.md#2-acquire-the-runtime-files). Include the three
+[research browser archives](docs/how-to/native-devvm.md#2-acquire-the-runtime-files). Acquire the
+locked `.deb` packages from authenticated Ubuntu and NordVPN repositories on an Ubuntu 26.04 build
+guest, using `apt-get download PACKAGE=VERSION` for each lock entry. The builder checks the package
+hashes. Do not export runtime inputs or caches from a credentialed production guest.
 
 From this source checkout, with pinned Deno/Node and an authenticated Swamp binary:
 
@@ -256,18 +313,21 @@ privately.
 ### Compose
 
 Use Linux x86-64, Docker with Compose, `/dev/net/tun`, a provider WireGuard configuration, a TMDB
-key, and Swamp credentials. Build the image from the same checkout as this README:
+key, and Swamp credentials. Use the loaded Compose image from the kit or build from source. For a
+source build, [build the query reader](#build-the-query-reader) first, then use the same shell so
+`reader` points to its output directory. Skip the build line if you loaded the kit.
 
 ```sh
-docker build -t hoardarr:local .
+docker build --build-context "hoardarr-reader=$reader" -t hoardarr:local .
 bin/hoardarr init --profile compose-vpn-local --dir "$HOME/hoardarr-instance"
 cd "$HOME/hoardarr-instance"
 cp .env.example .env
 ```
 
 Set `HOARDARR_UID` and `HOARDARR_GID` to the owner of the instance and payload directories. The
-local build is the default image; `HOARDARR_IMAGE` can select a published image matching your source
-release. For a NAS, mount it on the host and change the library bind mount in `compose.yaml`.
+local build is the default image; `HOARDARR_IMAGE` can select the exact local tag listed in the
+kit’s `RELEASE.json`. For a NAS, mount it on the host and change the library bind mount in
+`compose.yaml`.
 
 Create these private files, mode 600 and readable by the configured UID:
 
@@ -684,6 +744,9 @@ native installation, service environment and configuration. It deliberately reje
 | `backup [--backup-dir PATH]`                                       | Archive installation state; native requires complete stopped-writer/capsule checks                    |
 | `restore --snapshot PATH --mapping JSON_FILE`                      | Verify a complete snapshot into explicit new roots                                                    |
 | `recover-maintenance --snapshot PATH --owner UUID`                 | Release only the restored snapshot's verified maintenance owner                                       |
+| `library export --out DIR [--hash-files [--mapping]]`              | Write a private inventory and optional mapping for a frozen library                                   |
+| `library import --from DIR --into DIR`                             | Stage an independent generation                                                                       |
+| `library verify --from DIR --against DIR`                          | Compare an import with its source export                                                              |
 | `migration inventory --output PATH`                                | Save a private semantic inventory                                                                     |
 | `migration compare --before PATH --after PATH [--mapping PATH]`    | Compare identities, catalogs, receipts and payloads                                                   |
 | `migration prepare --mapping JSON_FILE --snapshot PATH`            | Journal an explicit relocation using a complete snapshot                                              |
@@ -704,84 +767,44 @@ storage relocation and inventory verification, not an importer for a retired dep
 | `devvm update`                                   | Replace the guest from its image; requires credential recovery and commissioning |
 | `systemctl status hoardarr-devvm.service`        | Inspect automatic host boot integration                                          |
 
-Guest services are `hoardarr-swamp`, `hoardarr-torlink`, `nordvpnd` and `hoardarr-egress-guard`.
-Swamp listens on guest loopback 9090, Torlink on 9161. The host helper
+Guest services include `hoardarr-terminal`, `hoardarr-swamp`, `hoardarr-torlink`, `nordvpnd` and
+`hoardarr-egress-guard`. Swamp listens on guest loopback 9090, Torlink on 9161. The host helper
 `~/.hoardarr-host/tools/bin/hoardarr-host-operator` can invoke the protected operator through its
 enrolled management transport.
 
 ### Find your way around the library
 
-Start in **Today**. If two episodes share a number, choose **Review** to compare the titles, air
-dates and sources. A link tells Hoardarr which episode the provider meant. An exclusion lasts while
-the evidence stays the same. Open **Decisions** to return to an unanswered question.
+On a commissioned native guest, run `hoardarr-terminal` as the installation account. In a running
+Compose installation, use `docker compose exec hoardarr hoardarr-terminal --dir /instance`. Add
+`--ssh` on a slow connection or `--motion Skip` to skip the animation. Use a different
+`--session NAME` for each concurrent terminal.
 
-**Today** also shows new arrivals. Open a delivery to see the file path and checksum. **Mark shown
-as seen** clears the displayed receipts. A later delivery stays unread.
+Start in **Tonight**. Press `?` for keys or `:` for Actions. Use `Esc` to go back.
 
-**Library** opens on your shelf. Search by name, year or episode code, such as `S02E13`. Switch to
-**All** to include wanted, saved and archived records. Open a series to see which episodes aired,
-what you requested and which files reached the library. **Manage** lets you rename a title or change
-its artwork. Export files before you remove local copies. Hoardarr keeps the history and creates no
-backup.
+- To find an episode, press `N`. Check the title, year, series ID and episode before confirming.
+  Press `R` to track the request and `J` to review decisions. Press `a` to ask a question.
+- Press `Y` to browse your library or `B` for discovery briefs. Suggestions let you compare picks
+  without authorizing a download. Keep automatic acquisition off on shared storage and live
+  providers.
+- Press `X` for transfers. A finished download still needs verification. Open `V` for deliveries and
+  check the path and hash on the receipt. [Export files](docs/how-to/archive-library.md) before
+  confirming removal.
+- After a disconnect, use `v` to check the saved key or `O` for Operations. Check the result before
+  you retry. Use `H` for automation and health, `Z` for Stats and Actions for Reference.
 
-In **Discover**, choose **Edit example** to try a Friday search. Check the region, time zone and
-runtime in **Preview brief**. Saving a suggestion brief lets Hoardarr look for films. You choose
-which ones to get.
-
-**Activity** shows transfers, deliveries, requests, repairs, operations and the service feed.
-**Stats** charts bytes received, verified deliveries and time with measured progress over the last
-hour, day or week. Gaps mark periods without comparable readings. Coverage always describes current
-holdings. **Reference** lists command effects, workflow steps and imported history. Press Ctrl+K to
-search commands.
-
-Open **Automation** to see the schedule, limits, recent runs and anything holding up work. The
-catalog check time tells you when Hoardarr last read the records. An earlier change time can mean
-that nothing has changed since then. The update connection has its own status.
-
-See [Ask and standing instructions](docs/how-to/library-agent.md) for a walkthrough and the agent
-interface. The [owner board reference](docs/reference/owner-board.md) covers permissions, recovery
-and local qualification.
-
-For episode and transfer decisions the board calls `pipeline.resolveAttention`. For example, to
-retry a specific failed search from the operator CLI, use the item key and search timestamp from the
-dashboard’s technical details.
+See [commands and permissions](docs/reference/terminal-access.md) and
+[Ask and standing instructions](docs/how-to/library-agent.md). Operators can use the CLI to retry a
+specific search after checking the current item key and search timestamp.
 
 ```sh
 sudo hoardarr-operator resolve retry --target "$item_key" --revision "$searched_at"
 ```
 
-For one read/write URL, set `guest.boardOrigin` to its exact HTTPS origin in the installation
-configuration before generating the native units. Bind the reverse proxy to the private network and
-preserve the request Host and Origin headers. Everyone admitted by that network can start a command.
-The local SSH tunnel can also reach the board at `http://127.0.0.1:9184/`.
-
-The board samples transfers about every five seconds during downloads and every 15 seconds when
-idle. An open dashboard receives fresh readings as they arrive. Catalog changes appear after
-actions, transfer state changes or the next catalog check, about every 20 seconds while the
-dashboard is open. The service feed streams messages while open and checks run history on refresh.
-Tabs share readings.
-
-To open the board on an enrolled host with the standard inventory, install the user tunnel unit and
-select the enrolled VM. Run these commands on the host after provisioning the image.
-
-```sh
-install -Dm644 deploy/devvm/hoardarr-board-tunnel@.service \
-  "$HOME/.local/share/systemd/user/hoardarr-board-tunnel@.service"
-systemctl --user daemon-reload
-board_vm=$(jq -r .vm "$HOME/.hoardarr-host/production-deployment.json")
-systemctl --user enable --now "hoardarr-board-tunnel@$board_vm.service"
-```
-
-The tunnel listens on host loopback and forwards to the private board socket in the guest. For
-unattended startup, enable lingering for the host operator account. Custom DevVM inventory paths
-require the corresponding SSH config path in the tunnel unit.
-
-When upgrading a host that used Tailscale Serve, inspect `tailscale serve status --json` before
-installing the keyless image. If the board was the only handler on HTTPS port 9185, remove that
-listener with `tailscale serve --https=9185 off`. If it shares a listener, remove only the board
-handler. Verify the remaining routes against the original list. From another device on your
-Tailscale network, check that the former board URL is unreachable. Confirm the local URL still works
-before updating the appliance.
+The terminal uses private Unix sockets. It needs no HTTP server, tunnel or reverse proxy. Upgrades
+preserve `guest.boardOrigin` as an inactive setting. When planning a host upgrade, inventory old
+user tunnel units and any proxy or Tailscale Serve routes separately. Retire only the confirmed
+dashboard routes under the host change procedure. Verify the former address is unreachable and other
+routes still work. The application upgrade leaves host networking alone.
 
 ## Storage
 
@@ -1154,15 +1177,17 @@ versions, OCI digests and native manifests are distinct release identities.
 Start development in the demo, where the fixture providers exercise the pipeline with synthetic
 files. When changing the workflow, check what happens if it stops halfway through a transfer. A
 retry must recognize the same catalog item, respect its current owner and recover work already
-underway. Cleanup can proceed once the catalog holds a verified destination receipt.
-[Swamp integration conventions](AGENTS.md)
+underway. Cleanup can proceed once the catalog holds a verified destination receipt. Install
+`libvterm-dev` for the terminal checks. See [Swamp integration conventions](AGENTS.md).
 
 ```sh
 deno task check
 deno task test
+node --test tests/terminal/*.test.mjs
+python3 -m unittest discover -s tests/terminal -p '*_test.py'
 python3 -m unittest discover -s tests -p '*_test.py'
 python3 tests/docs_links.py
-deno fmt --check extensions src cli tests README.md
+deno fmt --check extensions src cli terminal tests docs README.md
 ```
 
 `tests/swamp_smoke.sh` uses an authenticated Swamp installation and temporary fixture projects. It

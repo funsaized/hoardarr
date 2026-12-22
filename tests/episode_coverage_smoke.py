@@ -13,7 +13,7 @@ provider = repo / "extensions/models/fixture_provider.ts"
 fixture = provider.read_text()
 if scenario == "queued":
     # The index advertises one episode. The downloader returns a different payload name.
-    before = "name = queries.find((q) => q.key === input.key)?.results[0]?.name;"
+    before = "name = release?.name;"
     after = before[:-1] + '?.replace("S01E02", "S01E02-03");'
 else:
     before = '${q.query}.1080p.WEB-DL.mkv'
