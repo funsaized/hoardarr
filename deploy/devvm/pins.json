@@ -25,11 +25,22 @@
       "sessionPatch": "patches/swamp-query-session.patch",
       "sessionPatchSha256": "8042ce2c7c5b78d8e13d03e95f547bec069a4ff5f7994460059ce504c881283f",
       "denortSha256": "ba6822d0709ffe723a99db1ed45f8c80adb20eb4790613d496f8f0567b2d99f8"
+    },
+    "reader": {
+      "version": "20261105.030003.0-sha.363a1dad.hoardarr.4",
+      "patch": "patches/swamp-query-revisions.patch",
+      "patchSha256": "6d4bdbd1b4f3139b12c5182be17f4354809720e82ed7ccaee2ca8741f006f7e5",
+      "sourceArchiveSha256": "077322823710e6d85920562bfad6b5ca40ae686697ad4952c25008525a8ff3df",
+      "sha256": "ee74cb32483baa42a65c5053ff667af4adda27e0c38d9209d8301adcbdcf8bf5"
     }
   },
   "deno": {
     "version": "2.9.8",
     "archiveSha256": "e890975bc2549807bbcc0b584ffafda72cc7c93349dd99c80483dd784f6c4609",
+    "compileCacheMarkers": [
+      "npm/registry.npmjs.org/protobufjs/7.5.6/.scripts-warned-13667881622137507395",
+      "npm/registry.npmjs.org/protobufjs/7.5.6/.scripts-warned-3775564199311752634"
+    ],
     "bundler": {
       "path": "dl/esbuild-0.25.5-1/esbuild-linux-x64",
       "sha256": "3331e0b23c99d93d9a39e436a4838de40ca1c95ac3bcbd9874ba169d8545b634"

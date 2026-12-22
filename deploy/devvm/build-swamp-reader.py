@@ -1,5 +1,9 @@
 #!/usr/bin/python3
-"""Build the native Swamp derivative and its corresponding source from verified inputs offline."""
+"""Build the pinned Swamp writer or terminal reader, including corresponding source.
+
+The default build is offline. With --fetch, stage public inputs in the private
+build directory and warm the frozen dependency graph before compiling offline.
+"""
 
 import argparse
 import gzip
@@ -7,6 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tarfile
@@ -22,6 +27,43 @@ def verified(path, expected):
     if not path.is_file() or path.is_symlink() or digest(path) != expected:
         raise ValueError("Input does not match its pin: " + path.name)
     return path
+
+
+def download(url, path, expected):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["curl", "--disable", "--fail", "--location", "--silent", "--show-error",
+                    "--proto", "=https", "--retry", "3", "--output", path, url], check=True)
+    return verified(path, expected)
+
+
+def upstream(work, pins):
+    """Export the exact public revision, without a developer's working tree."""
+    revision = pins["source"]
+    repo = work / "upstream"
+    subprocess.run(["git", "init", "--quiet", "--bare", repo], check=True)
+    subprocess.run(["git", "fetch", "--quiet", "--depth=1", "--no-tags",
+                    "https://github.com/swamp-club/swamp.git", revision], cwd=repo, check=True)
+    original = work / "swamp.tar"
+    subprocess.run(["git", "archive", "--prefix=swamp-source/", "--format=tar",
+                    "--output", original, revision], cwd=repo, check=True)
+    return original
+
+
+def replay_cache_markers(cache, paths):
+    # Deno 2.9 embeds even zero-byte npm warning markers in its virtual
+    # filesystem. These are the two additional entries in the original
+    # compiler cache. Restore them only AFTER Deno has reported its warnings.
+    # Never enable lifecycle scripts or modify a package's code.
+    for name in paths:
+        path = cache / name
+        if (Path(name).is_absolute() or not path.is_relative_to(cache / "npm")
+                or not re.fullmatch(r"\.scripts-warned-[0-9]+", path.name)
+                or path.resolve() != path):
+            raise ValueError("Unexpected npm metadata path")
+        if not path.exists():
+            path.touch(exist_ok=False)
+        if not path.is_file() or path.stat().st_size:
+            raise ValueError("Expected empty npm metadata")
 
 
 def source_archive(root, output):
@@ -44,31 +86,52 @@ def source_archive(root, output):
 
 
 def build(work, args):
+    if os.path.lexists(args.output):
+        raise FileExistsError(args.output)
+    output = args.output.resolve()
+    if output.is_relative_to(work):
+        raise ValueError("Choose a destination outside the temporary compiler directory")
     here = Path(__file__).resolve().parent
     pins = json.loads((here / "pins.json").read_text())
     target = pins["swamp"]["derivative"]
-    original = verified(args.source, target["baseSourceArchiveSha256"])
     patch = verified(here / target["sessionPatch"], target["sessionPatchSha256"])
     dev = pins["deno"]
-    deno = verified(args.deno, dev["archiveSha256"])
     rt = Path("dl/release") / ("v" + dev["version"]) / "denort-x86_64-unknown-linux-gnu.zip"
-    verified(args.cache / rt, target["denortSha256"])
-    output = args.output.resolve()
-    output.mkdir(mode=0o700, exist_ok=False)
-    binary = output / "swamp-hoardarr"
-    sources = output / "swamp-hoardarr-source.tar.gz"
+    cache = work / "cache"
+    if args.fetch:
+        original = upstream(work, pins["swamp"])
+        release = "https://github.com/denoland/deno/releases/download/v" + dev["version"]
+        deno = download(release + "/deno-x86_64-unknown-linux-gnu.zip",
+                        work / "deno.zip", dev["archiveSha256"])
+        download("https://dl.deno.land/" + rt.relative_to("dl").as_posix(),
+                 cache / rt, target["denortSha256"])
+    else:
+        original = verified(args.source, target["baseSourceArchiveSha256"])
+        deno = verified(args.deno, dev["archiveSha256"])
+        verified(args.cache / rt, target["denortSha256"])
+    binary = work / "swamp-hoardarr"
+    sources = work / "swamp-hoardarr-source.tar.gz"
     with tarfile.open(original) as bundle:
         bundle.extractall(work, filter="data")
     checkout = work / "swamp-source"
+    if args.fetch:
+        control = verified(here / target["patch"], target["patchSha256"])
+        subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i", control],
+                       cwd=checkout, check=True)
     subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i", patch], cwd=checkout, check=True)
+    if args.reader:
+        target = pins["swamp"]["reader"]
+        changes = verified(here / target["patch"], target["patchSha256"])
+        subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i", changes],
+                       cwd=checkout, check=True)
     source_archive(checkout, sources)
     if not args.record and digest(sources) != target["sourceArchiveSha256"]:
         raise ValueError("Source archive does not match its pin")
-    cache = work / "cache"
-    for folder in ("npm", "remote"):
-        shutil.copytree(args.cache / folder, cache / folder, symlinks=True)
-    (cache / rt).parent.mkdir(parents=True)
-    shutil.copyfile(args.cache / rt, cache / rt)
+    if not args.fetch:
+        for folder in ("npm", "remote"):
+            shutil.copytree(args.cache / folder, cache / folder, symlinks=True)
+        (cache / rt).parent.mkdir(parents=True)
+        shutil.copyfile(args.cache / rt, cache / rt)
     embedded = checkout / "resources/deno"
     embedded.mkdir(parents=True)
     compiler = embedded / "deno"
@@ -84,10 +147,20 @@ def build(work, args):
         PATH="/usr/bin:/bin",
         LANG="C.UTF-8",
     )
+    if args.fetch:
+        subprocess.run([compiler, "cache", "--frozen", "main.ts",
+                        "src/infrastructure/persistence/catalog_store_test.ts"],
+                       cwd=checkout, check=True, env=env)
+        replay_cache_markers(cache, dev["compileCacheMarkers"])
     for command in [
         ["check", "--cached-only", "--frozen", "main.ts"],
+        *([["test", "--cached-only", "--frozen", "-A", "--filter", "session inventories",
+            "src/infrastructure/persistence/catalog_store_test.ts"]] if args.reader else []),
         [
             "compile",
+            # Keep space for the shared index while Swamp projects a page.
+            # The native writer keeps its original V8 settings.
+            *(["--v8-flags=--heap-growing-percent=25,--max-semi-space-size=8"] if args.reader else []),
             "--cached-only",
             "--frozen",
             "--unstable-bundle",
@@ -135,26 +208,39 @@ def build(work, args):
                 for file in directory.rglob("*"):
                     os.utime(file, (0, 0), follow_symlinks=False)
         subprocess.run([compiler, *command], cwd=checkout, check=True, env=env)
-    shutil.copy2(work / "swamp-hoardarr", binary)
     result = {"sourceArchiveSha256": digest(sources), "sha256": digest(binary)}
     print(json.dumps(result))
     if not args.record and result["sha256"] != target["sha256"]:
         raise ValueError("Compiled program differs from the pinned artifact")
+    output.mkdir(mode=0o700, exist_ok=False)
+    shutil.copy2(binary, output / binary.name)
+    shutil.copy2(sources, output / sources.name)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for arg in ("source", "deno", "cache", "output"):
-        parser.add_argument("--" + arg, type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--fetch", action="store_true",
+                        help="Fetch the pinned upstream revision, Deno and frozen dependencies")
+    for arg in ("source", "deno", "cache"):
+        parser.add_argument("--" + arg, type=Path)
+    parser.add_argument("--reader", action="store_true",
+                        help="Build the terminal query companion. Keep the native writer pin unchanged.")
     parser.add_argument(
         "--record",
         action="store_true",
         help="Report new output digests for qualification. Never changes pins.",
     )
+    args = parser.parse_args()
+    inputs = (args.source, args.deno, args.cache)
+    if args.fetch and (any(inputs) or args.record):
+        parser.error("--fetch requires verified output and cannot use offline inputs or --record")
+    if not args.fetch and not all(inputs):
+        parser.error("provide --source, --deno and --cache together, or use --fetch")
     # The compiler embeds paths in diagnostics. Never embed a personal home.
     root = Path("/tmp/hoardarr-swamp-build-v2")
     root.mkdir(mode=0o700, exist_ok=False)
     try:
-        build(root, parser.parse_args())
+        build(root, args)
     finally:
         shutil.rmtree(root)
