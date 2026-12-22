@@ -2,6 +2,7 @@
 """Run the installation-side terminal and its private Unix broker."""
 import argparse
 import asyncio
+from contextlib import ExitStack
 import fcntl
 import hashlib
 import json
@@ -56,6 +57,25 @@ def private(directory):
         raise SystemExit("Use a private directory owned by this account")
 
 
+def track_socket(runtime, name, cleanup):
+    """Pin the socket inode so a replacement cannot reuse it before shutdown."""
+    fd = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=runtime)
+    cleanup.callback(os.close, fd)
+    bound = os.fstat(fd)
+    if not stat.S_ISSOCK(bound.st_mode) or bound.st_uid != os.getuid():
+        raise RuntimeError("Unexpected terminal socket")
+
+    def unlink_bound_socket():
+        try:
+            current = os.stat(name, dir_fd=runtime, follow_symlinks=False)
+            if os.path.samestat(bound, current):
+                os.unlink(name, dir_fd=runtime)
+        except FileNotFoundError:
+            pass
+
+    cleanup.callback(unlink_bound_socket)
+
+
 class Requests:
     """Admission only controls capacity. The host validates the full frame and decides its role."""
 
@@ -99,7 +119,7 @@ class Requests:
                 del self.work[line]
 
 
-async def serve(args, root, repo):
+async def serve(args, root, repo, cleanup):
     reader = companion(args)
     deno = executable(os.environ.get("HOARDARR_DENO") or "deno")
     swamp = executable(os.environ.get("HOARDARR_SWAMP") or "swamp")
@@ -110,7 +130,9 @@ async def serve(args, root, repo):
         raise SystemExit("Install or apply Hoardarr first")
     # One host per checkout, including launches with different socket directories.
     lock = os.open(repo, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+    cleanup.callback(os.close, lock)
     runtime = os.open(root, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+    cleanup.callback(os.close, runtime)
     for fd in (lock, runtime):
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -254,6 +276,8 @@ async def serve(args, root, repo):
         ready = await asyncio.wait_for(host.stdout.readline(), 60)
         if not ready or json.loads(ready) != {"seq": 0, "ready": True}:
             raise SystemExit("Terminal reader could not start")
+        for name in ("read.sock", "chat.sock"):
+            track_socket(runtime, name, cleanup)
         consumer = asyncio.create_task(consume())
         if args.enable:
             spare = prepare()
@@ -264,8 +288,11 @@ async def serve(args, root, repo):
             address.unlink()
         except FileNotFoundError:
             pass
-        server = await asyncio.start_unix_server(peer, path=address, limit=LIMIT)
+        # Handle all three paths under the same lock, including on Python 3.11 and 3.12.
+        options = {"cleanup_socket": False} if sys.version_info >= (3, 13) else {}
+        server = await asyncio.start_unix_server(peer, path=address, limit=LIMIT, **options)
         address.chmod(0o600)
+        track_socket(runtime, address.name, cleanup)
         print(f"Ready · {root}/read.sock · {mode}", flush=True)
         await stop.wait()
     finally:
@@ -300,8 +327,6 @@ async def serve(args, root, repo):
             await host.wait()
         if consumer:
             await consumer
-        os.close(runtime)
-        os.close(lock)
     if host.returncode:
         raise SystemExit("Terminal reader exited unexpectedly")
 
@@ -328,7 +353,8 @@ def main():
     private(root)
     if not args.serve or extra or args.observe:
         parser.error("Unexpected service option")
-    asyncio.run(serve(args, root, repo))
+    with ExitStack() as cleanup:
+        asyncio.run(serve(args, root, repo, cleanup))
 
 
 if __name__ == "__main__":

@@ -10,6 +10,10 @@ reconnect. Press `Ctrl+R` to detach that link or choose another subject. Check t
 conversation on the review screen before you confirm. **Forget session** clears the local draft
 after you resolve any pending command. An image replacement can clear local drafts.
 
+Press `q` in navigation to detach. The service keeps running. On a normal shutdown, the service
+finishes active commands and removes its read, chat and command sockets. It leaves the checkpoint
+and saved sessions in place. Wait for `Ready` before reconnecting after a restart.
+
 ## Owner controls
 
 The read socket accepts subscriptions, acknowledgments of transport frames and page requests.

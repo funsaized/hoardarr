@@ -20,6 +20,7 @@ CHILD = r'''
 import json
 import os
 from pathlib import Path
+import socket
 import sys
 import time
 
@@ -32,6 +33,14 @@ def record(event, **kwargs):
         log.write(json.dumps(data) + "\n")
 
 if Path(sys.argv[-4]).name == "installed.ts":
+    listeners = []
+    for name in ("read.sock", "chat.sock"):
+        path = Path(sys.argv[-3]) / name
+        listener = socket.socket(socket.AF_UNIX)
+        listener.bind(str(path))
+        path.chmod(0o600)
+        listener.listen()
+        listeners.append(listener)
     send(dict(seq=0, ready=True))
     for line in sys.stdin:
         data = json.loads(line)
@@ -113,6 +122,33 @@ class Handoff(unittest.TestCase):
             self.assertEqual((self.proc.returncode, errors), (0, ""))
         else:
             self.proc.communicate(timeout=10)
+
+    def test_shutdown_removes_listeners_and_allows_same_directory_restart(self):
+        saved = self.directory / "checkpoint"
+        saved.write_bytes(b"retained")
+        for enabled in (True, False):
+            self.start(enabled)
+            sockets = [self.directory / name for name in ("read.sock", "chat.sock", "command.sock")]
+            self.assertTrue(all(path.is_socket() for path in sockets))
+            self.stop()
+            self.assertFalse(any(path.exists() for path in sockets))
+            self.assertEqual(saved.read_bytes(), b"retained")
+
+    def test_shutdown_keeps_replaced_socket_paths(self):
+        self.start(False)
+        read = self.directory / "read.sock"
+        chat = self.directory / "chat.sock"
+        read.unlink()
+        chat.unlink()
+        self.address.unlink()
+        self.address.write_bytes(b"replacement")
+        with socket.socket(socket.AF_UNIX) as replacement:
+            replacement.bind(str(read))
+            chat.symlink_to(read)
+            self.stop()
+            self.assertTrue(read.is_socket())
+            self.assertTrue(chat.is_symlink())
+            self.assertEqual(self.address.read_bytes(), b"replacement")
 
     def events(self, event):
         log = self.repo / "observations"

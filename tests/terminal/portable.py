@@ -96,6 +96,8 @@ def run(package):
         finally:
             if proc.poll() is None:proc.terminate()
             assert proc.wait(120)==0
+        for name in ("read.sock", "chat.sock", "command.sock"):
+            assert not (address.parent / name).exists(), name
     assert call("files.get",subject=item["key"])==[receipt]
     prepared=root/"compose"
     assert not prepared.exists()
