@@ -100,6 +100,16 @@ export function createPages(context) {
   const briefs = createBriefs(shared);
   const calendar = createWeek({ ...shared, pick: briefs.pick });
   function ask(text = "", sheet = {}) {
+    if (sheet.kind === "Ask" && m.ownerAsk && sheet.ids.length <= 1) {
+      const message = text.trim();
+      if (!message) return;
+      if (message.startsWith("/")) {
+        return explain("Commands", ["Use Actions for library commands."]);
+      }
+      const row = selected(sheet.link?.subject || sheet.ids[0]);
+      const subject = sheet.link?.subject || (sheet.ids.length ? row?.key : undefined);
+      return context.sendChat(sheet, message, subject);
+    }
     const attached = sheet.link;
     if (attached) {
       if (!text.trim()) return explain("Empty draft", ["Enter a message or go back."]);
@@ -200,20 +210,6 @@ export function createPages(context) {
       ...(subject ? ["Subject  " + subject] : []),
     ];
     if (ids.length <= 1) {
-      if (m.ownerAsk && !sheet.lookup) {
-        const label = "Send question" + (row ? " about " + row.title : "");
-        options.unshift(b(label, () =>
-          review(label, "messages.put", {
-            text,
-            ...subject ? { subject } : {},
-            ...link,
-            askAgent: true,
-          }, [
-            text,
-            ...target,
-            "Save this turn and authorize an agent reply. Provider charges may apply.",
-          ])));
-      }
       options.push(
         b(
           "Save " + (sheet.parent ? "reply" : "message"),
@@ -424,8 +420,9 @@ export function createPages(context) {
       choice,
     }, [...lines, "Part " + (slot + 1) + "   " + id, "Revision  " + revision]);
   }
-  function thread(id) {
+  function thread(id, details = false) {
     read("Thread", "messages.get", { id }, (row) => {
+      if (m.ownerAsk && row.askAgent && !details) return context.resumeChat(row);
       const links = [];
       for (const [slot, step] of (row.plan || []).entries()) {
         const part = { id, slot, revision: step.revision }, p = step.proposal;
@@ -663,6 +660,7 @@ export function createPages(context) {
     facts,
     open,
     files: library.files,
+    thread,
     syncStats: journal.syncStats,
     outcome,
     reconcile: briefs.reconcile,

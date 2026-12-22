@@ -1,9 +1,11 @@
 # Use your agent with Hoardarr
 
-Press `a` to write a question or resume a draft. Check the subject and conversation on the review
-screen. Use Ctrl+R to change the subject or remove the link. `Esc` saves the local draft in your
-named session. Press `t` to return to a saved conversation. A draft can disappear when you replace
-the image. Use the saved message ID to check what reached the installation.
+In the native terminal, select a title and press `a`. Type a question and press Enter. The agent
+answers in the same pane. Type your follow-up there. Use Ctrl+J for a new line and Page Up to read
+earlier turns. Chat can read library information. Use Add a title or Manage to change the library.
+
+Press `Esc` to return to the library. A named session keeps your unsent draft. Press `t` to open a
+saved conversation. If a reply fails, Ctrl+T opens the turn with its retry action.
 
 ## Give Hoardarr two jobs
 

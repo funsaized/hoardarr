@@ -1036,6 +1036,7 @@ function execute(m, action) {
       break;
     case "subjects":
       if (s?.kind !== "Ask") return (m.notice = "Open Ask first");
+      if (s.chatId) return (m.notice = "Start another chat to change subjects");
       sheet(m, "Subjects", { ask: s });
       break;
     case "sample":
@@ -1541,6 +1542,16 @@ export function input(m, e) {
       return;
     }
     if (k === "^R" && s.kind === "Ask") return execute(m, "subjects");
+    if (s.kind === "Ask" && m.ownerAsk && k === "^T" && s.chatId) {
+      return m.commands.thread(s.chatId, true);
+    }
+    if (s.kind === "Ask" && m.ownerAsk && ["PgUp", "PgDn"].includes(k)) {
+      s.chatScroll = Math.max(
+        0,
+        (s.chatScroll || 0) + (k === "PgUp" ? 1 : -1) * Math.max(1, m.h - 8),
+      );
+      return;
+    }
     if (k === "Enter") return submit(m, s);
     m.notice = edit(s.ed, e.key, e.text) || "";
     return;

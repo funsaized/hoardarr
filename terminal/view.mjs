@@ -1627,6 +1627,49 @@ export function render(m) {
     ].forEach((v, i) => s.put(0, i, v));
     return s;
   }
+  if (t?.kind === "Ask" && m.ownerAsk && t.ids.length <= 1 && w >= 48 && h >= 14) {
+    const subject = t.link?.subject || t.ids[0];
+    const item = subject && windowCard(m.route.window, subject);
+    const label = item?.title || t.labels?.[0] || subject;
+    s.put(1, 0, label ? "Agent  ·  " + label : "Agent", active);
+    const width = Math.min(w - 4, 100), lines = [];
+    for (const turn of t.turns || []) {
+      lines.push(["You", key], ...wrap(turn.user, width).map((line) => [line, ""]), ["", ""]);
+      lines.push(
+        ["Agent", edge],
+        ...wrap(turn.agent || turn.status, width).map((line) => [line, ""]),
+      );
+      if (turn.agent && turn.status) lines.push([turn.status, rule]);
+      lines.push(["", ""]);
+    }
+    const count = h - 8;
+    t.chatScroll = Math.min(t.chatScroll || 0, Math.max(0, lines.length - count));
+    const end = lines.length - t.chatScroll;
+    lines.slice(Math.max(0, end - count), end).forEach(([line, role], i) =>
+      s.put(2, i + 2, line, role, width)
+    );
+    s.put(1, h - 5, "─".repeat(w - 2), rule);
+    const chars = split(t.ed.value);
+    const before = chars.slice(0, t.ed.pos).join("");
+    const editLines = wrap(before + "▌" + chars.slice(t.ed.pos).join(""), w - 5);
+    const start = Math.max(0, wrap(before + "▌", w - 5).length - 2);
+    editLines.slice(start, start + 2).forEach((line, i) =>
+      s.put(1, h - 4 + i, (i ? "  " : "› ") + line)
+    );
+    s.put(
+      1,
+      h - 2,
+      m.notice || t.note || (t.live ? "Agent is replying…" : "Enter sends to your agent"),
+      key,
+    );
+    s.put(
+      1,
+      h - 1,
+      "Esc Back   Ctrl+J New line" + (t.chatId ? "   Ctrl+T Turn   PgUp/PgDn History" : ""),
+      key,
+    );
+    return s;
+  }
   if (t?.kind === "Episode") {
     m.commands.draw(s, m, t);
     s.episode = [t.phase, t.i, !!t.yes, t.stamp, t.scroll, !!t.checked].join(":");

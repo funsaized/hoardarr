@@ -604,7 +604,7 @@ export function createJournal(c) {
         "Session  " + m.sessionName + " · " + r.reader + " reader · " + r.profile,
         r.effects.length ? "Owner commands enabled" : "Read only",
         r.ownerAsk
-          ? "Send question authorizes one agent reply."
+          ? "Enter in Ask sends one message to the agent."
           : "Agent replies require a connected adapter.",
         "Motion  " + m.mode + "   Contrast  " + m.theme + "   " + (m.ascii ? "ASCII" : "Unicode"),
         "These display choices apply to this named session.",

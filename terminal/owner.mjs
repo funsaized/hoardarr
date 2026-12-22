@@ -225,6 +225,7 @@ export function commands(m, path, name, flush, repaint) {
         new TextEncoder().encode(JSON.stringify(outgoing)).length >=
           (sheet.recovery ? 32768 : 32600)
       ) throw Error();
+      if (sheet.chatEditor) sheet.chatEditor.submitted = frame.key;
       if (origin > 0) {
         const editor = m.stack[origin - 1];
         if (editor.ed?.value.trim() === frame.input.text.trim()) editor.submitted = frame.key;
@@ -244,7 +245,7 @@ export function commands(m, path, name, flush, repaint) {
     sheet.phase = "sending";
     sheet.yes = false;
     busy = true;
-    sheet.lines = [
+    sheet.lines = sheet.chatEditor ? ["You", frame.input.text, "Sending…"] : [
       "Saving · reply unconfirmed",
       "Key  " + frame.key,
       "You can detach now. Reattach to check this key.",
@@ -260,9 +261,72 @@ export function commands(m, path, name, flush, repaint) {
     value = done(value, frame);
     if (top(m) === sheet) {
       m.stack.pop();
-      result(value, { ...frame, context: sheet.context });
+      if (sheet.chatEditor && value.state === "complete" && value.result?.id) {
+        const composer = sheet.chatEditor;
+        delete composer.submitted;
+        composer.ed = editor();
+        m.stack.push(composer);
+        followChat(composer, frame.input, value.result.id);
+      } else result(value, { ...frame, context: sheet.context });
     } else m.notice = "Check the command journal · : Operations";
     repaint();
+  }
+  function sendChat(composer, text, subject) {
+    if (composer.live) {
+      m.notice = "Wait for the current reply";
+      return;
+    }
+    m.notice = "";
+    const link = composer.link || {};
+    const input = { text, subject, previous: link.previous, parent: link.parent, askAgent: true };
+    const sheet = review("Agent", "messages.put", input, [], { chatEditor: composer });
+    if (sheet?.frame) void send(sheet);
+  }
+  function resumeChat(row) {
+    const link = { previous: row.id, subject: row.subject };
+    const draft = m.draft;
+    ask(m, undefined, link);
+    if (!draft) followChat(top(m), row, row.id, row);
+  }
+  function followChat(composer, input, id, reading) {
+    const turns = composer.turns ??= [];
+    const turn = { user: input.text, agent: "", status: "Waiting for agent…" };
+    turns.push(turn);
+    if (turns.length > 30) turns.shift();
+    composer.link = { previous: id, subject: input.subject };
+    composer.ids = [];
+    composer.chatId = id;
+    composer.chatScroll = 0;
+    composer.due = m.now;
+    composer.interval = 350;
+    let nextRead = Date.now() + 3500, sawDone = false;
+    function finish(row) {
+      if (!row.reply && !row.retryHold) return false;
+      turn.agent = [row.reply?.text, ...(row.reply?.choices || [])].filter(Boolean).join("\n");
+      turn.status = row.retryHold ? "Reply failed. Ctrl+T opens retry." : "";
+      composer.link = row.state === "question" && !row.answeredBy
+        ? { parent: id, subject: input.subject }
+        : { previous: id, subject: input.subject };
+      delete composer.live;
+      flush();
+      return true;
+    }
+    if (reading && finish(reading)) return;
+    composer.live = async () => {
+      const { event } = await request("messages.progress", { id }).catch(() => ({}));
+      if (top(m) !== composer || composer.chatId !== id) return;
+      if (event?.text) turn.agent = event.text;
+      if (event && !event.done) turn.status = event.phase;
+      // Progress is memory-backed. Consult durable state only on completion or a missed event.
+      if ((!event?.done || sawDone) && Date.now() < nextRead) return;
+      sawDone = !!event?.done;
+      nextRead = Date.now() + 4000;
+      const row = await request("messages.get", { id });
+      if (top(m) !== composer || composer.chatId !== id) return;
+      composer.note = "";
+      finish(row);
+    };
+    flush();
   }
   function readOnly() {
     return explain("Read only", [
@@ -340,6 +404,8 @@ export function commands(m, path, name, flush, repaint) {
     form,
     read,
     review,
+    sendChat,
+    resumeChat,
     selected,
     move,
     status,
@@ -572,6 +638,7 @@ export function commands(m, path, name, flush, repaint) {
     });
   }
   return {
+    thread: pages.thread,
     actions: ownerActions,
     syncStats: pages.syncStats,
     tick,
