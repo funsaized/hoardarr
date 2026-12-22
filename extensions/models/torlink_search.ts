@@ -1,4 +1,5 @@
 import { z } from "npm:zod@4.5.1";
+/** Exclude these sources from acquisition searches and health probes. */
 export const disabledTorlinkSearchSources: readonly string[] = ["bittorrented"];
 const groups = {
   movies: ["yts", "tpb-movies", "bittorrented"],
@@ -53,6 +54,7 @@ type Context = {
     value: Record<string, unknown>,
   ): Promise<{ name: string }>;
 };
+/** Limit simultaneous queries across all sources and per source, respecting retry times. */
 export async function boundedSearch(
   queries: Query[],
   globalLimit: number,
@@ -227,6 +229,7 @@ async function search(args: z.infer<typeof Args>, ctx: Context, retainVariants: 
   );
   return { queries, until };
 }
+/** Search Torlink sources and retain evidence for subsequent release decisions. */
 export const extension = {
   type: "@funsaized/torlink",
   resources: {

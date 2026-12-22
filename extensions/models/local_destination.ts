@@ -36,6 +36,7 @@ export async function fileIdentity(path: string): Promise<FileIdentity> {
   };
 }
 
+/** Require a prior file identity and an exact match with the new observation. */
 export function sameIdentity(a: FileIdentity | undefined, b: FileIdentity): boolean {
   return a !== undefined && JSON.stringify(a) === JSON.stringify(b);
 }

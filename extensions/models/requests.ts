@@ -884,6 +884,7 @@ async function exactAuthority(ctx: Context, m: Message, proposal: z.infer<typeof
     authorized(m.actor, m.input.text, resolution, proposal.selection);
   return { allowed, candidate };
 }
+/** Record owner requests, decisions and replies against the selected library subjects. */
 export const model = {
   type: "@funsaized/hoardarr/requests",
   version: "2026.12.12.1",

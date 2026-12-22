@@ -7,6 +7,7 @@ import { durableJson } from "./_lib/durable.ts";
 import { canonicalDirectory } from "./_lib/storage.ts";
 import { mapTorlinkState, readTorlinkState, TorlinkSnapshotSchema } from "./_lib/torlink_state.ts";
 
+/** Relocate offline Torlink state and record hashes before and after the move. */
 export const extension = {
   type: "@funsaized/torlink",
   resources: {

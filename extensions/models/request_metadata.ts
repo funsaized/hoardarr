@@ -16,6 +16,7 @@ const LocalMovie = z.object({
 const LinkBatch = z.object({ movies: z.array(LocalMovie).max(20) });
 const LinkedMovie = LocalMovie.extend({ tmdbId: z.number().int().positive() });
 
+/** Resolve request titles, aliases, artwork and targets through the TMDB provider. */
 export const extension = {
   type: "@keeb/tmdb-lookup",
   resources: {

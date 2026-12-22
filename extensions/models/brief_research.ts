@@ -45,6 +45,7 @@ function fixture(region: string, now: string) {
 
 // The discovery feed is evidence only. The isolated browser may open movie
 // listings from this provider, without query parameters or redirects supplied by a feed.
+/** Return the Apple movie listing URL only if it matches the requested region. */
 export function storefrontPage(value: string, region: string) {
   const url = publicCitation(value);
   if (!url || url.length >= 1200) return;
@@ -186,6 +187,7 @@ type Context = Runtime & {
   readResource(name: string): Promise<Record<string, unknown> | null>;
 };
 
+/** Collect regional movie evidence for a specific edition of a discovery brief. */
 export const model = {
   type: "@funsaized/hoardarr/brief-research",
   version: "2026.12.12.1",

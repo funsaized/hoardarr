@@ -37,6 +37,7 @@ function retryTime(value: string | null) {
     (/^\d+$/.test(value) ? Date.now() + Number(value) * 1000 : Date.parse(value));
   return Math.max(Date.now() + 60000, Number.isFinite(hint) ? Number(hint) : 0);
 }
+/** Fetch episodes for matching series IDs or return candidates for confirmation. */
 export async function observeSeries(tracked: ShowConfig, get: (path: string) => Promise<unknown>) {
   let path: string;
   if (tracked.tvmazeId) path = "/shows/" + tracked.tvmazeId;
@@ -62,6 +63,7 @@ export async function observeSeries(tracked: ShowConfig, get: (path: string) => 
   if (!episodes.length) throw new Error("Empty episode refresh");
   return { state: "ready" as const, show, episodes };
 }
+/** Track confirmed TV series and record episode observations for the backlog. */
 export const model = {
   type: "@funsaized/hoardarr/tracked-tv",
   version: "2026.11.26.1",

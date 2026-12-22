@@ -1,6 +1,14 @@
 import { accountLegacy } from "./curator_account.ts";
 import { z } from "npm:zod@4.5.1";
-import { Brief, BriefSettings, contradicts, digest, rank, sameMovie } from "./briefs.ts";
+import {
+  Brief,
+  type BriefRun,
+  BriefSettings,
+  contradicts,
+  digest,
+  rank,
+  sameMovie,
+} from "./briefs.ts";
 import {
   changeTaste,
   CuratorPolicy,
@@ -801,7 +809,7 @@ export async function curate(
 // ambiguous until its exact durable request is found. No provider I/O here.
 export async function authorizePick(
   ctx: Context,
-  run: z.infer<typeof import("./briefs.ts").BriefRun>,
+  run: z.infer<typeof BriefRun>,
   target: string,
   requestId: string,
   attempt: string,

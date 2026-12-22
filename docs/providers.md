@@ -54,8 +54,9 @@ drop unresolved reservations. New automatic curator grants require the isolated 
 providers and storage paths.
 
 The template imports `./local_destination.ts`, so copy it beside that file. When publishing a
-standalone package, include its imported modules in the Swamp manifest and follow the extension
-publishing checks.
+standalone package, list the entry point in the Swamp manifest. Swamp follows its local imports.
+Reserve `include` for files outside the import graph. Run the
+[package checks](how-to/release.md#3-review-the-package) before publishing.
 
 ## Evidence shapes
 

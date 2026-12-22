@@ -112,7 +112,7 @@ export async function selectorPins(
   if (ctx.globalArgs?.downloadProvider !== "fixture" || !ctx.readModelData) {
     return new Map<string, Choice>();
   }
-  return choices({ readModelData: ctx.readModelData.bind(ctx) });
+  return await choices({ readModelData: ctx.readModelData.bind(ctx) });
 }
 
 // A fourth-row candidate has no policy rank. Only an owned, journaled switch can commit it.

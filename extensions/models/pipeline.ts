@@ -902,6 +902,7 @@ async function ingestDiscoveries(
   }
   return write(ctx, "summary", { ok: true, count: missing.length });
 }
+/** Plan acquisitions, reconcile transfers and record verified deliveries before cleanup. */
 export const model = {
   type: "@funsaized/hoardarr/pipeline",
   version: "2026.12.12.1",

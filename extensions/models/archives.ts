@@ -67,6 +67,7 @@ async function writable<T>(ctx: Context, action: () => Promise<T>, requireIdle =
       }),
   );
 }
+/** Queue archive requests and track approvals, claims and completion for each copy. */
 export const model = {
   type: "@funsaized/hoardarr/archives",
   version: "2026.12.12.1",

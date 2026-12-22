@@ -41,6 +41,7 @@ function loopback(base: string, path: string) {
   }
   return url;
 }
+/** Sample Torlink transfers and detach a stalled release only if its conditions still hold. */
 export const extension = {
   type: "@funsaized/torlink",
   resources: {

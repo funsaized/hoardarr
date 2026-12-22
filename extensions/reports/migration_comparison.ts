@@ -1,7 +1,8 @@
 import { compareRecords, LibraryExport, validateExport } from "../models/_lib/library_inventory.ts";
-/** Reusable migration comparison; a report never authorizes mutation. */
 import { compareInventories, InventorySchema } from "../models/_lib/migration.ts";
 import { MappingSchema } from "../models/_lib/migration_actions.ts";
+
+/** Compare library evidence across a migration without authorizing changes. */
 export const report = {
   name: "@funsaized/hoardarr/migration-comparison",
   scope: "method",
