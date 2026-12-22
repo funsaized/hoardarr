@@ -40,7 +40,13 @@ parser.add_argument("mode", choices=["fresh", "rebuild", "finish"])
 parser.add_argument("--project", required=True)
 parser.add_argument("--purpose", choices=["production", "qualification"], default="production")
 parser.add_argument("--public-key", help="Required for fresh provisioning; the private key stays on the physical host")
+parser.add_argument("--history", type=Path, help="Private history handoff or matching native backup")
+parser.add_argument("--history-sha256", help="Expected digest of the frozen history manifest")
 args = parser.parse_args()
+if args.history is not None or args.history_sha256 is not None:
+    if (args.mode != "rebuild" or args.history is None or not args.history.is_absolute()
+            or not re.fullmatch("[a-f0-9]{64}", args.history_sha256 or "")):
+        parser.error("History recovery requires rebuild, an absolute path and the original digest")
 if os.geteuid() != 0:
     raise RuntimeError("Use root to install the protected guest identity and fixed service assets")
 project = Path(args.project)
@@ -84,7 +90,7 @@ maintenance = project / "state/maintenance/ownership"
 maintenance.mkdir(parents=True, mode=0o700, exist_ok=True)
 durable(maintenance / "admission.json", {"inhibited": True, "reason": "Guest provisioning or remake awaiting verification"})
 # Services must be fenced before touching the disposable checkout.
-for unit in ["hoardarr-swamp.service", "hoardarr-torlink.service"]:
+for unit in ["hoardarr-terminal.service", "hoardarr-swamp.service", "hoardarr-torlink.service"]:
     state = subprocess.check_output(["systemctl", "show", unit, "-p", "ActiveState", "--value"], text=True).strip()
     if state not in ["inactive", "failed"]:
         raise RuntimeError("Stop media services before provisioning")
@@ -174,6 +180,16 @@ elif args.mode == "rebuild":
         raise RuntimeError("Saved checkout marker has an unexpected datastore mapping")
     durable(repo / ".swamp.yaml", marker)
     os.chown(repo / ".swamp.yaml", owner.pw_uid, owner.pw_gid)
+    if args.history:
+        # Only data enters the new checkout. Unpack as the mapped account
+        # before any Swamp process can initialize a new local run tracker.
+        run(["/usr/bin/python3", "-I", "/opt/hoardarr/deploy/devvm/checkout_history.py",
+             "restore", str(args.history), "--sha256", args.history_sha256],
+            user=owner.pw_uid, group=owner.pw_gid, extra_groups=[], cwd=repo,
+            env={"PATH":"/usr/bin:/bin", "LANG":"C.UTF-8"})
+    else:
+        print(json.dumps({"history": "not restored", "warning":
+            "Only the managed datastore will be reconnected. Verify checkout history before resuming."}))
     for command in [["doctor", "extensions", "--json"], ["workflow", "validate", "media", "--json"], ["workflow", "validate", "hoardarr-recovery", "--json"]]:
         run(base + ["/usr/bin/env", "--chdir=" + str(repo), "/usr/local/bin/swamp", *command], stdout=subprocess.DEVNULL)
     run(base + ["/usr/local/bin/deno", "run", "--cached-only", "--allow-all", "/opt/hoardarr/deploy/devvm/generate-assets.ts", str(repo)])
