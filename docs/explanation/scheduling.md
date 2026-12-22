@@ -31,7 +31,7 @@ time alone cannot prove it is safe to start again.
 | Admission           | An operator permits new runs after maintenance checks |
 | Schedule activation | Swamp may start runs at the configured times          |
 
-A commissioned VM can serve diagnostics while admissions are closed. Operators can allow manual runs
+A commissioned VM can serve diagnostics while it refuses new work. Operators can allow manual runs
 while scheduling stays off. New installations start with scheduling disabled; native provisioning
 also closes admissions.
 

@@ -1,8 +1,15 @@
 # Operator sheet
 
-Use `bin/hoardarr help` for flags. `--dir INSTANCE` selects a demo, Compose or legacy installation.
-For native installations, use `devvm` on the host, then `sudo hoardarr-operator` in the guest. The
+Use `bin/hoardarr help` for flags. `--dir INSTANCE` selects a demo or Compose installation. For
+native installations, use `devvm` on the host, then `sudo hoardarr-operator` in the guest. The
 protected operator selects the installed guest configuration for you.
+
+## Open the owner terminal
+
+In the guest, run `hoardarr-terminal` as the installation account. In the Compose directory, run
+`docker compose exec hoardarr hoardarr-terminal --dir /instance`. Use `:` to find Actions, `?` for
+keys and `q` in navigation to detach. See [owner controls](terminal-access.md) for command effects
+and permissions.
 
 ## Host: select and enter the VM
 
@@ -82,12 +89,12 @@ Follow the procedures to [resume](../how-to/operate-native.md#resume-after-vm-ma
 
 ## Guest: services and diagnosis
 
-| Task                    | Command                                                                                   |
-| ----------------------- | ----------------------------------------------------------------------------------------- |
-| Guest daemons           | `sudo systemctl status hoardarr-swamp hoardarr-torlink nordvpnd hoardarr-egress-guard`    |
-| Workflow failure report | `sudo hoardarr-operator swamp report get @swamp/workflow-summary --workflow media --json` |
-| Method failure report   | `sudo hoardarr-operator swamp report get @swamp/method-summary --model NAME --json`       |
-| Saved workflow history  | `sudo hoardarr-operator swamp workflow history media --json`                              |
+| Task                    | Command                                                                                                  |
+| ----------------------- | -------------------------------------------------------------------------------------------------------- |
+| Guest daemons           | `sudo systemctl status hoardarr-terminal hoardarr-swamp hoardarr-torlink nordvpnd hoardarr-egress-guard` |
+| Workflow failure report | `sudo hoardarr-operator swamp report get @swamp/workflow-summary --workflow media --json`                |
+| Method failure report   | `sudo hoardarr-operator swamp report get @swamp/method-summary --model NAME --json`                      |
+| Saved workflow history  | `sudo hoardarr-operator swamp workflow history media --json`                                             |
 
 If a run fails, inspect its report, close admissions and prove writers have stopped. Then use the
 recovery command for that owner. Preserve journals and leases while diagnosing it.

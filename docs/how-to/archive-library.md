@@ -65,7 +65,7 @@ changed or the receipt is missing. If the file contents, path or delivery change
 that item for review and continues with the other items. Hoardarr removes empty directories after
 the listed files. Untracked files and neighboring episodes stay in place.
 
-The catalog keeps the original path, delivery status and archive time. The board shows how many
+The catalog keeps the original path, delivery status and archive time. **Library** shows how many
 deliveries are available locally and how many you archived. Future episodes remain eligible for
 acquisition. To restore a copy you want to keep, use the movie request option `--download-again`.
 For a wrong movie, use `request replace` with the original request ID and release hash. You can

@@ -9,7 +9,19 @@ The applications run as your chosen UID/GID with capabilities dropped. Only Glue
 
 ## 1. Create the installation
 
-Run from the release source:
+Choose an image that includes the terminal. For a source build use the checkout root and the
+[reader build prerequisites](../../README.md#build-the-query-reader). Docker BuildKit needs the
+named context containing the verified reader and its source archive.
+
+```sh
+reader="$(mktemp -d)/reader"
+python3 deploy/devvm/build-swamp-reader.py --reader --fetch --output "$reader"
+docker build --build-context "hoardarr-reader=$reader" -t hoardarr:local .
+docker run --rm --network none --entrypoint hoardarr-terminal hoardarr:local --help
+```
+
+If you loaded a release kit image, verify the image ID against its manifest and skip the build. For
+the next steps, use the source CLI with Deno 2.9.8 or the kit's `./hoardarr` launcher.
 
 ```sh
 bin/hoardarr init --profile compose-vpn-local --dir "$HOME/hoardarr-instance"
@@ -17,8 +29,9 @@ cd "$HOME/hoardarr-instance"
 cp .env.example .env
 ```
 
-Set `HOARDARR_UID` and `HOARDARR_GID` to the owner of the instance and payload directories. Use the
-same UID for both application containers.
+The default `HOARDARR_IMAGE` is `hoardarr:local`. For a loaded image, set it to the exact local tag
+in the kit. Set `HOARDARR_UID` and `HOARDARR_GID` to the owner of the instance and payload
+directories. Use the same UID for both application containers.
 
 For a NAS, mount it on the host first, then change the library bind mount in `compose.yaml`. Keep
 the library outside the downloads directory.
@@ -43,6 +56,7 @@ VPN configuration.
 ## 3. Start the services
 
 ```sh
+docker compose config --quiet
 docker compose up -d
 docker compose logs --tail 50 hoardarr
 ```
@@ -57,7 +71,17 @@ docker compose exec hoardarr swamp vault put hoardarr GLUETUN_API_KEY --repo-dir
 
 The Gluetun vault value must match the key in `gluetun-auth.toml`.
 
-## 4. Preview and run
+## 4. Open the terminal
+
+```sh
+docker compose exec hoardarr hoardarr-terminal --dir /instance
+```
+
+The application starts the private terminal service. Press `?` for keys, `:` for Actions or `q` from
+a list to detach. Detaching leaves Swamp and Torlink running. To connect a second viewer, append
+`--session second`. See the [permissions table](../reference/terminal-access.md).
+
+## 5. Preview and run
 
 Set interests and policies in the host's `hoardarr.yaml`, then apply and preview:
 
@@ -82,8 +106,11 @@ detect problems; the firewall enforces the boundary.
 
 ## Upgrade
 
-Stop the application service. Back up `instance`, `runtime-home`, configuration, secrets and Torlink
-state, then pull the new version and restart. Back up payloads and the library separately.
+Follow the [upgrade and rollback guide](../migration.md) before starting a replacement. After
+pausing schedules and draining work, stop Hoardarr and Torlink. Preserve `instance`, `runtime-home`,
+configuration, secrets, Torlink state and the selected media backup. Keep the previous image.
+Compare the new Compose template with the local configuration before resuming. The application runs
+`apply` on startup.
 
 If new downloads or transfers happened after a catalog backup, reconcile those effects before
 restoring the older catalog.

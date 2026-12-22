@@ -13,8 +13,11 @@ boundary.
 Root, the Docker daemon, the host administrator and a compromised VM kernel are outside that
 boundary. Using a VPN does not make downloaded content trustworthy.
 
-Keep control APIs on loopback and use the management transport for operations. Application
-containers run without capabilities; only the VPN gateway needs network administration privileges.
+Use the owner terminal through the installation account and its private Unix sockets. Keep those
+sockets and session directories private. Review
+[the permission table](docs/reference/terminal-access.md) before granting access. Keep other control
+APIs on loopback and use the management transport for operations. Application containers run without
+capabilities; only the VPN gateway needs network administration privileges.
 
 Native applications run as an unprivileged UID without the NordVPN control group. Root helpers
 handle narrowly scoped provisioning, observation and recovery tasks.

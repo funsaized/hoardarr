@@ -33,7 +33,8 @@ you left off.
 ## Reference
 
 [Terminal controls and permissions](docs/reference/terminal-access.md) ·
-[Upgrade from the dashboard](docs/migration.md) · [Documentation](docs/README.md)
+[Upgrade from the dashboard](docs/migration.md) ·
+[Qualification and limits](docs/reference/terminal-qualification.md) · [All guides](docs/README.md)
 
 | What you want to do                                            | Where to start                                                                                                                              |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -57,8 +58,8 @@ terminal/hoardarr --preset friday
 ```
 
 Press `3` to browse the library, `/` to find _Radio Salt_ and `Enter` to open a title. Use `:` for
-Actions, `?` for help and `q` from a list to leave. The tour uses fictional data and makes no
-network requests. Try `--motion Still` for a quiet opening.
+Actions, `?` for help and `q` from a list to leave. The [tour](docs/how-to/terminal-demo.md) uses
+fictional data and makes no network requests. Try `--motion Still` for a quiet opening.
 
 ### Run a local installation
 
@@ -99,8 +100,9 @@ Wait for `Ready`. From a second shell in the same checkout, run
 `bin/hoardarr-terminal --dir "$HOME/hoardarr-demo"`. Use `q` from navigation to detach. Reconnect
 with the same command. Stop the service with Ctrl+C after any pending work settles.
 
-To include the fixture episode, add this to the generated `hoardarr.yaml`, then run `apply` and
-`run` with the same `--dir`:
+To include the fixture episode, replace the empty `interests.shows` list in the generated
+`hoardarr.yaml` with the list below. Keep the other settings in `interests`. Run `apply` and `run`
+with the same `--dir`.
 
 ```yaml
 interests:
@@ -216,10 +218,10 @@ Acquire these runtime files into a private artifacts directory:
 
 Build both Swamp variants with the
 [native build guide](docs/how-to/native-devvm.md#2-acquire-the-runtime-files). Include the three
-[research browser archives](docs/how-to/native-devvm.md#2-acquire-the-runtime-files). Acquire the
-locked `.deb` packages from authenticated Ubuntu and NordVPN repositories on an Ubuntu 26.04 build
-guest, using `apt-get download PACKAGE=VERSION` for each lock entry. The builder checks the package
-hashes. Do not export runtime inputs or caches from a credentialed production guest.
+research browser archives listed there. Acquire the locked `.deb` packages from authenticated Ubuntu
+and NordVPN repositories on an Ubuntu 26.04 build guest, using `apt-get download PACKAGE=VERSION`
+for each lock entry. The builder checks the package hashes. Do not export runtime inputs or caches
+from a credentialed production guest.
 
 From this source checkout, with pinned Deno/Node and an authenticated Swamp binary:
 
@@ -325,7 +327,7 @@ cp .env.example .env
 ```
 
 Set `HOARDARR_UID` and `HOARDARR_GID` to the owner of the instance and payload directories. The
-local build is the default image; `HOARDARR_IMAGE` can select the exact local tag listed in the
+local build is the default image. `HOARDARR_IMAGE` can select the exact local tag listed in the
 kit’s `RELEASE.json`. For a NAS, mount it on the host and change the library bind mount in
 `compose.yaml`.
 

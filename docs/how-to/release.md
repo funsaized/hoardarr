@@ -1,13 +1,26 @@
 # Prepare a release
 
-A release has three identities: its Git tag, Swamp CalVer and image digest. Record them together in
-the notes, for example `v0.2.0`, `2026.11.09.1` and the immutable OCI digest. A native build also
-has its own manifest and component hashes.
+Record the Git commit, release tag, Swamp extension version, OCI image digest and native manifest
+separately. A push to `master` runs CI. The branch push does not publish a new tag, change the
+extension registry or deploy a guest.
+
+See the [terminal decisions and remaining limits](../reference/terminal-qualification.md). Preserve
+the matching evidence for each candidate. A passing source check cannot replace an installation
+rehearsal.
 
 ## 1. Check the source
 
 Run the checks in [Contributing](../../CONTRIBUTING.md), the fixture tutorial and the appropriate
 network tests. Review the diff for credentials, personal deployment paths and generated state.
+
+Build the [query companion and container](compose.md#1-create-the-installation) from the same
+checkout. Verify the application and terminal launchers, render the Compose configuration and run
+`tests/network_isolation.sh`. For a native build, verify the additional
+[writer and public export inputs](native-devvm.md#2-acquire-the-runtime-files).
+
+Use [the kit builder](../../tools/assemble_release.py) only with the matching runtime, image and
+demo. Keep the signed review inputs private. The source archive produced by the GitHub release job
+contains the builders. The tested local kit also includes the built artifacts.
 
 ## 2. Set the extension version
 
@@ -29,19 +42,20 @@ that namespace. Verify the registry reports the intended version and contents.
 
 ## 5. Tag the release
 
-Push a new semantic version tag. The release action checks source, builds and checks the image,
-tests VPN isolation, then pushes the versioned GHCR image and creates a source archive with
-checksums. Check the action and actual registry digest; a tag push alone does not prove delivery.
+After the maintainer authorizes publication, push a new `vMAJOR.MINOR.PATCH` tag. The release action
+checks source, builds and checks the image, tests VPN isolation, then pushes the versioned GHCR
+image and creates a source archive with checksums. Check the action and actual registry digest; a
+tag push alone does not prove delivery.
 
 ## Credentials and native artifacts
 
 The default CI needs no account credentials. Authenticated fixture smoke tests use an isolated local
 installation. Do not add a production API key to a public CI workflow.
 
-Publish native Swamp derivative binaries with their complete corresponding source, license/exception
-notices and checksums. Verify the pinned binary/source pair before publishing it. Acquire native OS
-package exports locally. Never attach an operator VM disk, project archive, recovery key, token file
-or qualification capture to a public release.
+Include the complete corresponding source, license and exception notices and checksums for each
+patched Swamp binary. Verify both the native writer and the query reader before distribution.
+Acquire native OS package exports locally. Never attach an operator VM disk, project archive,
+recovery key, token file or qualification capture to a public release.
 
 Changing source or dependency inputs changes the native bundle hash. Build a fresh manifest and
 repeat the required gates; do not copy an older production commissioning record into the release.

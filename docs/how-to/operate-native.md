@@ -39,7 +39,7 @@ admission and ownership checks.
 After a reboot, Torlink checks the VPN and staging storage before recovering previously active
 downloads. It starts them one at a time. If Torlink exits during a recovery attempt, it holds that
 download for review on the next boot and continues recovering the rest of the queue. Manual pauses
-stay paused. The board shows recovery progress, the reason for a wait, and transfers that need
+stay paused. **Transfers** shows recovery progress, the reason for a wait, and transfers that need
 attention.
 
 ## Pause for maintenance
@@ -75,12 +75,12 @@ restarting services keeps the installed version.
 1. Prepare the changed layer using the [build guide](native-devvm.md), then run
    `devvm rebuild hoardarr` on the host. Check `devvm images`.
 2. [Pause work](#pause-for-maintenance) in the production guest and prepare the
-   [private credential handoff](backup-and-recovery.md#rebuild-the-guest). A complete media backup
-   is a separate choice.
+   [credential and history handoff](backup-and-recovery.md#rebuild-the-guest). A complete media
+   backup is a separate choice.
 3. Use `exit` to return to the host. From the selected production project, run `devvm update` to
    replace its guest disk. DevVM retains the project and home directories.
-4. Complete the credential handoff in the replacement guest to restore its identity and rebuild its
-   control checkout from the new image. Verify the new runtime and complete the applicable
+4. Complete both handoffs in the replacement guest to restore its identity and rebuild its control
+   checkout from the new image. Verify the new runtime and complete the applicable
    [qualification and commissioning](../reference/qualification.md). Refresh enrollment with
    `deploy/devvm/refresh-host.py` after verifying the new runtime bundle. It records the image chain
    and shared tools used for automatic host boot.
@@ -183,7 +183,7 @@ When a transfer spends the metadata grace period online with zero bytes, the nex
 acquisition run can search for another release. After the sources answer, Torlink checks the
 transfer again. If it still has no metadata or payload and the staging path is empty, Hoardarr
 detaches it and excludes its hash for `switching.cooldownHours`. An eligible alternative can enter
-the queue in the same run. Otherwise, the board shows when the title can search again. Transfers
+the queue in the same run. Otherwise, **Transfers** shows when the title can search again. Transfers
 with partial files keep their separate release-switching policy.
 
 Reconciliation checks downloader names again before delivery. It blocks a mismatched torrent,
@@ -264,8 +264,8 @@ sudo hoardarr-operator request submit --resolution RESOLUTION_UUID --local-id LO
 ```
 
 Use the resolution and local IDs from the first command. When TMDB returns, Hoardarr can link an
-exact IMDb match to that local ID. Open **Activity** and choose **Repairs** to inspect unresolved
-matches.
+exact IMDb match to that local ID. Open Actions with `:` and choose **Repairs** to inspect
+unresolved matches.
 
 Use the same key if you retry that submission. Reusing a key for a different intent fails. Separate
 requests for the same media share existing catalog progress and verified deliveries.

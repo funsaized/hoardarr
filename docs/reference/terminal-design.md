@@ -141,10 +141,10 @@ spare rows for titles in a busy week. Keep the selected title and the question v
 
 ### Last light
 
-The opening draws the wordmark, sun and reflection with half blocks. The same three teeth mark the
-agent pane when the list appears. The renderer clips the drawing above the input strip and keeps the
-prompt in place during the handoff. In a small split, keep the title and reason visible before
-adding secondary columns. In monochrome, the pointer, marks and status words still carry the
+The opening draws the Hoardarr lettering, sun and reflection with half blocks. The same three teeth
+mark the agent pane when the list appears. The renderer clips the drawing above the input strip and
+keeps the prompt in place during the handoff. In a small split, keep the title and reason visible
+before adding secondary columns. In monochrome, the pointer, marks and status words still carry the
 selection and outcome.
 
 ## One keyboard system
@@ -239,14 +239,14 @@ reader on demo and Compose too, report misses by profile and don't advertise unm
    directions after handshake. Allow ≤32 MiB steady-state service growth and ≤5 MiB per client.
    Measure real SSH at 80 ms round trip and 512 KiB/s down, 128 KiB/s up, plus a 160 ms/64 KiB/s
    degraded run. At the latter require ≤300 ms p95 remote echo and preserved input. Test inside and
-   outside tmux, an actual small split, resize storms, suspend and shell restoration.
-6. Compare each frame and the final handoff against saved cells at all three sizes, truecolor, 256,
-   mono, ASCII and reduced motion. Replay raw PTY traces including split paste and terminal
-   controls. Compare incremental output with fresh full renders. Require an **unedited** fixture
-   recording from shell launch to shell restoration, with a slow source, a real resize, a lost
-   connection, reattach and receipt. Review at normal speed, reduced motion and over the constrained
-   link. Reject a generic text banner, illegible chrome, fake activity, hidden help or a jump in the
-   prompt. Keep evidence private.
+   outside `tmux`, an actual small split, resize storms, suspend and shell restoration.
+6. Compare each frame and the final handoff against saved cells at all three sizes, 24-bit color,
+   256 colors, mono, ASCII and reduced motion. Replay raw PTY traces including split paste and
+   terminal controls. Compare incremental output with fresh full renders. Require an **unedited**
+   fixture recording from shell launch to shell restoration, with a slow source, a real resize, a
+   lost connection, reattach and receipt. Review at normal speed, reduced motion and over the
+   constrained link. Reject a generic text banner, illegible chrome, fake activity, hidden help or a
+   jump in the prompt. Keep evidence private.
 
 **First-time test.** Give six keyboard users who haven't seen the keys a fictional library at 80×24,
 half over SSH. No model, mouse or coaching. Ask them to find _Radio Salt_, explain the

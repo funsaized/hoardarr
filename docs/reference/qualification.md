@@ -93,6 +93,6 @@ this exception.
 
 Record the resolved DevVM and Pi builds. Verify native API-key authentication, streaming and
 operator commands. Prove that a media process cannot join `hoardarragent.slice` or use the host
-proxy, including while the VPN is disconnected. Check that operator commands leave the agent slice
-and retain the direct application environment. Test shared-tool drift refusal and verified
-enrollment refresh. Check durable writes with the Linux project mount's `cache=none`.
+proxy, even during a VPN outage. Check that operator commands leave the agent slice and retain the
+direct application environment. Test shared-tool drift refusal and verified enrollment refresh.
+Check durable writes with the Linux project mount's `cache=none`.

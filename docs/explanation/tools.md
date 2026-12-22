@@ -14,6 +14,14 @@ hoardarr.yaml -> CLI apply -> Swamp behavior definitions + workflow DAG
               discovery       search + transfer         delivery
 ```
 
+## The owner terminal
+
+The [terminal client](../reference/terminal-access.md) connects to a local service through private
+Unix sockets. The reader compares Swamp inventories and sends only the rows needed by the current
+view. A dated checkpoint helps with navigation while [the query session](query-session.md) checks
+the underlying records. The command service rechecks the selected subject, authority and command key
+before a write. Closing the terminal leaves scheduled work and the downloader running.
+
 ## Catalogs and providers
 
 The movie and episode catalogs track media decisions and retries. Providers do the outside work:

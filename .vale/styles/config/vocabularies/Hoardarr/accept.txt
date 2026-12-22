@@ -44,3 +44,5 @@ tbhb
 IMDb
 TVmaze
 Plex
+libvterm
+vCPUs?

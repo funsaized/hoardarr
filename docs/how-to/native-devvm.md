@@ -34,20 +34,39 @@ package versions in `deploy/devvm/base-dependencies.json`.
 
 ## 2. Acquire the runtime files
 
-Download the Swamp derivative binary and complete corresponding source archive from the Hoardarr
-release. Keep them as `swamp-hoardarr` and `swamp-hoardarr-source.tar.gz` in an artifacts directory.
-Also download the official Deno Linux x86-64 zip as `deno.zip` and Node Linux x64 tar.xz as
-`node.tar.xz`. The layer builder checks all four against the published SHA-256 pins. The derivative
-source contains the modified Swamp source and build tasks. Its patch is also in
-`deploy/devvm/patches`.
+Use a private build directory on Linux x86-64. Install Python 3.11 or later, Git, curl and patch.
+Set `artifacts` to the directory that `prepare-layer.py` reads. This example uses `/private/build`
+throughout. Replace it with a location owned by the build account.
+
+```sh
+umask 077
+artifacts=/private/build/artifacts
+mkdir -p "$artifacts"
+work=$(mktemp -d)
+python3 deploy/devvm/build-swamp-reader.py --fetch --output "$work/writer"
+python3 deploy/devvm/build-swamp-reader.py --reader --fetch --output "$work/reader"
+install -m 0755 "$work/writer/swamp-hoardarr" "$artifacts/swamp-hoardarr"
+install -m 0644 "$work/writer/swamp-hoardarr-source.tar.gz" "$artifacts/swamp-hoardarr-source.tar.gz"
+install -m 0755 "$work/reader/swamp-hoardarr" "$artifacts/swamp-reader"
+install -m 0644 "$work/reader/swamp-hoardarr-source.tar.gz" "$artifacts/swamp-reader-source.tar.gz"
+```
+
+The builder verifies the native writer (`.hoardarr.2`), the query reader (`.hoardarr.4`) and both
+source archives against [the pins](../../deploy/devvm/pins.json). Run the two builds in sequence.
+They use the same temporary compiler path. A matching release kit already includes the prepared
+layer. For a rebuild keep both binary and source pairs together.
+
+Download the official Deno Linux x86-64 zip as `deno.zip` and the Node Linux x64 tar.xz as
+`node.tar.xz`. Use the versions and archive hashes in the pins. The layer builder checks each input
+again.
 
 Find the browser inputs under `agentBrowser` and `chromium` in
 [`pins.json`](../../deploy/devvm/pins.json). Download the two versioned agent-browser npm archives
 and the Linux Chromium headless shell archive into the same artifacts directory. Keep the original
 filenames. The layer verifies each archive and retains its license notices.
 
-Use `hoardarr-browser --session board-qa` for dashboard qualification. Research runs launch in their
-own service with a fresh browser home and reach approved public sites through the VPN.
+Research runs use a separate service with a fresh browser home. They reach approved public sites
+through the VPN. The owner uses `hoardarr-terminal` over the guest management connection.
 
 ## 3. Acquire OS packages
 

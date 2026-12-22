@@ -68,6 +68,31 @@ The encrypted capsule is `P/secrets/guest-recovery.json` in the persistent proje
 the update. It contains the installation identity and VPN credentials, not a complete application or
 media snapshot.
 
+### Preserve local run history
+
+The guest checkout holds Swamp's run tracker and method output. Rebuilding just the managed
+datastore leaves those records behind. With writers stopped and no lease, save the result of
+`sudo hoardarr-operator swamp run history --all --json` privately. Compare it again before reopening
+admissions.
+
+Use the `manifest.json` and `checkout.tar` from the matching frozen native snapshot. Keep the
+SHA-256 of the manifest separately. The snapshot must match the exact credential capsule, checkout
+marker and configuration. A new capsule needs a matching handoff.
+
+If a complete snapshot is outside the chosen scope, preserve just the run tracker and method output.
+Transfer the release's `deploy/devvm/checkout_history.py` to a private temporary directory in the
+old guest. Run it as the installation account after exporting the capsule.
+
+```sh
+umask 077
+python3 -I /PRIVATE/checkout_history.py capture /var/tmp/hoardarr-history
+```
+
+Use a new directory. Copy the two resulting files to private host storage and retain the printed
+digest separately. This small handoff cannot recover a lost catalog, credential or media file.
+
+### Restore the replacement
+
 After `devvm update`, return to the host. From the source checkout, decrypt the capsule with its
 matching private key into a new private directory (requires Python's `cryptography` package):
 
@@ -75,14 +100,31 @@ matching private key into a new private directory (requires Python's `cryptograp
 python3 deploy/devvm/recovery-capsule.py decrypt CAPSULE PRIVATE_KEY NEW_DIRECTORY
 ```
 
-From the selected production project, transfer only the decrypted recovery directory into the
-replacement guest using `devvm limactl copy --backend=scp`; keep the private key on the host. Open
-the guest with `devvm`, stop `nordvpnd.service` and `nordvpnd.socket` there, then run:
+From the selected production project, transfer the decrypted recovery directory to the replacement
+guest with `devvm limactl copy --backend=scp`. Keep the private key on the host. Transfer the two
+history files into a separate mode 0700 guest directory owned by the installation account. Open the
+guest with `devvm` and stop `nordvpnd.service` and `nordvpnd.socket`. Use the original manifest
+digest in this command.
 
 ```sh
 sudo hoardarr-rehydrate --source /PRIVATE/GUEST/RECOVERY
-sudo hoardarr-provision rebuild --project /ABSOLUTE/SHARED/PROJECT
+sudo hoardarr-provision rebuild --project /ABSOLUTE/SHARED/PROJECT \
+  --history /PRIVATE/GUEST/HISTORY --history-sha256 ORIGINAL_MANIFEST_SHA256
 ```
+
+Check the restored file count, run IDs, statuses and a historical report. Stop on any discrepancy.
+For a pre-write rollback to an older image without these options, provision the previous image
+without the two history flags. Before any Swamp command, run the release's restore helper as the
+installation account before commissioning the guest.
+
+```sh
+python3 -I /PRIVATE/checkout_history.py restore /PRIVATE/GUEST/HISTORY \
+  --sha256 ORIGINAL_MANIFEST_SHA256
+```
+
+The helper refuses to overwrite a run tracker or outputs. If recovery stops partway through, keep
+the failed checkout for diagnosis. Rebuild an empty checkout from the same image and repeat the
+verified handoff. After a new write, keep the current generation and recover forward.
 
 Rehydration restores the same installation identity without copying the old runtime manifest or
 commissioning authority. Provisioning rebuilds the control checkout from the new image and
@@ -129,7 +171,7 @@ resolve them.
 
 Native Pi uses DevVM's host login store under the selected `XDG_DATA_HOME`, separate from the
 Hoardarr project's application credentials. Include that private store in a recovery kit only when
-credential recovery is part of the chosen backup scope. `devvm history export` saves sessions, not
-provider keys or downloaded media. Pi state can be discarded without deleting media or catalog
-state. Image replacement retains the guest home; migrating from the old bundled Pi does not require
-importing its authentication or sessions.
+credential recovery is part of the chosen backup scope. `devvm history export` saves sessions.
+Provider keys and downloaded media stay outside that export. You can discard Pi state without
+deleting media or catalog state. Image replacement retains the guest home. When migrating from the
+old bundled Pi, you can leave its authentication and sessions behind.
