@@ -1,5 +1,28 @@
+import {
+  OwnerRecord,
+  ownerRecordName,
+  OwnerStamp,
+  ownerTransition,
+  RecordOwner,
+} from "./_lib/owner_journal.ts";
+import { PreferenceChange, preferenceChange } from "./_lib/owner_taste.ts";
+import { occurrence, ranked, scheduled, Taste } from "./_lib/curator.ts";
+import { Ledger, ledger, Reserve, reserveMedia } from "./_lib/media_reservation.ts";
+import { huntCommand, HuntSettings } from "./_lib/hunt_review.ts";
+import { Choice } from "./_lib/release_choice.ts";
+import {
+  bound,
+  Candidate,
+  commandDigest,
+  commandName,
+  episodeText,
+  Intake,
+  Journal,
+} from "./_lib/terminal_command.ts";
+import { fixtureVolume } from "./_lib/export_check.ts";
+import { libraryReview } from "./_lib/library_review.ts";
 import { CheckCopy, CopyReading, inspectDelivery } from "./_lib/copy_inspection.ts";
-import { authorized, CuratorDraft, drafts, Slot } from "./_lib/owner_intent.ts";
+import { authorized, CuratorDraft, drafts, named, Slot } from "./_lib/owner_intent.ts";
 import {
   DecideMessage,
   maxImmediateAttempts,
@@ -7,7 +30,7 @@ import {
   RetryMessage,
 } from "./_lib/inbox.ts";
 import { Acknowledge, ArrivalReading, verifyArrivals } from "./_lib/arrivals.ts";
-import { ArtworkChoice, ArtworkEdit, artworkRevision } from "./_lib/artwork.ts";
+import { ArtworkEdit, artworkRevision, ArtworkSelection, ArtworkUpdate } from "./_lib/artwork.ts";
 import { collectionRows, copyRequest, CopySelection, Label, Rename } from "./_lib/collection.ts";
 import { checkedAnswer, CuratorCase, Verdict } from "./_lib/identity_resolution.ts";
 import {
@@ -80,7 +103,26 @@ import {
   validateTargets,
 } from "./_lib/requests.ts";
 
+import {
+  authorizePick,
+  confirmPick,
+  curate,
+  CuratorSettings,
+  Meter,
+  meter,
+} from "./_lib/curator_writer.ts";
+import {
+  Edition,
+  Observation,
+  observeOwner,
+  OwnerSearch,
+  Pin,
+  pinOwner,
+} from "./_lib/owner_hunt.ts";
 const Globals = z.object({
+  ownerSearch: OwnerSearch.optional(),
+  curator: CuratorSettings.optional(),
+  huntSettings: HuntSettings.optional(),
   libraryRoot: z.string().startsWith("/").optional(),
   metadata: z.string().default("request-metadata"),
   resolveMethod: z.string().default("resolveTitle"),
@@ -118,7 +160,7 @@ async function all(ctx: Context) {
   );
 }
 const canonicalTitle = (title: string) => title.normalize("NFKC").trim().toLowerCase();
-async function writable<T>(ctx: Context, action: () => Promise<T>): Promise<T> {
+async function writable<T>(ctx: Context, action: (idle: boolean) => Promise<T>): Promise<T> {
   return await withOperatorGate(
     ctx.repoDir,
     false,
@@ -133,14 +175,136 @@ async function writable<T>(ctx: Context, action: () => Promise<T>): Promise<T> {
         if (lease && lease.kind && lease.kind !== "media") {
           throw new Error("Request intake is unavailable during maintenance");
         }
-        return await action();
+        return await action(!lease);
       }),
   );
 }
+async function markArrivals(ctx: Context, args: z.infer<typeof Acknowledge>) {
+  const name = "arrivals-owner";
+  const prior = ArrivalReading.parse(
+    await ctx.readResource(name) ?? { through: null, seen: [] },
+  );
+  await verifyArrivals(ctx, args.receipts);
+  // A high-water mark can swallow a concurrent receipt or an older unread page.
+  // Retain the legacy cursor for old readers. Marks live exactly as long as receipts.
+  const through = prior.through;
+  const seen = [
+    ...new Set([
+      ...prior.seen,
+      ...args.receipts.map((r) => r.subject + "@" + r.verifiedAt),
+    ]),
+  ].slice(-500);
+  for (const r of args.receipts) {
+    const id = r.subject + "@" + r.verifiedAt;
+    const key = "arrival-" + digest([id]);
+    if (!await ctx.readResource(key)) await ctx.writeResource("arrivalMark", key, { id });
+  }
+  return {
+    dataHandles: [await ctx.writeResource("arrivalReading", name, { through, seen })],
+  };
+}
+
+const OwnerIntake = z.object({
+  stamp: OwnerStamp,
+  resume: z.boolean().optional(),
+  message: MessageInput.optional(),
+  title: z.strictObject({ text: z.string().trim().min(1).max(4000), proposal: Proposal })
+    .optional(),
+  region: z.string().regex(/^[A-Z]{2}$/).optional(),
+  arrivals: Acknowledge.optional(),
+});
+
+/** One Swamp invocation, including the reservation and outcome. Never infer a
+ * successful result from a missing reservation or a partial multi-record write. */
+async function ownerIntake(ctx: Context, input: z.infer<typeof OwnerIntake>) {
+  const { stamp: proposed, message, title, arrivals, region } = OwnerIntake.parse(input);
+  const name = ownerRecordName(proposed.key);
+  const prior = await ctx.readResource(name);
+  const saved = prior ? OwnerRecord.parse(prior) : undefined;
+  if (saved) {
+    if (
+      !input.resume || saved.outcome || proposed.digest !== saved.digest ||
+      proposed.actor !== saved.actor ||
+      proposed.key !== saved.key || proposed.op !== saved.op || proposed.uid !== saved.uid ||
+      proposed.installation !== saved.installation || proposed.generation !== saved.generation ||
+      proposed.revision !== saved.revision
+    ) return { dataHandles: [] };
+  }
+  // Only idempotent intake can finish a matching interrupted reservation. The
+  // Swamp behavior lock serializes this read, the effect and its outcome.
+  const stamp = saved ? OwnerStamp.strip().parse(saved) : proposed;
+  if ([title, message, arrivals].filter(Boolean).length !== 1) throw Error("One intake required");
+  let effect;
+  if (
+    stamp.op === "messages.put" && message && !arrivals && message.key === stamp.key &&
+    !message.text.startsWith("/")
+  ) {
+    // Single-title terminal turns are reviewable even without a dispatcher.
+    // Never infer permission from a conversation or from the saved wording.
+    const exact = !message.parent && !message.previous ? named(message.text) : undefined;
+    const slots: Slot[] = exact
+      ? [{ kind: "title", ...exact }]
+      : drafts(message.text, region ?? "US", message.timezone ?? "UTC");
+    effect = async () => {
+      const id = messageId(stamp.actor, stamp.key);
+      const prior = await ctx.readResource(id);
+      if (prior) {
+        const msg = Message.parse(prior);
+        if (msg.actor !== stamp.actor || JSON.stringify(msg.input) !== JSON.stringify(message)) {
+          throw Error("Changed message");
+        }
+      } else await putMessage(ctx, stamp.actor, message, slots);
+      return { id };
+    };
+  } else if (
+    stamp.op === "titles.request" && title && !title.proposal.defer &&
+    !title.proposal.selection.downloadAgain
+  ) {
+    effect = async () => {
+      const key = "titles/" + stamp.key;
+      const id = messageId(stamp.actor, key);
+      const idempotencyKey = messageKey(id);
+      const rid = requestId(idempotencyKey);
+      await acceptResolved(
+        { ...title.proposal, text: title.text, idempotencyKey },
+        ctx,
+        undefined,
+        true,
+      );
+      const old = await ctx.readResource(id);
+      if (old) {
+        const msg = Message.parse(old);
+        if (msg.requestId !== rid || msg.actor !== stamp.actor || msg.input.text !== title.text) {
+          throw Error("Changed request");
+        }
+      } else await acceptedTurn(ctx, stamp.actor, key, rid, title.text);
+      return { id, requestId: rid };
+    };
+  } else if (
+    stamp.op === "arrivals.ack" && arrivals && !message &&
+    arrivals.receipts.length && (arrivals.receipts.length === 1 || arrivals.batch)
+  ) {
+    effect = async () => {
+      await markArrivals(ctx, arrivals);
+      return { marked: arrivals.receipts.length };
+    };
+  } else throw Error("Unsupported intake");
+  const hold = saved ?? ownerTransition(stamp, null, new Date().toISOString())!;
+  if (!saved) await ctx.writeResource("ownerCommand", name, hold);
+  const result = await effect();
+  const entry = ownerTransition(
+    { ...stamp, outcome: { state: "complete", result } },
+    hold,
+    new Date().toISOString(),
+  )!;
+  return { dataHandles: [await ctx.writeResource("ownerCommand", name, entry)] };
+}
+
 async function acceptResolved(
   args: z.infer<typeof Submit>,
   ctx: Context,
   reserve?: () => Promise<void>,
+  reuse = false,
 ) {
   if (!ctx.globalArgs.supported && !args.localId) {
     throw new Error("Configured discovery provider does not support scoped requests");
@@ -169,6 +333,7 @@ async function acceptResolved(
       throw new Error("Idempotency key already belongs to a different request");
     }
     await reserve?.();
+    if (reuse) return { dataHandles: [] };
     return { dataHandles: [await ctx.writeResource("request", `request-${id}`, prior)] };
   }
   const resolution = ResolutionSchema.parse(
@@ -244,10 +409,10 @@ async function acceptResolved(
   await reserve?.();
   return { dataHandles: [await ctx.writeResource("request", `request-${id}`, request)] };
 }
-const Owner = z.enum(["board", "operator"]);
+const Owner = z.enum(["board", "operator", "terminal-owner"]);
 const SetFinale = ResolveFinale.extend({ actor: Owner }).strip();
 const origin = { actor: Owner.default("operator") };
-const SaveInstruction = SaveBrief.extend(origin).strip();
+const SaveInstruction = SaveBrief.extend({ ...origin, useTaste: z.boolean().optional() }).strip();
 const ControlInstruction = BriefCommand.extend(origin).strip();
 const ReviewPick = BriefDecision.extend(origin).strip();
 const CopyCommand = z.object({
@@ -303,7 +468,11 @@ async function queueBrief(
   const prior = await ctx.readResource(name);
   if (prior) return BriefRun.parse(prior);
   const now = Date.now();
+  const tasteRevision = brief.useTaste
+    ? Taste.parse(await ctx.readResource("owner-taste") ?? {}).revision
+    : undefined;
   const run = BriefRun.parse({
+    tasteRevision,
     id,
     brief,
     occurrence,
@@ -317,6 +486,13 @@ async function queueBrief(
   return run;
 }
 async function persistBrief(ctx: Context, args: z.infer<typeof SaveInstruction>) {
+  if (args.actor === "terminal-owner" && args.settings.acquisition !== "suggestions") {
+    throw Error("Automatic acquisition unavailable");
+  }
+  if (
+    args.useTaste &&
+    (args.actor !== "terminal-owner" || args.settings.acquisition !== "suggestions")
+  ) throw Error("Taste requires an owner suggestion");
   const preview = previewBrief(args.settings);
   if (preview.warning) throw Error(preview.warning);
   const name = "brief-" + args.id;
@@ -325,6 +501,7 @@ async function persistBrief(ctx: Context, args: z.infer<typeof SaveInstruction>)
   if (
     prior && prior.revision !== args.revision &&
     !(prior.revision === args.revision + 1 &&
+      !!prior.useTaste === !!args.useTaste &&
       JSON.stringify(prior.settings) === JSON.stringify(args.settings))
   ) {
     throw Error("Brief changed; refresh before editing");
@@ -337,6 +514,7 @@ async function persistBrief(ctx: Context, args: z.infer<typeof SaveInstruction>)
     revision: args.revision + 1,
     changedAt: new Date().toISOString(),
     paused: prior?.paused ?? false,
+    useTaste: args.useTaste,
     settings: args.settings,
   });
   await ctx.writeResource("briefRevision", name + "-r" + brief.revision, brief);
@@ -383,6 +561,9 @@ async function editBrief(
   await checkBriefKey(ctx, args, paused);
   const name = "brief-" + args.id;
   const brief = Brief.parse(await ctx.readResource(name));
+  if (!paused && args.actor === "terminal-owner" && brief.settings.acquisition !== "suggestions") {
+    throw Error("Review the existing authority before resuming");
+  }
   if (
     brief.revision === args.revision + 1 && brief.paused === paused && brief.command === args.key
   ) {
@@ -427,6 +608,7 @@ async function decideBrief(
         throw Error("Existing request provenance differs");
       }
       if (reconcileOnly && request.discovery.run !== run.id) return;
+      if (run.brief.curator && request.discovery.automatic) await confirmPick(ctx, request.id);
       await acceptedTurn(ctx, "operator", key, request.id, request.text);
       return Decision.parse({
         actor: request.discovery.actor ?? (request.discovery.automatic ? "automation" : undefined),
@@ -443,7 +625,13 @@ async function decideBrief(
   }
 
   if (reconcileOnly) return;
-  if (automatic) {
+  if (automatic && run.brief.curator) {
+    if (
+      prior?.decision === "pass" || run.brief.settings.acquisition !== "automatic" ||
+      run.queuedBy !== "schedule" || !pick.eligible || pick.local ||
+      Date.parse(run.deadline) < Date.now()
+    ) return;
+  } else if (automatic) {
     const current = Brief.parse(await ctx.readResource("brief-" + run.brief.id));
     if (
       current.paused || current.revision !== run.brief.revision ||
@@ -530,6 +718,19 @@ async function decideBrief(
       }),
     );
     const text = "Get " + pick.title + " (" + pick.year + ")";
+    const curated = automatic && !!run.brief.curator;
+    if (
+      curated &&
+      (!media.tmdbId ||
+        !await authorizePick(
+          ctx,
+          run,
+          "m-" + media.tmdbId,
+          requestKey,
+          libraryItemId(run.id, "admission/" + pick.id),
+          new Date(),
+        ))
+    ) return;
     await acceptResolved({
       localId: media.localId,
       tmdbId: media.localId ? undefined : media.tmdbId,
@@ -547,6 +748,7 @@ async function decideBrief(
         automatic,
       },
     }, ctx);
+    if (curated) await confirmPick(ctx, requestKey);
     accepted = requestKey;
     subject = "m-" + movieCatalogId(media);
     await acceptedTurn(ctx, "operator", key, accepted, text);
@@ -593,8 +795,11 @@ async function automaticPicks(ctx: Context, run: z.infer<typeof BriefRun>, recon
 }
 const OwnerChoice = DecideMessage.extend({ actor: Owner });
 const RetryChoice = RetryMessage.extend({ actor: Owner });
-async function decideMessage(ctx: Context, command: z.infer<typeof OwnerChoice>) {
-  const { actor, id, slot, key, revision, choice } = OwnerChoice.parse(command);
+const InternalChoice = DecideMessage.extend({
+  actor: z.enum(["operator", "board", "terminal", "terminal-owner"]),
+});
+async function decideMessage(ctx: Context, command: z.infer<typeof InternalChoice>) {
+  const { actor, id, slot, key, revision, choice } = InternalChoice.parse(command);
   const m = await readMessage(ctx, id);
   const part = m.plan?.[slot];
   if (!part || part.revision !== revision) {
@@ -612,6 +817,7 @@ async function decideMessage(ctx: Context, command: z.infer<typeof OwnerChoice>)
     throw Error("Open the matching editor");
   }
   if (choice.kind === "brief") {
+    if (actor === "terminal") throw Error("Episode only");
     const preview = previewBrief(choice.settings);
     if (preview.warning) throw Error(preview.warning);
   }
@@ -624,6 +830,7 @@ async function decideMessage(ctx: Context, command: z.infer<typeof OwnerChoice>)
   };
   const stable = "slot/" + id + "/" + slot;
   if (choice.kind === "brief") {
+    if (actor === "terminal") throw Error("Episode only");
     const brief = libraryItemId("owner-brief", stable);
     const existing = await ctx.readResource("brief-" + brief);
     if (part.command && existing && Brief.parse(existing).revision > 1) {
@@ -722,12 +929,26 @@ export const model = {
       "Exact receipt the owner opened or acknowledged",
     ),
     arrivalReading: resource(ArrivalReading, "Owner acknowledgment of verified delivery records"),
-    artworkChoice: resource(ArtworkChoice, "Owner-selected artwork for an exact catalog subject"),
+    artworkChoice: resource(
+      ArtworkSelection,
+      "Owner-selected artwork for an exact catalog subject",
+    ),
     displayLabel: resource(Label, "Owner display name for a stable catalog subject"),
     identitySuggestion: resource(
       z.object({ actor: Actor, verdict: Verdict }),
       "Adapter verdict bound to saved evidence",
     ),
+    reservation: resource(Ledger, "Serialized acquisition and volume commitments"),
+    releaseChoice: resource(Choice, "Owner release decision for one acquisition"),
+    terminalChoice: resource(z.object({ key: z.uuid() }), "Single-use library review claim"),
+    ownerComparison: resource(
+      Observation,
+      "An owner comparison without acquisition authority",
+      "1d",
+    ),
+    ownerTaste: resource(Taste, "Revision-bound private preferences for suggestion briefs"),
+    ownerCommand: resource(OwnerRecord, "Authenticated owner command and its durable outcome"),
+    terminalCommand: resource(Journal, "Terminal intake, reviewed identity and durable outcome"),
     message: resource(Message, "Durable library message and scoped agent decision"),
     request: resource(RequestSchema, "Accepted user intent and its frozen membership"),
     resolution: resource(
@@ -743,6 +964,115 @@ export const model = {
     result: resource(z.object({ count: z.number() }), "Request intake summary", "30d"),
   },
   methods: {
+    curatorMeter: {
+      description: "Reserve or settle offline model cost evidence without contacting a provider",
+      arguments: Meter,
+      execute: (a: z.infer<typeof Meter>, ctx: Context) => writable(ctx, () => meter(ctx, a)),
+    },
+    reserveMedia: {
+      description: "Reserve staging and publication bytes under media ownership",
+      arguments: Reserve,
+      execute: reserveMedia,
+    },
+    observeOwner: {
+      description: "Compare existing evidence or one protected search without selecting",
+      arguments: Edition,
+      execute: (input: Edition, ctx: Context) =>
+        writable(ctx, (idle) => observeOwner(ctx, input, idle)),
+    },
+    pinOwner: {
+      description: "Recheck a named choice on qualified disposable storage",
+      arguments: Pin,
+      execute: (input: Pin, ctx: Context) => writable(ctx, (idle) => pinOwner(ctx, input, idle)),
+    },
+    changeTaste: {
+      description: "Change a local preference without changing grants or requests",
+      arguments: PreferenceChange.strip(),
+      execute: (input: PreferenceChange, ctx: Context) =>
+        writable(ctx, async () => {
+          const prior = await ctx.readResource("owner-taste");
+          const vote = input.action === "+" || input.action === "-";
+          const films = vote
+            ? (await ctx.readModelData(ctx.globalArgs.movies, "movie")).map((r) => r.attributes)
+            : [];
+          const picks = vote
+            ? (await ctx.readModelData("requests", "briefRun")).map((r) =>
+              BriefRun.parse(r.attributes)
+            )
+              .filter((r) => r.state === "complete").sort((a, b) =>
+                b.createdAt.localeCompare(a.createdAt)
+              ).flatMap((r) => r.picks)
+            : [];
+          const next = preferenceChange(prior, input, films, picks, new Date().toISOString());
+          return { dataHandles: [await ctx.writeResource("ownerTaste", "owner-taste", next)] };
+        }),
+    },
+    acceptOwner: {
+      description:
+        "Record a reviewed title, message or receipt acknowledgement and its durable key",
+      arguments: OwnerIntake,
+      execute: (input: z.infer<typeof OwnerIntake>, ctx: Context) =>
+        writable(ctx, () => ownerIntake(ctx, input)),
+    },
+    recordOwner: {
+      description: "Reserve or finish an installed owner command under the intake lock",
+      arguments: RecordOwner.extend({ withdraw: z.boolean().optional() }).strip(),
+      execute: ({ withdraw, ...input }: RecordOwner & { withdraw?: boolean }, ctx: Context) =>
+        writable(ctx, async () => {
+          const name = ownerRecordName(input.key);
+          const prior = await ctx.readResource(name);
+          // A disconnected sender may still reach this lock. Fence its key
+          // only if nobody has started work. Never undo an existing reservation.
+          if (withdraw && prior) return { dataHandles: [] };
+          const now = new Date().toISOString();
+          let next = ownerTransition(input, prior, now);
+          if (withdraw && next) {
+            next = ownerTransition(
+              {
+                ...input,
+                outcome: {
+                  state: "rejected",
+                  result: { error: "Withdrawn before intake" },
+                },
+              },
+              next,
+              now,
+            );
+          }
+          return { dataHandles: next ? [await ctx.writeResource("ownerCommand", name, next)] : [] };
+        }),
+    },
+    terminalIntake: {
+      description: "Record or reconcile one reviewed offline owner command",
+      arguments: z.object({ command: Intake }),
+      execute: ({ command }: { command: Intake }, ctx: Context) =>
+        command.op === "release.review" || command.op === "release.apply"
+          ? writable(ctx, (idle) => huntCommand(ctx, command, idle))
+          : command.op === "library.review" || command.op === "library.apply"
+          ? terminalLibrary(ctx, command)
+          : command.op === "curator.compose" || command.op === "curator.review" ||
+              command.op === "curator.apply"
+          ? writable(
+            ctx,
+            (idle) =>
+              curate(ctx, command, idle, async (key, resolutionId, text, id) => {
+                const idempotencyKey = messageKey(messageId("terminal", key));
+                if (requestId(idempotencyKey) !== id) throw Error("Different child request");
+                await acceptResolved({
+                  idempotencyKey,
+                  text,
+                  resolutionId,
+                  selection: { scope: "movie" },
+                  tmdbId: 4002,
+                  category: "tv",
+                }, ctx);
+                await acceptedTurn(ctx, "terminal", key, id, text, "m-4002");
+              }, async (brief, key) => {
+                await queueBrief(ctx, brief, "manual-" + key, "operator");
+              }),
+          )
+          : writable(ctx, () => terminalIntake(ctx, Intake.parse(command))),
+    },
     saveBrief: {
       description: "Create or revise one owner brief and queue its first occurrence.",
       arguments: SaveInstruction,
@@ -770,6 +1100,9 @@ export const model = {
         writable(ctx, async () => {
           const brief = Brief.parse(await ctx.readResource("brief-" + args.id));
           await checkBriefKey(ctx, args);
+          if (args.actor === "terminal-owner" && brief.settings.acquisition !== "suggestions") {
+            throw Error("Review the existing authority before running");
+          }
           const occurrence = "manual-" + args.key;
           const existing = await ctx.readResource("brief-run-" + digest([brief.id, occurrence]));
           if (existing) {
@@ -798,6 +1131,17 @@ export const model = {
             const brief = Brief.parse(attributes);
             const date = friday(brief.settings, now);
             if (date && !brief.paused) await queueBrief(ctx, brief, "friday-" + date, "schedule");
+          }
+          if (ctx.globalArgs.curator) {
+            const desk = (await ledger(ctx)).desk;
+            for (const g of desk?.rules ?? []) {
+              if (
+                !desk || g.status === "paused" || g.status === "revoked" ||
+                !await bound(ctx.repoDir, g)
+              ) continue;
+              const slot = occurrence(g, now);
+              if (slot) await queueBrief(ctx, scheduled(g, desk.taste, now), slot, "schedule");
+            }
           }
           const pending = (await ctx.readModelData("requests", "briefRun"))
             .map((r) => BriefRun.parse(r.attributes)).filter((r) =>
@@ -857,13 +1201,67 @@ export const model = {
                 a.createdAt.localeCompare(b.createdAt)
               )
               .flatMap((r) => r.picks);
-            const picks = rank(
+            let picks = rank(
               observations.sightings,
               movies,
               run.brief.settings,
               new Date().toISOString().slice(0, 10),
               previous,
             );
+            if (run.brief.useTaste) {
+              const taste = Taste.parse(await ctx.readResource("owner-taste") ?? {});
+              if (
+                run.brief.settings.acquisition !== "suggestions" ||
+                run.tasteRevision !== taste.revision
+              ) {
+                return {
+                  dataHandles: [
+                    await ctx.writeResource("briefRun", name, {
+                      ...run,
+                      state: "failed",
+                      finishedAt: new Date().toISOString(),
+                      note: "Taste changed. Preview a new edition.",
+                    }),
+                  ],
+                };
+              }
+              picks = ranked(picks, taste).map(({ pick, score }) =>
+                score
+                  ? {
+                    ...pick,
+                    matched: [
+                      ...pick.matched,
+                      "Taste revision " + score.revision + " · " + score.total + " points",
+                      ...score.matched.map((genre) => "Preference · " + genre),
+                      ...score.seeds.map((s) =>
+                        s.target + " · " + s.points + " · " + s.shared.join(", ")
+                      ),
+                    ],
+                  }
+                  : pick
+              );
+            }
+            if (run.brief.curator) {
+              const desk = (await ledger(ctx)).desk,
+                g = desk?.rules.find((g) => g.rule === run.brief.id);
+              if (
+                !ctx.globalArgs.curator || !g || !desk || g.revision !== run.brief.revision ||
+                g.status === "paused" || g.status === "revoked" || !await bound(ctx.repoDir, g) ||
+                g.useTaste && run.brief.curator.tasteRevision !== desk.taste.revision
+              ) {
+                return {
+                  dataHandles: [
+                    await ctx.writeResource("briefRun", name, {
+                      ...run,
+                      state: "failed",
+                      finishedAt: new Date().toISOString(),
+                      note: "Rule or taste changed. Review again.",
+                    }),
+                  ],
+                };
+              }
+              if (g.useTaste) picks = ranked(picks, desk.taste).map((x) => x.pick);
+            }
             const passed = new Set(
               (await ctx.readModelData("requests", "briefDecision")).map((d) =>
                 Decision.parse(d.attributes)
@@ -897,6 +1295,13 @@ export const model = {
             await ctx.writeResource("briefRun", name, run);
           }
           const handles = await automaticPicks(ctx, run, false);
+          if (
+            run.brief.curator && run.brief.settings.acquisition === "automatic" &&
+            !run.automaticDone && !handles.length && run.picks.some((p) => p.eligible && !p.local)
+          ) {
+            run.note =
+              "Suggestions only · check current permission, weekly limits and storage before retrying.";
+          }
           if (!run.automaticDone) {
             await ctx.writeResource("briefRun", name, { ...run, automaticDone: true });
           }
@@ -925,42 +1330,26 @@ export const model = {
       arguments: Acknowledge.strip(),
       execute: (args: z.infer<typeof Acknowledge>, ctx: Context) =>
         writable(ctx, async () => {
-          const name = "arrivals-owner";
-          const prior = ArrivalReading.parse(
-            await ctx.readResource(name) ?? { through: null, seen: [] },
-          );
-          await verifyArrivals(ctx, args.receipts);
-          // A high-water mark can swallow a concurrent receipt or an older unread page.
-          // Retain the legacy cursor for old readers. Marks live exactly as long as receipts.
-          const through = prior.through;
-          const seen = [
-            ...new Set([
-              ...prior.seen,
-              ...args.receipts.map((r) => r.subject + "@" + r.verifiedAt),
-            ]),
-          ].slice(-500);
-          for (const r of args.receipts) {
-            const id = r.subject + "@" + r.verifiedAt;
-            const key = "arrival-" + digest([id]);
-            if (!await ctx.readResource(key)) await ctx.writeResource("arrivalMark", key, { id });
-          }
-          return {
-            dataHandles: [await ctx.writeResource("arrivalReading", name, { through, seen })],
-          };
+          return await markArrivals(ctx, args);
         }),
     },
     changeArtwork: {
       description: "Pin a poster or still to a stable catalog subject.",
-      arguments: ArtworkEdit.strip(),
-      execute: (args: z.infer<typeof ArtworkEdit>, ctx: Context) =>
+      arguments: ArtworkEdit.partial({ source: true, attribution: true }).extend({
+        reset: z.literal(true).optional(),
+      }).strip(),
+      execute: (raw: unknown, ctx: Context) =>
         writable(ctx, async () => {
+          const args = ArtworkUpdate.parse(raw);
           const rows = await collectionRows(ctx, args);
           if (!rows.length) throw Error("Unknown catalog subject");
           const { revision, ...choice } = args;
           const key = "artwork-choice-" + args.subject;
           const prior = await ctx.readResource(key);
           const current = prior ? artworkRevision(prior) : null;
-          if (current === artworkRevision(choice)) return { dataHandles: [] };
+          if (current === artworkRevision(choice) && !("reset" in choice)) {
+            return { dataHandles: [] };
+          }
           if (current !== (revision ?? null)) {
             throw Error("Artwork changed. Review the current title");
           }
@@ -1724,3 +2113,253 @@ export const model = {
     },
   },
 };
+
+// Serialized by the requests behavior and the normal intake guards. The immutable
+// command is written before either the slot or its deterministic child request.
+async function terminalIntake(ctx: Context, c: Intake) {
+  if (
+    ctx.globalArgs.storage || ctx.globalArgs.libraryRoot !== ctx.repoDir + "/payload/library" ||
+    !await bound(ctx.repoDir, c)
+  ) throw Error("Wrong fixture");
+  const name = commandName(c.key), hash = commandDigest(c);
+  const raw = await ctx.readResource(name);
+  const prior = raw ? Journal.parse(raw) : undefined;
+  if (prior && (prior.digest !== hash || commandDigest(prior.command) !== hash)) {
+    throw Error("Command conflict");
+  }
+  const base = prior ??
+    { actor: "terminal" as const, command: c, digest: hash, at: new Date().toISOString() };
+  const save = async (fields: Partial<Journal>) => ({
+    dataHandles: [
+      await ctx.writeResource("terminalCommand", name, Journal.parse({ ...base, ...fields })),
+    ],
+  });
+  if (prior && prior.state !== "reserved") return await save(prior);
+  const reject = (reason: Journal["reason"]) => save({ state: "rejected", reason });
+  const actor = "terminal";
+  if (c.op !== "episode.get" && c.op !== "episode.review") throw Error("Expected episode");
+  const resolutionId = c.op === "episode.review" ? c.key : c.input.resolutionId;
+  const resolution = ResolutionSchema.parse(await ctx.readResource("resolution-" + resolutionId));
+  const intent = named(episodeText)!;
+  if (
+    resolution.resolutionId !== resolutionId || resolution.query !== intent.title ||
+    resolution.mediaKind !== "tv" || resolution.tmdbId || resolution.year || resolution.local ||
+    resolution.imdbId
+  ) return await reject("changed");
+  const candidates = resolution.candidates.map(({ title, year, tmdbId, mediaKind }) => {
+    if (mediaKind !== "tv") throw Error("Wrong kind");
+    return Candidate.parse({ title, year, tmdbId });
+  });
+  if (!candidates.length || new Set(candidates.map((x) => x.tmdbId)).size !== candidates.length) {
+    return await reject("changed");
+  }
+  const evidence = digest([resolution]);
+  const target = messageId(actor, resolutionId);
+  if (c.op === "episode.review") {
+    if (!prior) await save({ state: "reserved" });
+    await putMessage(ctx, actor, { key: c.key, text: episodeText }, [{ kind: "title", ...intent }]);
+    const m = await readMessage(ctx, target);
+    return await save({
+      state: "review",
+      review: {
+        target,
+        evidence,
+        candidates,
+        ifMatch: m.plan![0].revision,
+        expires: new Date(Date.parse(resolution.checkedAt) + 120000).toISOString(),
+      },
+    });
+  }
+  const record = Journal.parse(await ctx.readResource(commandName(resolutionId)));
+  const r = record.review;
+  const m = await readMessage(ctx, target), part = m.plan?.[0];
+  if (
+    !r || record.state !== "review" || record.command.op !== "episode.review" ||
+    record.command.key !== resolutionId ||
+    !await bound(ctx.repoDir, record.command) || record.digest !== commandDigest(record.command) ||
+    c.target !== target || r.target !== target || m.actor !== actor ||
+    m.input.text !== episodeText ||
+    !part || part.revision !== c.ifMatch || r.ifMatch !== c.ifMatch ||
+    digest([target, 0, part.proposal]) !== c.ifMatch ||
+    evidence !== r.evidence || evidence !== c.input.evidence ||
+    !candidates.some((x) => digest([x]) === digest([c.input.candidate]))
+  ) {
+    if (prior) throw Error("Reserved evidence needs reconciliation");
+    return await reject("changed");
+  }
+  if (part.command && part.command !== c.key) return await reject("chosen");
+  if (!part.command && Date.now() >= Date.parse(r.expires)) return await reject("expired");
+  if (!prior) await save({ state: "reserved" });
+  const { selection, candidate } = c.input;
+  await decideMessage(ctx, {
+    actor,
+    key: c.key,
+    id: target,
+    slot: 0,
+    revision: c.ifMatch,
+    choice: {
+      kind: "title",
+      proposal: { selection, resolutionId, tmdbId: candidate.tmdbId, category: "tv", defer: false },
+    },
+  });
+  const result = (await readMessage(ctx, target)).plan![0];
+  if (result.result !== "accepted" || !result.requestId) throw Error("Incomplete decision");
+  return await save({ state: "accepted", requestId: result.requestId });
+}
+
+// The requests behavior serializes keys. Release the intake gate before calling
+// another writer that must acquire the coordinator or its own admission guard.
+async function terminalLibrary(
+  ctx: Context,
+  c: Extract<Intake, { op: "library.review" | "library.apply" }>,
+) {
+  if (
+    ctx.globalArgs.storage || ctx.globalArgs.libraryRoot !== ctx.repoDir + "/payload/library" ||
+    !await bound(ctx.repoDir, c)
+  ) throw Error("Wrong fixture");
+  const name = commandName(c.key), hash = commandDigest(c);
+  const existing = await ctx.readResource(name);
+  if (existing) {
+    const prior = Journal.parse(existing);
+    if (prior.digest !== hash || commandDigest(prior.command) !== hash) {
+      throw Error("Command conflict");
+    }
+    // Never repeat an uncertain operation. Status and operator reconciliation
+    // are still available when new intake has been disabled.
+    return { dataHandles: [] };
+  }
+  const base = { actor: "terminal", command: c, digest: hash, at: new Date().toISOString() };
+  const save = async (fields: Partial<Journal>) => ({
+    dataHandles: [
+      await ctx.writeResource("terminalCommand", name, Journal.parse({ ...base, ...fields })),
+    ],
+  });
+  const reject = (reason: Journal["reason"]) =>
+    writable(ctx, () => save({ state: "rejected", reason }));
+  await writable(ctx, () => Promise.resolve());
+  if (c.op === "library.review") {
+    const { review, reading } = await libraryReview(ctx, c);
+    return writable(ctx, async () => {
+      if (reading) await ctx.writeResource("copyReading", "copy-reading-" + c.target, reading);
+      return save({ state: "review", library: review });
+    });
+  }
+  const prior = Journal.safeParse(await ctx.readResource(commandName(c.review)));
+  if (
+    !prior.success || prior.data.command.op !== "library.review" || prior.data.state !== "review" ||
+    !prior.data.library ||
+    prior.data.digest !== commandDigest(prior.data.command) ||
+    prior.data.command.key !== c.review ||
+    prior.data.command.target !== c.target || prior.data.library.ifMatch !== c.ifMatch ||
+    !await bound(ctx.repoDir, prior.data.command)
+  ) return reject("changed");
+  const expiry = Date.parse(prior.data.library.expires);
+  if (Date.now() >= expiry) return reject("expired");
+  const { review, actions } = await libraryReview(ctx, prior.data.command);
+  const action = actions[c.choice];
+  if (
+    !action || review.ifMatch !== c.ifMatch || !!c.exportConfirmed !== (action.kind === "remove")
+  ) return reject("changed");
+  const gate = await writable(ctx, async () => {
+    if (Date.now() >= expiry) return save({ state: "rejected", reason: "expired" });
+    const claim = "terminal-choice-" + c.review;
+    if (await ctx.readResource(claim)) return save({ state: "rejected", reason: "chosen" });
+    await save({ state: "reserved" });
+    await ctx.writeResource("terminalChoice", claim, { key: c.key });
+  });
+  if (gate) return gate;
+  const target = c.target;
+  switch (action.kind) {
+    case "restore": {
+      return writable(ctx, async () => {
+        const selection = { subject: target },
+          key = "copies/" + c.key,
+          id = requestId(messageKey(messageId("terminal", key)));
+        const rows = await collectionRows(ctx, selection);
+        if (
+          rows.length !== 1 || rows[0].transferredAt !== action.at ||
+          rows[0].sha256 !== action.sha ||
+          rows[0].wrongDeliveryHash || await fixtureVolume(ctx.repoDir) !== action.volume ||
+          await ctx.readResource("request-" + id)
+        ) throw Error("Copy identity changed");
+        if (action.absence) {
+          const { verifiedAt, revision } = action.absence;
+          const check = await inspectDelivery(ctx, ctx.globalArgs.libraryRoot, rows[0], {
+            subject: target,
+            verifiedAt,
+          });
+          if (check.state !== "absent" || check.revision !== revision) {
+            throw Error("File evidence changed");
+          }
+        } else if (!rows[0].archivedAt) throw Error("Archive changed");
+        const request = copyRequest(
+          selection,
+          rows,
+          id,
+          c.key,
+          new Date().toISOString(),
+          action.absence,
+        );
+        await ctx.writeResource("request", "request-" + id, request);
+        await acceptedTurn(ctx, "terminal", key, id, request.text, target);
+        return save({
+          state: "accepted",
+          requestId: id,
+          outcome: "Copy requested · awaiting delivery",
+        });
+      });
+    }
+    case "pause":
+    case "resume":
+      await invoke(ctx, "pipeline", "resolveAttention", {
+        target,
+        action: action.kind,
+        revision: action.hash,
+        session: action.session,
+      });
+      return save({
+        state: "accepted",
+        outcome: action.kind === "pause" ? "Owner pause recorded" : "Admitted · check byte growth",
+      });
+    case "remove":
+      await invoke(ctx, "archives", "submit", {
+        owner: c.key,
+        fixtureVolume: action.volume,
+        approval: { exportConfirmed: true, files: action.files },
+      });
+      return save({
+        state: "accepted",
+        archiveId: c.key,
+        outcome: "Removal queued · check archive status",
+      });
+    case "report":
+      await invoke(ctx, "pipeline", "replaceMovieRelease", {
+        requestId: action.requestId,
+        hash: action.hash,
+        delivery: action.delivery,
+      });
+      return save({
+        state: "accepted",
+        requestId: action.requestId,
+        outcome: "Reported · still on disk · replacement waiting for removal",
+      });
+    case "series":
+      await invoke(ctx, "tracked-tv", "confirmSeries", {
+        review: target,
+        id: action.id,
+        revision: action.revision,
+      });
+      break;
+    case "link":
+    case "exclude":
+      await invoke(ctx, "pipeline", "resolveAttention", {
+        target,
+        action: action.kind,
+        candidate: action.candidate,
+        match: action.match,
+        revision: action.revision,
+      });
+      break;
+  }
+  return save({ state: "accepted", outcome: review.choices[c.choice] + " · decision recorded" });
+}

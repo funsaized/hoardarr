@@ -128,7 +128,7 @@ export const ResolveFinale = z.strictObject({
 });
 export const Finale = ResolveFinale.omit({ id: true }).extend({
   at: z.iso.datetime(),
-  actor: z.enum(["board", "operator"]),
+  actor: z.enum(["board", "terminal-owner", "operator"]),
 });
 export const RequestSchema = ExpansionInput.extend({
   finale: Finale.optional(),
@@ -141,7 +141,7 @@ export const RequestSchema = ExpansionInput.extend({
   nextResolutionAt: z.iso.datetime().nullable(),
   endedAt: z.iso.datetime().optional(),
   discovery: z.object({
-    actor: z.enum(["board", "operator", "automation"]).optional(),
+    actor: z.enum(["board", "terminal-owner", "operator", "automation"]).optional(),
     brief: z.uuid(),
     run: z.string().regex(/^[a-f0-9]{64}$/),
     revision: z.number().int().positive(),

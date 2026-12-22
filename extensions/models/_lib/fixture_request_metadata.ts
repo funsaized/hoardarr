@@ -1,6 +1,7 @@
 /** Offline request metadata uses the same scoped resolver as TMDB. */
 import { type MetadataContext, requestTargets, resolveTitle } from "./request_metadata.ts";
 import { ResolveArgs, TargetsArgs } from "./requests.ts";
+import { alternatives, samples } from "./curator_fixture.ts";
 import { z } from "npm:zod@4.5.1";
 const movie = (id: number) => ({
   id,
@@ -10,6 +11,15 @@ const movie = (id: number) => ({
 });
 function fixtureResponse(path: string): unknown {
   const url = new URL(path, "https://fixture.invalid");
+  const film = [...samples, ...alternatives].find((s) => url.pathname === "/movie/" + s.tmdbId);
+  if (film) {
+    return {
+      id: film.tmdbId,
+      title: film.title,
+      release_date: film.year + "-01-01",
+      overview: "Synthetic fixture",
+    };
+  }
   if (url.pathname === "/search/movie") {
     return {
       results: [movie(1), movie(3)].filter((m) =>

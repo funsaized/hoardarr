@@ -1,6 +1,8 @@
+import { allowed, checkAlternate, selectorPins } from "./release_choice.ts";
+import type { Runtime } from "./runtime.ts";
 import { confirmedMissing, RestoreMissing } from "./copy_inspection.ts";
 import { cooledHashes } from "./metadata_retry.ts";
-import { SwitchCandidate } from "./switch_release.ts";
+import { JournalCandidate } from "./switch_release.ts";
 import { ReleaseEvidence } from "./release_feed.ts";
 import { hasMovieIdentity, movieCatalogId, MovieIdentityFields } from "./catalog_identity.ts";
 /** Hoardarr local movie catalog: ingest, select, transition, reconcile, plan. @module */
@@ -205,6 +207,7 @@ type DataRepository = {
 };
 
 type Context = {
+  readModelData?: Runtime["readModelData"];
   signal: AbortSignal;
   modelType: string;
   modelId: string;
@@ -798,10 +801,43 @@ async function executeSelect(
   const handles: Array<{ name: string }> = [];
   let missing = 0;
   let ineligible = 0;
+  const pins = await selectorPins(context);
   for (const item of args.items) {
     const existing = await loadMovie(context, item.tmdbId);
     if (!existing) {
       missing++;
+      continue;
+    }
+    const target = "m-" + item.tmdbId, pin = pins.get(target);
+    const policy = context.globalArgs?.policy ?? moviePolicy;
+    if (pin) {
+      const candidate = pin.candidate;
+      if (
+        pin.mode !== "choose" || !candidate || !allowed(pin, existing, policy) ||
+        !(isSelectable(existing, policy) || existing.status === "selected" &&
+            [pin.oldHash, candidate.infoHash].includes(existing.infoHash ?? "")) ||
+        !evaluateRelease(existing, candidate, policy).ok ||
+        !item.releases.some((r) =>
+          r.infoHash.toLowerCase() === candidate.infoHash && r.name === candidate.name &&
+          r.sizeBytes === candidate.sizeBytes && r.source === candidate.source &&
+          r.seeders === candidate.seeders
+        )
+      ) continue;
+      // A manual choice is independent of the historical top three.
+      handles.push(
+        await writeMovie(context, {
+          ...existing,
+          status: "selected",
+          infoHash: candidate.infoHash,
+          releaseName: candidate.name,
+          acquisitionLocator: candidate.infoHash,
+          bytes: candidate.sizeBytes,
+          policyVersion: policy.version,
+          downloadProvider: "fixture",
+          noMatchReason: null,
+          error: null,
+        }),
+      );
       continue;
     }
     const active = item.refreshAlternates === true && existing.status === "downloading";
@@ -811,7 +847,10 @@ async function executeSelect(
     }
     const excluded = new Set(existing.rejectedReleases?.map((r) => r.infoHash));
     for (const hash of cooledHashes(existing.stalledReleases)) excluded.add(hash);
-    const releases = item.releases.filter((r) => !excluded.has(r.infoHash.toLowerCase()));
+    const releases = item.releases.filter((r) =>
+      ![...pins.values()].some((p) => p.candidate?.infoHash === r.infoHash.toLowerCase()) &&
+      !excluded.has(r.infoHash.toLowerCase())
+    );
     const result = pickBest(existing, releases, context.globalArgs?.policy ?? moviePolicy);
     const selectedAt = new Date().toISOString();
     const rankedReleases = result.ranked.map((release, index) => ({
@@ -1237,7 +1276,7 @@ export const definition = {
         id: z.number().int().positive(),
         oldHash: z.string(),
         newHash: z.string(),
-        candidate: SwitchCandidate.optional(),
+        candidate: JournalCandidate.optional(),
         attemptId: z.uuid(),
         nextEligibleAt: z.iso.datetime(),
       }),
@@ -1246,7 +1285,7 @@ export const definition = {
           id: number;
           oldHash: string;
           newHash: string;
-          candidate?: z.infer<typeof SwitchCandidate>;
+          candidate?: z.infer<typeof JournalCandidate>;
           attemptId: string;
           nextEligibleAt: string;
         },
@@ -1265,6 +1304,7 @@ export const definition = {
           throw new Error("Different alternate hash in saved intent");
         }
         if (!candidate) throw new Error("Alternate no longer ranked");
+        await checkAlternate(context, "m-" + args.id, args.oldHash, args.attemptId, candidate);
         const stalled = z.record(z.string(), z.string()).parse(row.stalledReleases ?? {});
         return {
           dataHandles: [

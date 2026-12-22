@@ -42,3 +42,32 @@ Deno.test("paused seed startup refuses a well-formed torrent belonging to anothe
     await Deno.writeFile(root + "/data/torrents/" + id + ".torrent", other);
     await rejects(() => readTorlinkState(root));
   }));
+
+Deno.test("a clean Compose shutdown can lack lazy directories without weakening native recovery", () =>
+  temporary(async (root) => {
+    const read = () => readTorlinkState(root, "compose");
+    await Deno.mkdir(root + "/data");
+    for (const name of ["queue", "history", "seeds"]) {
+      await rejects(read);
+      await durableJson(root + "/data/" + name + ".json", []);
+    }
+    await rejects(() => readTorlinkState(root));
+    const saved = await read();
+    assert(!saved.queue.length && Object.keys(saved.config).length === 0);
+    await rejects(() => Deno.lstat(root + "/config"));
+    await rejects(() => Deno.lstat(root + "/data/torrents"));
+    await durableJson(root + "/data/seeds.json", [id]);
+    await rejects(read);
+    await durableJson(root + "/data/seeds.json", []);
+    await Deno.symlink(root + "/dangling", root + "/config");
+    await rejects(read);
+    await Deno.remove(root + "/config");
+    await Deno.mkdir(root + "/config");
+    await rejects(read);
+    await durableJson(root + "/config/config.json", { trackers: [42] });
+    await rejects(read);
+    await durableJson(root + "/config/config.json", { trackers: [], other: true });
+    assert((await read()).config.other === true);
+    await Deno.symlink(root + "/dangling", root + "/data/torrents");
+    await rejects(read);
+  }));

@@ -1,8 +1,12 @@
 /** Dispatch one provider capability through Swamp, retaining fresh per-item evidence. */
 import { z } from "npm:zod@4.5.1";
-import { DescriptorSchema } from "./_lib/contracts.ts";
-import { assertLease, recordExternalIntent, type Runtime } from "./_lib/runtime.ts";
-const Globals = z.object({ definition: z.string(), descriptor: DescriptorSchema });
+import { DescriptorSchema, TransferSchema } from "./_lib/contracts.ts";
+import { assertLease, invoke, recordExternalIntent, type Runtime } from "./_lib/runtime.ts";
+const Globals = z.object({
+  reserve: z.boolean().optional(),
+  definition: z.string(),
+  descriptor: DescriptorSchema,
+});
 const Args = z.object({
   owner: z.uuid(),
   operation: z.string(),
@@ -63,6 +67,30 @@ export const model = {
       ) => {
         await assertLease(ctx.repoDir, args.owner);
         const method = ctx.globalArgs.descriptor.methods[args.operation];
+        if (ctx.globalArgs.reserve && ["add", "deliver"].includes(args.operation)) {
+          let items;
+          if (args.operation === "add") {
+            items = z.array(z.object({ key: z.string(), input: z.string() })).parse(
+              args.inputs.inputs,
+            )
+              .map((x) => ({ target: x.key, hash: x.input.toLowerCase() }));
+          } else {
+            const manifest = TransferSchema.parse(args.inputs);
+            if (
+              manifest.entries.reduce((n, e) => n + BigInt(e.bytes), 0n) !==
+                BigInt(manifest.totalBytes)
+            ) throw Error("Inconsistent publication manifest");
+            items = [{
+              target: manifest.mediaKind === "movie" ? "m-" + manifest.key : manifest.key,
+              total: manifest.totalBytes,
+            }];
+          }
+          await invoke(ctx, "requests", "reserveMedia", {
+            owner: args.owner,
+            operation: args.operation,
+            items,
+          });
+        }
         if (!method) throw new Error(`Unsupported operation: ${args.operation}`);
         if (
           !(args.operation === "prepare" && args.inputs.preview === true) &&

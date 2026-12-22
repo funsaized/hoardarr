@@ -1,3 +1,4 @@
+import { SelectedCandidate } from "./release_choice.ts";
 import { z } from "npm:zod@4.5.1";
 import { canonicalDirectory } from "./storage.ts";
 import { syncDirectory } from "./durable.ts";
@@ -20,12 +21,18 @@ export const SwitchCandidate = z.object({
   magnet: z.string().optional(),
   source: z.string().optional(),
 });
+export const JournalCandidate = z.union([
+  SwitchCandidate,
+  SelectedCandidate.extend({ rank: z.never().optional(), magnet: z.never().optional() }),
+]);
 export const ReleaseSwitch = z.object({
   key: Key,
   attemptId: z.uuid(),
   oldHash: Hash,
   oldName: z.string().min(1),
-  candidate: SwitchCandidate,
+  candidate: JournalCandidate,
+  choiceKey: z.uuid().optional(),
+  total: z.int().positive().optional(),
   session: z.uuid(),
   bytes: z.number().int().nonnegative(),
   owner: z.uuid(),
@@ -75,7 +82,7 @@ export function refreshedCandidate(
 ) {
   if (!needsCandidateRefresh(journal, now, maxAgeHours)) return;
   // An uncertain add can retry only its original hash. Earlier phases have issued no add.
-  const permitted = journal.phase === "adding"
+  const permitted = journal.choiceKey || journal.phase === "adding"
     ? ranked.filter((r) =>
       SwitchCandidate.safeParse(r).data?.infoHash === journal.candidate.infoHash
     )
@@ -143,6 +150,7 @@ export async function advanceSwitch(initial: Switch, ops: SwitchOperations) {
     await ops.save(intent);
   };
   if (["committed", "cancelled"].includes(intent.phase)) return;
+  const uncertain = initial.phase === "adding";
   let live = await ops.read();
   if (intent.phase === "planned") {
     if (live.old !== "active" || live.alternate || !live.eligible) {
@@ -150,6 +158,7 @@ export async function advanceSwitch(initial: Switch, ops: SwitchOperations) {
       return;
     }
     await phase("detaching");
+    live = await ops.read();
   }
   if (intent.phase === "detaching") {
     if (live.old === "changed" || live.alternate) {
@@ -179,7 +188,7 @@ export async function advanceSwitch(initial: Switch, ops: SwitchOperations) {
     live = await ops.read();
     if (live.old !== "absent") return;
     if (!live.alternate) {
-      if (!live.eligible) return;
+      if (uncertain || !live.eligible) return;
       await ops.add();
       live = await ops.read();
     }

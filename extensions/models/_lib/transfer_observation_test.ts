@@ -89,3 +89,66 @@ Deno.test("reading counts combine consecutive comparable evidence only", () => {
   prior = observeTransfer({ ...row, observedAt: 171, hash: "a".repeat(40) }, prior, policy);
   deepStrictEqual(prior.events, [{ at: 171, until: 171, decision: "baseline", count: 1 }]);
 });
+
+Deno.test("native admission requires one session and comparable counters before growth", () => {
+  const base = {
+    hash: "a".repeat(40),
+    observedAt: 200,
+    networkReady: true,
+    active: true,
+    metadataReady: true,
+    bytes: 100,
+    total: 200,
+    session: "s",
+    native: { status: "downloading" as const },
+  };
+  const policy = { maxGapMs: 15, stallMs: 20 };
+  const pending = observeTransfer(
+    {
+      ...base,
+      active: false,
+      networkReady: false,
+      observedAt: 100,
+      native: { status: "paused", recovery: "pending", block: "vpn" },
+    },
+    undefined,
+    policy,
+  );
+  const first = observeTransfer(base, pending, policy);
+  deepStrictEqual(first.recovery?.state, "admitted");
+  const next = { ...base, bytes: 120, observedAt: 204 };
+  const growth = observeTransfer(next, first, policy);
+  deepStrictEqual([
+    growth.recovery?.state,
+    growth.decision,
+    growth.recovery?.elapsed,
+    growth.recovery?.from,
+  ], ["admitted", "progress", 4, 100]);
+  for (
+    const change of [
+      { metadataReady: false },
+      { networkReady: false },
+      { bytes: 201 },
+      { bytes: undefined },
+      { total: 300 },
+      { observedAt: 300 },
+      { bytes: 10 },
+      { session: "changed" },
+    ]
+  ) {
+    const value = observeTransfer({ ...next, ...change }, first, policy);
+    deepStrictEqual([value.recovery?.elapsed, value.idleMs, value.decision === "progress"], [
+      undefined,
+      0,
+      false,
+    ]);
+  }
+  deepStrictEqual(
+    observeTransfer({ ...next, native: undefined }, first, policy).recovery,
+    undefined,
+  );
+  deepStrictEqual(
+    observeTransfer({ ...next, session: "changed" }, first, policy).recovery?.state,
+    "unknown",
+  );
+});

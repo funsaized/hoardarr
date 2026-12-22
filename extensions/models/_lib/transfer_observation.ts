@@ -1,6 +1,20 @@
 import { z } from "npm:zod@4.5.1";
 
+const Native = z.object({
+  status: z.enum(["downloading", "queued", "paused", "unknown"]),
+  recovery: z.enum(["pending", "starting", "isolated"]).optional(),
+  block: z.enum(["vpn", "storage", "admissions", "unknown"]).optional(),
+  ownerPause: z.iso.datetime().optional(),
+});
+export const Recovery = z.object({
+  state: z.enum(["pending", "starting", "isolated", "admitted", "owner", "paused", "unknown"]),
+  block: Native.shape.block,
+  ownerPause: Native.shape.ownerPause,
+  from: z.number().int().nonnegative().optional(),
+  elapsed: z.number().positive().optional(),
+});
 export const TransferSample = z.object({
+  native: Native.optional(),
   hash: z.string().regex(/^[a-f0-9]{40}$/i),
   observedAt: z.number().int().positive(),
   session: z.string().min(1),
@@ -22,6 +36,8 @@ const Decision = z.enum([
 ]);
 export const TransferObservation = z.object({
   sample: TransferSample,
+  recovery: Recovery.optional(),
+  transitions: z.array(Recovery.extend({ at: z.number(), session: z.string() })).max(16).optional(),
   alternateSearch: z.boolean().optional(),
   decision: Decision,
   lastProgressAt: z.number().optional(),
@@ -55,7 +71,10 @@ export function observeTransfer(
     events: prior?.events ?? [],
   };
   const before = prior?.sample;
-  if (!sample.active || !sample.networkReady) observation.decision = "inactive";
+  if (
+    !sample.active || !sample.networkReady || sample.native?.block || sample.native?.recovery ||
+    sample.native && sample.native.status !== "downloading"
+  ) observation.decision = "inactive";
   else if (!sample.metadataReady) {
     const elapsed = before ? sample.observedAt - before.observedAt : 0;
     observation.metadataMs =
@@ -66,10 +85,13 @@ export function observeTransfer(
     observation.decision = observation.metadataMs >= (policy.metadataGraceMs ?? 30 * 60000)
       ? "metadata-timeout"
       : "metadata";
-  } else if (sample.bytes === undefined) observation.decision = "uncertain";
+  } else if (
+    sample.bytes === undefined || sample.total !== undefined && sample.bytes > sample.total
+  ) observation.decision = "uncertain";
   else if (
     prior && before?.session === sample.session && before.active && before.networkReady &&
-    before.metadataReady && before.bytes !== undefined && prior.decision !== "uncertain" &&
+    before.metadataReady && prior.decision !== "inactive" && !!before.native === !!sample.native &&
+    before.total === sample.total && before.bytes !== undefined && prior.decision !== "uncertain" &&
     sample.observedAt - before.observedAt <= policy.maxGapMs
   ) {
     const elapsed = sample.observedAt - before.observedAt;
@@ -85,6 +107,42 @@ export function observeTransfer(
         observation.etaSeconds = (sample.total - sample.bytes) / observation.byteRate;
       }
     }
+  }
+  const n = sample.native;
+  if (n) {
+    const same = before?.session === sample.session;
+    const paused = n.status === "paused";
+    const continuing = same &&
+      ["pending", "starting", "admitted"].includes(prior?.recovery?.state ?? "");
+    const state = n.recovery ??
+      (paused ? n.ownerPause ? "owner" : "paused" : continuing && sample.networkReady && !n.block &&
+          ["queued", "downloading"].includes(n.status)
+        ? "admitted"
+        : "unknown");
+    const recovery: z.infer<typeof Recovery> = {
+      state,
+      block: n.block,
+      ownerPause: paused ? n.ownerPause : undefined,
+    };
+    if (same && ["progress", "idle", "stall"].includes(observation.decision)) {
+      recovery.from = before.bytes;
+      recovery.elapsed = sample.observedAt - before.observedAt;
+    }
+    observation.recovery = recovery;
+    const history = prior?.transitions ?? [], last = history.at(-1);
+    observation.transitions = last && same && last.state === state && last.block === n.block &&
+        last.ownerPause === recovery.ownerPause
+      ? history
+      : [
+        ...history.slice(-15),
+        {
+          state,
+          block: n.block,
+          ownerPause: recovery.ownerPause,
+          session: sample.session,
+          at: sample.observedAt,
+        },
+      ];
   }
   const last = observation.events.at(-1);
   if (

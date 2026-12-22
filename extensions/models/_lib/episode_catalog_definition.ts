@@ -1,8 +1,10 @@
+import { allowed, checkAlternate, selectorPins } from "./release_choice.ts";
+import type { Runtime } from "./runtime.ts";
 import { confirmedMissing, RestoreMissing } from "./copy_inspection.ts";
 import { cooledHashes } from "./metadata_retry.ts";
 import { catalogEpisodeRevision } from "./episode_revision.ts";
 import { IdentityLink } from "./identity_resolution.ts";
-import { SwitchCandidate } from "./switch_release.ts";
+import { JournalCandidate } from "./switch_release.ts";
 /** Hoardarr local episode catalog: ingest, select, transition, reconcile, plan. @module */
 import { z } from "npm:zod@4.5.1";
 import { episodeCatalogId, EpisodeIdentityFields, hasEpisodeIdentity } from "./catalog_identity.ts";
@@ -208,6 +210,7 @@ type DataRepository = {
 };
 
 type Context = {
+  readModelData?: Runtime["readModelData"];
   signal: AbortSignal;
   modelType: string;
   modelId: string;
@@ -823,11 +826,44 @@ async function executeSelect(
   const handles: Array<{ name: string }> = [];
   let missing = 0;
   let ineligible = 0;
+  const pins = await selectorPins(context);
   for (const item of args.items) {
     const loaded = await loadEpisode(context, item.tmdbEpisodeId);
     const existing = loaded && withShowYear(loaded, context);
     if (!existing) {
       missing++;
+      continue;
+    }
+    const target = "e-" + item.tmdbEpisodeId, pin = pins.get(target);
+    const policy = context.globalArgs?.policy ?? episodePolicy;
+    if (pin) {
+      const candidate = pin.candidate;
+      if (
+        pin.mode !== "choose" || !candidate || !allowed(pin, existing, policy) ||
+        !(isSelectable(existing, policy) || existing.status === "selected" &&
+            [pin.oldHash, candidate.infoHash].includes(existing.infoHash ?? "")) ||
+        !evaluateRelease(existing, candidate, policy).ok ||
+        !item.releases.some((r) =>
+          r.infoHash.toLowerCase() === candidate.infoHash && r.name === candidate.name &&
+          r.sizeBytes === candidate.sizeBytes && r.source === candidate.source &&
+          r.seeders === candidate.seeders
+        )
+      ) continue;
+      // A manual choice is independent of the historical top three.
+      handles.push(
+        await writeEpisode(context, {
+          ...existing,
+          status: "selected",
+          infoHash: candidate.infoHash,
+          releaseName: candidate.name,
+          acquisitionLocator: candidate.infoHash,
+          bytes: candidate.sizeBytes,
+          policyVersion: policy.version,
+          downloadProvider: "fixture",
+          noMatchReason: null,
+          error: null,
+        }),
+      );
       continue;
     }
     const active = item.refreshAlternates === true && existing.status === "downloading";
@@ -837,7 +873,10 @@ async function executeSelect(
     }
     const rejected = new Set(existing.rejectedReleases.map((r) => r.infoHash.toLowerCase()));
     for (const hash of cooledHashes(existing.stalledReleases)) rejected.add(hash);
-    const candidates = item.releases.filter((r) => !rejected.has(r.infoHash.toLowerCase()));
+    const candidates = item.releases.filter((r) =>
+      ![...pins.values()].some((p) => p.candidate?.infoHash === r.infoHash.toLowerCase()) &&
+      !rejected.has(r.infoHash.toLowerCase())
+    );
     const result = pickBest(existing, candidates, context.globalArgs?.policy ?? episodePolicy);
     const selectedAt = new Date().toISOString();
     const rankedReleases = result.ranked.map((release, index) => ({
@@ -1292,7 +1331,7 @@ export const definition = {
         id: z.number().int().positive(),
         oldHash: z.string(),
         newHash: z.string(),
-        candidate: SwitchCandidate.optional(),
+        candidate: JournalCandidate.optional(),
         attemptId: z.uuid(),
         nextEligibleAt: z.iso.datetime(),
       }),
@@ -1301,7 +1340,7 @@ export const definition = {
           id: number;
           oldHash: string;
           newHash: string;
-          candidate?: z.infer<typeof SwitchCandidate>;
+          candidate?: z.infer<typeof JournalCandidate>;
           attemptId: string;
           nextEligibleAt: string;
         },
@@ -1320,6 +1359,7 @@ export const definition = {
           throw new Error("Different alternate hash in saved intent");
         }
         if (!candidate) throw new Error("Alternate no longer ranked");
+        await checkAlternate(context, "e-" + args.id, args.oldHash, args.attemptId, candidate);
         if (episodeCoverage(candidate.name, row).kind !== "exact") {
           throw Error("Alternate does not cover exactly this episode");
         }

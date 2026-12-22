@@ -31,6 +31,20 @@ reports:
   - portable_run_summary.ts
   - migration_comparison.ts
 include:
+  - _lib/curator.ts
+  - _lib/curator_account.ts
+  - _lib/curator_fixture.ts
+  - _lib/curator_writer.ts
+  - _lib/export_check.ts
+  - _lib/fixture_hunt.ts
+  - _lib/hunt.ts
+  - _lib/hunt_review.ts
+  - _lib/library_mapping.ts
+  - _lib/library_review.ts
+  - _lib/media_reservation.ts
+  - _lib/release_choice.ts
+  - _lib/reservations.ts
+  - _lib/terminal_command.ts
   - _lib/identity_agent.ts
   - _lib/identity_resolution.ts
   - _lib/episode_revision.ts
@@ -47,6 +61,9 @@ include:
   - _lib/library_inventory.ts
   - _lib/library_generation.ts
   - _lib/inbox.ts
+  - _lib/owner_hunt.ts
+  - _lib/owner_journal.ts
+  - _lib/owner_taste.ts
   - _lib/owner_intent.ts
   - _lib/collection.ts
   - _lib/copy_inspection.ts

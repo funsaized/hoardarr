@@ -179,3 +179,73 @@ Deno.test("expired detached switches can use a fresh ranking and uncertain adds 
   );
   strictEqual(refreshedCandidate(uncertain, [refreshed], new Set([newHash]), later, 48), undefined);
 });
+
+Deno.test("cuts at each durable phase, including a lost add reply, never authorize a second add", async () => {
+  for (
+    const cut of [
+      "planned",
+      "detaching",
+      "detached",
+      "retained",
+      "adding",
+      "reply",
+      "committed",
+      "completion",
+    ]
+  ) {
+    let journal = intent(), old = true, added = false, adds = 0, commits = 0, cutOnce = false;
+    const interrupt = (point: string) => {
+      if (!cutOnce && point === cut) {
+        cutOnce = true;
+        throw Error("crash");
+      }
+    };
+    const ops = {
+      read: async () => ({
+        old: !old
+          ? "absent" as const
+          : cut === "completion" && journal.phase === "detaching"
+          ? "changed" as const
+          : "active" as const,
+        alternate: added,
+        eligible: true,
+      }),
+      save: async (s: Switch) => {
+        journal = s;
+        interrupt(s.phase);
+      },
+      detach: async () => {
+        old = false;
+        return true;
+      },
+      retain: async () => {
+        strictEqual(old, false);
+      },
+      add: async () => {
+        adds++;
+        added = true;
+        interrupt("reply");
+      },
+      commit: async () => {
+        commits++;
+      },
+    };
+    if (cut !== "completion") {
+      await rejects(async () => {
+        interrupt("planned");
+        await advanceSwitch(journal, ops);
+      }, /crash/);
+    }
+    await advanceSwitch(journal, ops);
+    await advanceSwitch(journal, ops);
+    deepStrictEqual(
+      [journal.phase, adds, commits, old],
+      cut === "completion"
+        ? ["cancelled", 0, 0, true]
+        : cut === "adding"
+        ? ["adding", 0, 0, false]
+        : ["committed", 1, 1, false],
+      cut,
+    );
+  }
+});

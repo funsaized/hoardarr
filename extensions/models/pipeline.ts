@@ -1,3 +1,8 @@
+import { allowed, type Choice, choices } from "./_lib/release_choice.ts";
+import { compareHunt, Search } from "./_lib/hunt.ts";
+import { HuntSettings } from "./_lib/hunt_review.ts";
+import { installedChoice } from "./_lib/release_choice.ts";
+import { bound as boundCommand } from "./_lib/terminal_command.ts";
 import { magnetIdentity } from "./_lib/torrent_identity.ts";
 import { detachEmptyMetadata, finishMetadataRetry, MetadataRetry } from "./_lib/metadata_retry.ts";
 import { episodeCoverage } from "./_lib/episode_identity.ts";
@@ -21,6 +26,7 @@ import {
   recordExternalIntent,
   type Runtime,
 } from "./_lib/runtime.ts";
+import { inspectDelivery } from "./_lib/copy_inspection.ts";
 import { ReceiptSchema, TransferSchema } from "./_lib/contracts.ts";
 import { episodeCatalogId, seriesCatalogId } from "./_lib/catalog_identity.ts";
 import { type EpisodeWork, prioritizeEpisodes, type SearchState } from "./_lib/tv_backlog.ts";
@@ -60,6 +66,7 @@ import { needsCandidateRefresh, ReleaseSwitch, SwitchPolicy } from "./_lib/switc
 import { switchReleases } from "./_lib/switch_pipeline.ts";
 import { MOVIE_REPLACEMENT_PENDING, MovieReplacement } from "./_lib/movie_catalog_definition.ts";
 const Globals = z.object({
+  huntSettings: HuntSettings.optional(),
   installationId: z.uuid().optional(),
   switchPolicy: SwitchPolicy.prefault({}),
   stagingRoot: z.string().optional(),
@@ -94,7 +101,10 @@ const Globals = z.object({
 type Context = Runtime & { globalArgs: z.infer<typeof Globals> };
 type Row = Record<string, unknown>;
 const Owned = z.object({ owner: z.uuid() });
-const RequestReplacement = MovieReplacement.extend({ requestId: RequestId });
+const RequestReplacement = MovieReplacement.extend({
+  requestId: RequestId,
+  delivery: z.object({ key: z.string(), at: z.iso.datetime(), sha256: z.string() }).optional(),
+});
 const PlanArgs = Owned.extend({
   requestId: RequestId.or(z.literal("")).optional(),
   phase: z.enum(["all", "observe", "delivery", "acquisition", "submit", "summary"]).default("all"),
@@ -181,7 +191,21 @@ async function recordTransferHealth(ctx: Context, fallback?: Row, only?: string)
   const maxGapMs = ctx.globalArgs.transferSampleMaxGapMinutes * 60_000;
   const age = Date.now() - observedAt;
   const network = snapshot.network as Row | undefined;
-  const samples = new Map((snapshot.torrents as Row[]).map((row) => [row.infoHash, row]));
+  const native = ctx.globalArgs.expectedInterface && ctx.globalArgs.downloadProvider === "torlink";
+  const samples = new Map<string, Row | undefined>();
+  for (const t of snapshot.torrents as Row[]) {
+    const hash = String(t.infoHash).toLowerCase();
+    samples.set(hash, samples.has(hash) ? undefined : t);
+  }
+  const decisions = new Map(
+    native
+      ? (await ctx.readModelData("pipeline", "operatorDecision")).map((d) => [d.name, d.attributes])
+      : [],
+  );
+  const fresh = age >= 0 && age <= Math.min(15000, maxGapMs);
+  const protectedSample = fresh && z.uuid().safeParse(snapshot.telemetrySession).success &&
+    network?.online === true &&
+    !!network.address && network.interface === ctx.globalArgs.expectedInterface;
   const previous = new Map(
     (await ctx.readModelData("pipeline", "transferObservation")).map((r) => [r.name, r.attributes]),
   );
@@ -189,20 +213,42 @@ async function recordTransferHealth(ctx: Context, fallback?: Row, only?: string)
   for (const kind of ["movie", "episode"] as const) {
     for (const row of await rows(ctx, kind)) {
       if (only && only !== (kind === "movie" ? "m-" : "e-") + catalogNumber(row, kind)) continue;
-      const torrent = samples.get(row.infoHash);
+      const hash = String(row.infoHash).toLowerCase();
+      const torrent = samples.get(hash);
+      const itemKey = (kind === "movie" ? "m-" : "e-") + catalogNumber(row, kind);
+      const latest = decisions.get(decisionName(itemKey, 0));
+      const ownerPause =
+        latest?.revision === hash && torrent?.status === "paused" && latest.action === "pause" &&
+          latest.actor === "owner"
+          ? latest.at
+          : undefined;
       const key = `transfer-health-${kind}-${catalogNumber(row, kind)}`;
       const saved = TransferObservation.safeParse(previous.get(key)).data;
       if (!torrent && !saved) continue;
       const sample = TransferSample.safeParse({
-        hash: row.infoHash,
+        hash,
+        native: native
+          ? {
+            status: fresh && ["paused", "queued", "downloading"].includes(String(torrent?.status))
+              ? torrent?.status
+              : "unknown",
+            recovery: fresh ? torrent?.recovery : undefined,
+            block: !fresh
+              ? "unknown"
+              : snapshot.recoveryBlock ?? (!protectedSample ? "vpn" : undefined),
+            ownerPause,
+          }
+          : undefined,
         observedAt,
         session: snapshot.telemetrySession ?? saved?.sample.session,
         active: torrent?.status === "downloading" &&
           typeof snapshot.telemetrySession === "string",
-        networkReady: age >= 0 && age <= maxGapMs && network?.online === true &&
-          !!network.address &&
-          (!ctx.globalArgs.expectedInterface ||
-            network.interface === ctx.globalArgs.expectedInterface),
+        networkReady: native
+          ? protectedSample && !!torrent && !torrent.recovery && !snapshot.recoveryBlock
+          : age >= 0 && age <= maxGapMs && network?.online === true &&
+            !!network.address &&
+            (!ctx.globalArgs.expectedInterface ||
+              network.interface === ctx.globalArgs.expectedInterface),
         metadataReady: torrent?.metadataReady === true,
         bytes: torrent?.downloadedBytes,
         total: torrent?.totalBytes,
@@ -214,7 +260,6 @@ async function recordTransferHealth(ctx: Context, fallback?: Row, only?: string)
         maxGapMs,
       });
       if (observation !== saved) {
-        const itemKey = (kind === "movie" ? "m-" : "e-") + catalogNumber(row, kind);
         const alternateSearch = Boolean(
           ctx.globalArgs.expectedInterface && ctx.globalArgs.stagingRoot && (
             observation.decision === "metadata-timeout" && sample.data.bytes === 0 &&
@@ -1197,6 +1242,52 @@ export const model = {
         await assertLease(ctx.repoDir, args.owner);
         const all: Item[] = [], eligible = new Set<string>();
         const movieRows = await rows(ctx, "movie"), episodeRows = await rows(ctx, "episode");
+        const pins = ctx.globalArgs.huntSettings ? await choices(ctx) : new Map<string, Choice>();
+        const readyPins = new Set<string>();
+        if (pins.size && (args.phase === "acquisition" || args.phase === "submit")) {
+          const evidence = await ctx.readModelData("fixture", "evidence");
+          for (const kind of ["movie", "episode"] as const) {
+            const items = [];
+            for (const row of kind === "movie" ? movieRows : episodeRows) {
+              const id = catalogNumber(row, kind), target = (kind === "movie" ? "m-" : "e-") + id;
+              const pin = pins.get(target);
+              if (!pin || pin.mode !== "choose" || !pin.candidate) continue;
+              const policy = ctx.globalArgs.huntSettings!.policies[kind];
+              const source = Search.safeParse(
+                evidence.find((r) =>
+                  r.name ===
+                    (pin.actor === "terminal-owner"
+                      ? "comparison-" + pin.edition
+                      : "hunt-" + target)
+                )?.attributes,
+              ).data;
+              if (
+                !allowed(pin, row, policy) || !source || source.target !== target ||
+                source.edition !== pin.edition ||
+                !(pin.actor === "terminal-owner"
+                  ? installedChoice(pin, ctx.globalArgs.huntSettings?.installation)
+                  : await boundCommand(ctx.repoDir, pin))
+              ) continue;
+              const fresh = compareHunt(source, row, policy, new Set()).rows.find((x) =>
+                x.infoHash === pin.candidate!.infoHash
+              );
+              if (
+                !fresh || fresh.reasons.length || fresh.name !== pin.candidate.name ||
+                fresh.sizeBytes !== pin.candidate.sizeBytes ||
+                fresh.source !== pin.candidate.source || fresh.seeders !== pin.candidate.seeders
+              ) continue;
+              if (args.phase === "acquisition") {
+                items.push({ [idField(kind)]: id, releases: [pin.candidate] });
+              } else if (
+                row.infoHash === pin.candidate.infoHash && row.releaseName === pin.candidate.name &&
+                row.acquisitionLocator === row.infoHash
+              ) {
+                readyPins.add(target);
+              }
+            }
+            if (items.length) await invoke(ctx, catalog(ctx, kind), "select", { items });
+          }
+        }
         const requestRows = await requests(ctx), requestState = await fairness(ctx);
         if (args.requestId && !requestRows.some((r) => r.id === args.requestId)) {
           throw new Error("Unknown request id");
@@ -1311,7 +1402,7 @@ export const model = {
             ),
           );
           const next = all.filter((r) => {
-            if (r.status !== "downloading") return false;
+            if (pins.has(r.key) || r.status !== "downloading") return false;
             const attempt = state[r.mediaKind === "movie" ? r.key : String(r.id)];
             const pending = journal.find((j) =>
               j.key === r.key && !["committed", "cancelled"].includes(j.phase)
@@ -1427,7 +1518,7 @@ export const model = {
           }
         }
         const episodesById = new Map(episodeRows.map((row) => [episodeCatalogId(row), row]));
-        const queries = searchable.map((r) => {
+        const queries = searchable.filter((r) => !pins.has(r.key)).map((r) => {
           const episode = r.mediaKind === "episode" ? episodesById.get(r.id) : undefined;
           const route = episode &&
             ctx.globalArgs.trackedShows?.find((show) =>
@@ -1480,13 +1571,19 @@ export const model = {
             ? []
             : dueMovies.filter((r) => !searchable.some((s) => s.key === r.key)).map((r) => r.key),
           queries,
-          additions: selected.map((r) => ({
+          additions: selected.filter((r) =>
+            (!pins.has(r.key) || readyPins.has(r.key)) &&
+            exclusive(r.infoHash) && ![...pins.values()].some((p) =>
+              p.target !== r.key && p.candidate?.infoHash === r.infoHash?.toLowerCase()
+            )
+          ).map((r) => ({
             key: r.key,
             input: r.input!,
             seedTime: ctx.globalArgs.seedTime,
           })),
           rejectedIds: episodeRows.filter((r) =>
-            r.status === "failed" && r.error === "identity-mismatch" && exclusive(r.infoHash)
+            r.status === "failed" && r.error === "identity-mismatch" &&
+            !pins.has("e-" + episodeCatalogId(r)) && exclusive(r.infoHash)
           ).map((r) => String(r.infoHash)).slice(0, 100),
           activeIds: [...new Set(active.map((r) => r.infoHash!))].slice(0, 100),
           replacementIds: movieRows.filter((r) =>
@@ -1540,7 +1637,10 @@ export const model = {
     replaceMovieRelease: {
       description: "Exclude the current release for a one-off movie request.",
       arguments: RequestReplacement,
-      execute: async ({ requestId, hash }: z.infer<typeof RequestReplacement>, ctx: Context) => {
+      execute: async (
+        { requestId, hash, delivery }: z.infer<typeof RequestReplacement>,
+        ctx: Context,
+      ) => {
         const owner = crypto.randomUUID();
         await invoke(ctx, "coordinator", "acquire", { owner, operation: "Replace movie release" });
         try {
@@ -1552,6 +1652,25 @@ export const model = {
           const id = movieCatalogId(target);
           const movies = await rows(ctx, "movie");
           const movie = movies.find((row) => movieCatalogId(row) === id);
+          if (delivery) {
+            if (
+              request.discovery || request.copySelection || request.targets?.length !== 1 ||
+              delivery.key !== "m-" + id || movie?.status !== "transferred" || movie.archivedAt ||
+              movie.wrongDeliveryHash ||
+              movie.transferredAt !== delivery.at || movie.sha256 !== delivery.sha256 ||
+              !movie.localCleanedAt ||
+              String(movie.infoHash).toLowerCase() !== hash ||
+              [...movies, ...await rows(ctx, "episode")].some((r) =>
+                r !== movie && !r.archivedAt && String(r.infoHash).toLowerCase() === hash
+              )
+            ) throw Error("Reviewed delivery changed");
+            const check = await inspectDelivery(ctx, ctx.globalArgs.libraryRoot, movie, {
+              subject: delivery.key,
+              verifiedAt: delivery.at,
+            });
+            if (check.state !== "present") throw Error("Check copy before reporting");
+            await assertLease(ctx.repoDir, owner);
+          }
           if (
             movie?.status !== "transferred" && String(movie?.infoHash).toLowerCase() === hash &&
             [...movies, ...await rows(ctx, "episode")].some((row) =>
@@ -1691,6 +1810,7 @@ export const model = {
             { ok: boolean; error?: string; code?: string; retryAt?: number }
           >;
         }[];
+        const pins = ctx.globalArgs.huntSettings ? await choices(ctx) : new Map();
         const pending = ctx.globalArgs.expectedInterface
           ? (await ctx.readModelData("pipeline", "releaseSwitch")).map((r) =>
             ReleaseSwitch.parse(r.attributes)
@@ -1711,7 +1831,7 @@ export const model = {
               !query.ok || !Object.values(query.sources ?? {}).length ||
               Object.values(query.sources ?? {}).some((s) => !s.ok)
             ) continue;
-            if (!/^[me]-[1-9][0-9]*$/.test(query.key)) continue;
+            if (pins.has(query.key) || !/^[me]-[1-9][0-9]*$/.test(query.key)) continue;
             const kind = query.key.startsWith("m-") ? "movie" : "episode",
               id = Number(query.key.slice(2));
             const health = TransferObservation.safeParse(
@@ -2021,7 +2141,28 @@ export const model = {
       arguments: Owned,
       execute: async ({ owner }: z.infer<typeof Owned>, ctx: Context) => {
         const g = ctx.globalArgs;
-        if (g.expectedInterface && g.stagingRoot && g.downloadProvider === "torlink") {
+        if (
+          g.huntSettings && g.downloadProvider === "fixture" &&
+          g.libraryRoot === ctx.repoDir + "/payload/library" &&
+          g.huntSettings.staging === ctx.repoDir + "/payload/downloads"
+        ) {
+          await switchReleases(ctx, owner, {
+            fixture: true,
+            installation: g.huntSettings.installation,
+            libraryRoot: g.libraryRoot,
+            policies: g.huntSettings.policies,
+            policy: g.huntSettings.switching,
+            expectedInterface: "fixture0",
+            stagingRoot: g.huntSettings.staging,
+            minFreeBytes: g.huntSettings.floor,
+            maxGapMs: g.transferSampleMaxGapMinutes * 60000,
+            seedTime: g.seedTime,
+            movies: g.movies,
+            episodes: g.episodes,
+            movieLimit: g.maxMovieAttempts,
+            episodeLimit: g.maxEpisodeAttempts,
+          });
+        } else if (g.expectedInterface && g.stagingRoot && g.downloadProvider === "torlink") {
           await switchReleases(ctx, owner, {
             policy: g.switchPolicy,
             expectedInterface: g.expectedInterface,
@@ -2071,7 +2212,7 @@ export const model = {
           if (retry?.pending) await finishMetadataRetry(ctx, args.owner, ctx.globalArgs, retry);
         }
         const present = new Set(snapshots.map((torrent) => String(torrent.infoHash).toLowerCase()));
-        const pendingSwitches = ctx.globalArgs.stagingRoot
+        const pendingSwitches = ctx.globalArgs.stagingRoot || ctx.globalArgs.huntSettings
           ? (await ctx.readModelData("pipeline", "releaseSwitch")).map((r) =>
             ReleaseSwitch.parse(r.attributes)
           ).filter((s) => !["cancelled", "committed"].includes(s.phase)).map((s) => s.oldHash)
@@ -2295,6 +2436,13 @@ export const model = {
           layoutVersion: 1,
           error: null,
         });
+        if (ctx.globalArgs.huntSettings) {
+          await invoke(ctx, "requests", "reserveMedia", {
+            owner: args.owner,
+            operation: "complete",
+            items: [{ target: args.item.key }],
+          });
+        }
         return result(true, null);
       },
     },

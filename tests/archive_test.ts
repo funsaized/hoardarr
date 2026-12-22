@@ -720,3 +720,145 @@ Deno.test("saved previews bind exact episodes and confirmation retries to one re
     const targets = requests.get("archive-request-" + id)!.targets as Row[];
     deepStrictEqual(targets.map((t) => t.key).sort(), ["e-1", "e-2", "m-99"]);
   }));
+
+for (const durable of [false, true]) {
+  Deno.test(
+    "terminal removal interrupted after one unlink, durable checkpoint " + durable,
+    async () => {
+      const { archiveData, removeFrozen } = await import("../extensions/models/_lib/archive.ts");
+      const { fixtureVolume } = await import("../extensions/models/_lib/export_check.ts");
+      const root = await Deno.makeTempDir({ dir: "/tmp", prefix: "terminal-qa-" });
+      try {
+        const repo = root + "/control";
+        await Deno.mkdir(repo + "/payload", { recursive: true });
+        for (const file of ["installation", "identity"]) {
+          await Deno.writeTextFile(root + "/" + file, crypto.randomUUID());
+        }
+        const f = await fixture(repo + "/payload");
+        f.ctx.repoDir = repo;
+        const { row, path } = await f.add(1);
+        const directory = String(row.remotePath);
+        const stat = await Deno.stat(repo + "/payload/library");
+        await Deno.writeTextFile(root + "/library-volume", stat.dev + ":" + stat.ino);
+        const exportDir = root + "/export/Movies/Movie 1";
+        await Deno.mkdir(exportDir, { recursive: true });
+        await Deno.copyFile(path, directory + "/2.mkv");
+        const entries = [];
+        for (const relativePath of ["1.mkv", "2.mkv"]) {
+          await Deno.copyFile(path, exportDir + "/" + relativePath);
+          entries.push({
+            relativePath,
+            sha256: createHash("sha256").update("Media 1").digest("hex"),
+            bytes: 7,
+          });
+        }
+        const sha256 = createHash("sha256").update(
+          entries.map((e) => e.sha256 + "  " + e.relativePath + "\n").join(""),
+        ).digest("hex");
+        row.sha256 = sha256;
+        Object.assign(f.store.get("media-files")![0].attributes, {
+          entries,
+          aggregateSha256: sha256,
+        });
+        const owner = crypto.randomUUID(), id = crypto.randomUUID();
+        await coordinator.methods.acquire.execute({ owner }, f.ctx);
+        const target = {
+          key: "m-1",
+          title: "Movie",
+          directory,
+          sha256,
+          entries,
+          transferredAt: null,
+          fixtureVolume: await fixtureVolume(repo),
+        };
+        const run = async () =>
+          removeFrozen(await archiveData(f.ctx, true), target, f.ctx, owner, id, () => {});
+        const remove = Deno.remove;
+        Deno.remove = async (p, opts) => {
+          if (durable && p === directory + "/2.mkv") {
+            throw Error("crash after checkpoint");
+          }
+          await remove(p, opts);
+          if (!durable && p === path) throw Error("crash before checkpoint");
+        };
+        try {
+          await rejects(run);
+        } finally {
+          Deno.remove = remove;
+        }
+        await rejects(() => Deno.stat(path));
+        assert((await Deno.stat(directory + "/2.mkv")).isFile);
+        const result = await run();
+        assert(result.outcome === (durable ? "archived" : "needs-review"));
+        if (durable) await rejects(() => Deno.stat(directory + "/2.mkv"));
+        else assert(!row.archivedAt && (await Deno.stat(directory + "/2.mkv")).isFile);
+        assert(await Deno.readTextFile(exportDir + "/1.mkv") === "Media 1");
+        await coordinator.methods.release.execute({ owner }, f.ctx);
+      } finally {
+        await Deno.remove(root, { recursive: true });
+      }
+    },
+  );
+}
+
+Deno.test("a reviewed batch stops on same-size drift after the first checkpoint", () =>
+  temporary(async (root) => {
+    const f = await fixture(root), { queue, ctx, requests } = await archiveQueue(root, f);
+    const rows: Awaited<ReturnType<typeof f.add>>[] = [];
+    for (let i = 1; i <= 19; i++) {
+      const row = await f.add(i);
+      row.row.transferredAt = "2026-12-18T23:00:00.000Z";
+      rows.push(row);
+    }
+    const snapshots = new Map<string, Row>();
+    const intake = {
+      ...ctx,
+      readResource: async (name: string) => snapshots.get(name) ?? await ctx.readResource(name),
+      writeResource: (spec: string, name: string, value: Row) => {
+        if (spec !== "request") snapshots.set(name, structuredClone(value));
+        return ctx.writeResource(spec, name, value);
+      },
+    };
+    const args = queue.methods.submit.arguments.parse({
+      owner: crypto.randomUUID(),
+      ownerReview: true,
+      verify: true,
+      dryRun: true,
+      movieIds: rows.map((_, i) => i + 1),
+    });
+    await queue.methods.submit.execute(args, intake);
+    const id = String(snapshots.get("archive-preview-" + args.owner)?.previewId);
+    const selection = snapshots.get("archive-selection-" + id)!;
+    const volume = selection.ownerVolume;
+    assert(!!volume);
+    selection.ownerVolume = "1:1";
+    const confirm = () => queue.methods.confirm.execute({ id, ownerReview: true }, intake);
+    await rejects(confirm);
+    assert(!requests.size);
+    selection.ownerVolume = volume;
+    await confirm();
+    const original = f.ctx.runModel;
+    f.ctx.runModel = async (options) => {
+      const result = await original(options);
+      if (
+        options.definition === "archives" && options.method === "finish" &&
+        options.arguments?.checkpoint &&
+        rows[0].row.archivedAt && !rows[1].row.archivedAt
+      ) {
+        await Deno.writeTextFile(rows[1].path, "Drift 2");
+      }
+      return result;
+    };
+    await model.methods.runArchive.execute({ id, owner: crypto.randomUUID() }, f.ctx);
+    const request = requests.get("archive-request-" + id)!;
+    assert(request.status === "needs-review");
+    const items = request.items as Row[];
+    assert(items.length === 19 && items[0].outcome === "archived" && items[0].bytes === 7);
+    assert(items.slice(1).every((i) => i.outcome === "needs-review"));
+    assert((await Deno.readTextFile(rows[1].path)) === "Drift 2");
+    for (let i = 2; i < 19; i++) {
+      assert(await Deno.readTextFile(rows[i].path) === "Media " + (i + 1));
+    }
+    await confirm();
+    assert(requests.size === 1 && requests.get("archive-request-" + id) === request);
+  }));

@@ -42,7 +42,11 @@ export const BriefSettings = z.strictObject({
   acquisition: z.enum(["suggestions", "automatic"]).default("suggestions"),
 });
 export const Brief = z.object({
-  actor: z.enum(["board", "operator"]).optional(),
+  // Writer-only provenance. Excluded from SaveBrief and all client settings.
+  useTaste: z.boolean().optional(),
+  curator: z.strictObject({ tasteRevision: z.int().nonnegative(), useTaste: z.boolean() })
+    .optional(),
+  actor: z.enum(["board", "terminal-owner", "operator"]).optional(),
   command: z.uuid().optional(),
   id: z.uuid(),
   owner: z.literal("installation"),
@@ -76,7 +80,8 @@ export const Pick = Sighting.extend({
   matched: z.array(z.string()),
 });
 export const BriefRun = z.object({
-  queuedBy: z.enum(["board", "operator", "schedule"]).optional(),
+  tasteRevision: z.int().nonnegative().optional(),
+  queuedBy: z.enum(["board", "terminal-owner", "operator", "schedule"]).optional(),
   id: z.string().regex(/^[a-f0-9]{64}$/),
   brief: Brief,
   occurrence: z.string().max(80),
@@ -110,7 +115,7 @@ export const BriefDecision = z.strictObject({
   revision: z.number().int().nonnegative().default(0),
 });
 export const Decision = z.object({
-  actor: z.enum(["board", "operator", "automation"]).optional(),
+  actor: z.enum(["board", "terminal-owner", "operator", "automation"]).optional(),
   brief: Brief.shape.id,
   run: BriefRun.shape.id,
   pick: Pick.shape.id,

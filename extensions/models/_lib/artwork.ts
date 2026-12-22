@@ -24,7 +24,23 @@ export const ArtworkEdit = ArtworkChoice.extend({
   ),
   revision: Hex.nullable().optional(),
 });
+export const ArtworkReset = z.strictObject({
+  subject: Subject,
+  reset: z.literal(true),
+  revision: Hex,
+});
+export const ArtworkUpdate = z.union([ArtworkEdit, ArtworkReset]);
+// A reset is retained as evidence. It invalidates an older pin even if the provider is offline.
+export const ArtworkSelection = z.strictObject({
+  subject: Subject,
+  source: ArtworkUrl.optional(),
+  attribution: ArtworkChoice.shape.attribution.optional(),
+  reset: z.literal(true).optional(),
+}).refine((value) =>
+  value.reset ? !value.source && !value.attribution : !!value.source && !!value.attribution
+);
 export function artworkRevision(raw: unknown) {
+  if (ArtworkSelection.parse(raw).reset) return null;
   const choice = ArtworkChoice.parse(raw);
   return digest([choice.subject, choice.source, choice.attribution]);
 }

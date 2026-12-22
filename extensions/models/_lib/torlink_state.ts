@@ -37,11 +37,28 @@ export const TorlinkSnapshotSchema = z.object({
 }).strict();
 export type TorlinkSnapshot = z.infer<typeof TorlinkSnapshotSchema>;
 
-export async function readTorlinkState(root: string): Promise<TorlinkSnapshot> {
+export async function readTorlinkState(
+  root: string,
+  layout: "initialized" | "compose" = "initialized",
+): Promise<TorlinkSnapshot> {
   await canonicalDirectory(root);
-  for (const name of ["data", "data/torrents", "config"]) {
-    await canonicalDirectory(join(root, name));
+  await canonicalDirectory(join(root, "data"));
+  // An unconfigured Compose daemon creates only the three data files on
+  // shutdown. Torlink writes config and torrent metadata lazily. Never
+  // materialize defaults in the frozen source or follow a dangling symlink.
+  async function directory(name: string) {
+    const path = join(root, name);
+    try {
+      await Deno.lstat(path);
+    } catch (error) {
+      if (layout === "compose" && error instanceof Deno.errors.NotFound) return false;
+      throw error;
+    }
+    await canonicalDirectory(path);
+    return true;
   }
+  const metadata = await directory("data/torrents");
+  const configured = await directory("config");
   const read = async (p: string) => {
     const path = join(root, p), info = await Deno.lstat(path);
     if (!info.isFile || info.isSymlink) throw new Error(`Invalid Torlink state file: ${p}`);
@@ -51,8 +68,18 @@ export async function readTorlinkState(root: string): Promise<TorlinkSnapshot> {
     queue: await read("data/queue.json"),
     history: await read("data/history.json"),
     seeds: await read("data/seeds.json"),
-    config: await read("config/config.json"),
+    config: configured ? await read("config/config.json") : {},
   });
+  // Hoardarr initializes these directories on native installations. An
+  // existing non-empty catalog also needs its full metadata directory.
+  if (!metadata && (value.queue.length || value.history.length || value.seeds.length)) {
+    throw new Error("Missing Torlink metadata directory for saved transfers");
+  }
+  if (
+    (value.config.downloadDir !== undefined && typeof value.config.downloadDir !== "string") ||
+    (value.config.trackers !== undefined &&
+      !z.array(z.string()).safeParse(value.config.trackers).success)
+  ) throw new Error("Invalid Torlink configuration");
   for (const rows of [value.queue, value.history]) {
     if (new Set(rows.map((r) => r.id.toLowerCase())).size !== rows.length) {
       throw new Error("Duplicate downloader identities");
@@ -65,7 +92,9 @@ export async function readTorlinkState(root: string): Promise<TorlinkSnapshot> {
     }
   }
   const seedIds = value.seeds.map((s) => typeof s === "string" ? s : s.id);
-  if (new Set(seedIds).size !== seedIds.length) throw new Error("Duplicate seed identities");
+  if (new Set(seedIds.map((id) => id.toLowerCase())).size !== seedIds.length) {
+    throw new Error("Duplicate seed identities");
+  }
   for (const id of seedIds) {
     if (!value.history.some((h) => h.id === id)) throw new Error("Seed has no preserved history");
   }

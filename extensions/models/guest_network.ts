@@ -68,7 +68,7 @@ type Context = {
     value: Record<string, unknown>,
   ): Promise<{ name: string }>;
 };
-async function readGuest(context: Context) {
+export async function readGuest(context: Pick<Context, "signal">) {
   assertDirectEnvironment(Deno.env.toObject());
   const socket = await Deno.connect({ transport: "unix", path: "/run/hoardarr/vpn-status.sock" });
   const reader = socket.readable.getReader();

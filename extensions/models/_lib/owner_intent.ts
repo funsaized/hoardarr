@@ -60,7 +60,7 @@ export const Plan = z.array(z.strictObject({
   requestId: z.string().optional(),
   brief: z.uuid().optional(),
   decidedAt: z.iso.datetime().optional(),
-  actor: z.enum(["operator", "board"]).optional(),
+  actor: z.enum(["operator", "board", "terminal", "terminal-owner"]).optional(),
 })).min(1).max(8);
 
 export function named(text: string) {
@@ -69,7 +69,8 @@ export function named(text: string) {
       .exec(text.trim());
   if (
     !m || m[2].length > 500 || m[4] && Number(m[5]) === 0 || m[7] && Number(m[7]) === 0 ||
-    /[?;\n]|\b(?:instead|unless|except|don't|never|not|and then)\b/i.test(m[2])
+    /[?;\n]|\b(?:these|those|them|this one|that one|every|weekly|fridays?|and bring|instead|unless|except|don't|never|not|and then)\b/i
+      .test(m[2])
   ) return;
   const season = Number(m[4] ?? m[6]), episode = Number(m[5] ?? m[7]);
   const follow = m[1].toLowerCase() === "follow";

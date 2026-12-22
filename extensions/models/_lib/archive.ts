@@ -1,3 +1,4 @@
+import { checkExport, fixtureVolume } from "./export_check.ts";
 import { CopySelection } from "./collection.ts";
 import { episodeCatalogId, seriesCatalogId } from "./catalog_identity.ts";
 import { movieCatalogId } from "./catalog_identity.ts";
@@ -41,6 +42,7 @@ export const SubmitArgs = Selector.extend({
   catalogSelection: CopySelection.optional(),
   verify: z.boolean().optional(),
   approval: Approval.optional(),
+  fixtureVolume: z.string().optional(),
   episodeRange: z.object({
     series: z.number().int().positive(),
     season: z.number().int().nonnegative(),
@@ -73,6 +75,7 @@ export const ArchiveRecord = z.object({
   entries: z.array(ManifestEntry).min(1),
   requestId: z.uuid().optional(),
   startedAt: z.iso.datetime(),
+  removed: z.array(z.string()).optional(),
   archivedAt: z.iso.datetime().nullable(),
 });
 export type ArchiveContext = Runtime & {
@@ -93,6 +96,8 @@ export const FrozenDelivery = ArchiveRecord.pick({
   entries: true,
 }).extend({
   title: z.string(),
+  fixtureVolume: z.string().optional(),
+  ownerVolume: z.string().regex(/^[0-9]+:[0-9]+$/).optional(),
   transferredAt: z.string().nullable(),
 });
 export type Delivery = z.infer<typeof FrozenDelivery>;
@@ -104,6 +109,8 @@ export const ArchiveItem = z.object({
   directory: z.string().optional(),
   files: z.array(z.string()).optional(),
   bytes: z.number().optional(),
+  removed: z.array(z.string()).optional(),
+  partialBytes: z.number().int().nonnegative().optional(),
   archivedAt: z.iso.datetime().optional(),
   timingMs: z.object({ mountChecks: z.number(), hashing: z.number(), directorySync: z.number() })
     .optional(),
@@ -114,7 +121,10 @@ export function archiveTotals(items: Item[]) {
   return {
     fileCount: targeted.reduce((n, i) => n + (i.files?.length ?? 0), 0),
     bytes: targeted.reduce((n, i) => n + (i.bytes ?? 0), 0),
-    bytesRemoved: items.reduce((n, i) => n + (i.outcome === "archived" ? i.bytes ?? 0 : 0), 0),
+    bytesRemoved: items.reduce(
+      (n, i) => n + (i.outcome === "archived" ? i.bytes ?? 0 : i.partialBytes ?? 0),
+      0,
+    ),
   };
 }
 export async function archiveData(ctx: ArchiveContext, apply: boolean) {
@@ -205,6 +215,16 @@ function label({ row, kind, key }: Selected) {
   return `${row.showName ?? key} S${number(row.seasonNumber)}E${number(row.episodeNumber)}`;
 }
 class ChangedDelivery extends Error {}
+/** A fresh owner approval never follows a different library after a remount.
+ * Native storage enrollment and per-file lease checks are still required. */
+export async function ownerVolume(root: string) {
+  const path = await checkedPath(root, root);
+  const info = await Deno.lstat(path);
+  if (!info.isDirectory || !info.ino || !Number.isSafeInteger(info.dev)) {
+    throw new ChangedDelivery("Library identity unavailable");
+  }
+  return info.dev + ":" + info.ino;
+}
 function reviewable(error: unknown): error is Error {
   return error instanceof ChangedDelivery || error instanceof Deno.errors.NotFound ||
     error instanceof Error &&
@@ -450,6 +470,13 @@ async function removeItem(
     return { ...details(delivery, expected ? "archived" : "already-archived"), archivedAt };
   }
   const timingMs = { mountChecks: 0, hashing: 0, directorySync: 0 };
+  const reviewed = !!(expected?.ownerVolume || expected?.fixtureVolume);
+  async function assertVolume() {
+    if (expected?.ownerVolume && await ownerVolume(root) !== expected.ownerVolume) {
+      throw new ChangedDelivery("Library volume changed");
+    }
+  }
+  await assertVolume();
   async function timed<T>(metric: keyof typeof timingMs, work: () => Promise<T>) {
     const start = performance.now();
     try {
@@ -466,8 +493,31 @@ async function removeItem(
     false,
     ctx,
     (path, signal) => timed("hashing", () => hash(path, signal)),
-    checkOnly,
+    checkOnly || reviewed,
   );
+  async function check(path: string) {
+    await assertVolume();
+    if (!expected?.fixtureVolume) return;
+    if (await fixtureVolume(ctx.repoDir) !== expected.fixtureVolume) {
+      throw new ChangedDelivery("Library volume changed");
+    }
+    const entry = record.entries.find((e) => join(record.directory, e.relativePath) === path)!;
+    try {
+      await checkExport(ctx.repoDir, path, entry.bytes, entry.sha256, ctx.signal);
+    } catch {
+      throw new ChangedDelivery("Export changed · inspect remaining files");
+    }
+  }
+  if (reviewed) {
+    const present = new Set(paths.map((p) => p.path));
+    for (const entry of record.entries) {
+      const path = join(record.directory, entry.relativePath);
+      if (present.has(path) === !!record.removed?.includes(entry.relativePath)) {
+        throw new ChangedDelivery("Uncertain unlink · inspect before continuing");
+      }
+      await check(path);
+    }
+  }
   if (checkOnly) return details(delivery, "would-archive");
   const { directory } = record;
   if (!prior) {
@@ -481,12 +531,32 @@ async function removeItem(
     await assertLease(ctx.repoDir, owner, (ms) => {
       timingMs.mountChecks += ms;
     });
+    await check(path);
     await checkedPath(root, path);
     if (!sameIdentity(identity, await fileIdentity(path))) {
-      throw new Error(`Library file changed during archive: ${path}`);
+      throw new ChangedDelivery(`Library file changed during archive: ${path}`);
+    }
+    if (reviewed) {
+      const entry = record.entries.find((e) => join(record.directory, e.relativePath) === path)!;
+      if (
+        await fileHash(path, ctx.signal) !== entry.sha256 ||
+        !sameIdentity(identity, await fileIdentity(path))
+      ) throw new ChangedDelivery("File changed before removal");
+      await assertLease(ctx.repoDir, owner);
+      await assertVolume();
+      if (
+        !sameIdentity(identity, await fileIdentity(path)) || (await Deno.lstat(path)).nlink !== 1
+      ) {
+        throw new ChangedDelivery("Changed or linked file before removal");
+      }
     }
     await Deno.remove(path);
     await timed("directorySync", () => syncDirectory(dirname(path)));
+    if (reviewed) {
+      const entry = record.entries.find((e) => join(record.directory, e.relativePath) === path)!;
+      record.removed = [...(record.removed ?? []), entry.relativePath];
+      await ctx.writeResource("archiveIntent", "archive-intent-" + key, record);
+    }
   }
   // An interrupted unlink may have completed before its parent directory was synced.
   if (prior && paths.length < record.entries.length) {
@@ -583,9 +653,20 @@ export async function removeFrozen(
       checkOnly,
     );
   } catch (error) {
-    if (
-      !started && reviewable(error)
-    ) return review(error.message);
+    if (delivery.ownerVolume && error instanceof ChangedDelivery) {
+      // Only count durable checkpoints. An interrupted unlink with no checkpoint
+      // remains uncertain until inspected and never authorizes the next file.
+      const intent = (await ctx.readModelData("pipeline", "archiveIntent")).find((r) =>
+        r.name === "archive-intent-" + delivery.key && r.attributes.requestId === requestId
+      );
+      const removed = intent ? ArchiveRecord.parse(intent.attributes).removed ?? [] : [];
+      const partialBytes = delivery.entries.reduce(
+        (n, e) => n + (removed.includes(e.relativePath) ? e.bytes : 0),
+        0,
+      );
+      return { ...review(error.message), removed, partialBytes };
+    }
+    if (!started && reviewable(error)) return review(error.message);
     throw error;
   }
 }

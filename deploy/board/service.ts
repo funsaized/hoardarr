@@ -355,7 +355,10 @@ export function joinCatalog(raw: ReturnType<typeof JSON.parse>[]) {
         tvmazeBackoff = d;
         break;
       case "artworkChoice":
-        pins[d.subject] = artworkRevision(d);
+        {
+          const revision = artworkRevision(d);
+          if (revision) pins[d.subject] = revision;
+        }
         break;
       case "closed":
         closed.push({ ...d, state: "resolved" });

@@ -71,6 +71,7 @@ export async function processArchives(
         }
       }
       const outcomes = [];
+      let stopped = false;
       for (const target of request.targets) {
         await assertLease(ctx.repoDir, args.owner);
         const previous = request.items.find((i) => i.key === target.key);
@@ -78,6 +79,17 @@ export async function processArchives(
           previous && ["archived", "needs-review", "already-archived"].includes(previous.outcome)
         ) {
           outcomes.push(previous);
+          if (previous.outcome === "needs-review" && request.approved) stopped = true;
+          continue;
+        }
+        if (stopped) {
+          outcomes.push({
+            key: target.key,
+            title: target.title,
+            outcome: "needs-review" as const,
+            files: target.entries.map((e) => e.relativePath),
+            reason: "Not removed. An earlier delivery changed",
+          });
           continue;
         }
         const result = await removeFrozen(data, target, ctx, args.owner, request.id, () => {
@@ -90,6 +102,7 @@ export async function processArchives(
           checkpoint: true,
         });
         outcomes.push(result);
+        if (request.approved && result.outcome !== "archived") stopped = true;
         removalStarted = false;
       }
       for (const outcome of outcomes) await resumeReportedMovie(ctx, data, outcome);

@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
 import { z } from "npm:zod@4.5.1";
 const positiveId = z.number().int().positive();
+// Local feed identities start at 2 ** 52. They have sixteen decimal digits,
+// and must survive a numeric round trip without aliasing a different item.
+const precise = (value: string) => Number.isSafeInteger(Number(value.slice(2)));
+export const MovieSubject = z.string().regex(/^m-[1-9]\d{0,15}$/).refine(precise);
+export const TransferSubject = z.string().regex(/^[me]-[1-9]\d{0,15}$/).refine(precise);
+export const CatalogSubject = z.string().regex(/^[mes]-[1-9]\d{0,15}$/).refine(precise);
 const Kind = z.enum(["movie", "series", "episode"]);
 const Alias = z.object({
   provider: z.enum(["tmdb", "tvmaze", "imdb", "tvdb"]),

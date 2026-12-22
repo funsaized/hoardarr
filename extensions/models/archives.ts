@@ -4,6 +4,7 @@ import {
   Approval,
   ArchiveItem,
   archiveTotals,
+  ownerVolume,
   previewArchive,
   SubmitArgs,
   VerifiedFile,
@@ -105,6 +106,7 @@ export const model = {
     verifiedSelection: {
       schema: z.object({
         ownerReview: z.literal(true).optional(),
+        ownerVolume: z.string().optional(),
         files: z.array(VerifiedFile).min(1),
         expiresAt: z.iso.datetime(),
       }),
@@ -133,11 +135,13 @@ export const model = {
       arguments: SubmitArgs,
       execute: async (args: z.infer<typeof SubmitArgs>, ctx: Context) => {
         const id = args.owner;
-        const selection = args.approval ? JSON.stringify(args.approval) : JSON.stringify([
-          args.all ?? null,
-          [...new Set(args.movieIds)].sort((a, b) => a - b),
-          [...new Set(args.showIds)].sort((a, b) => a - b),
-        ]);
+        const selection = args.approval
+          ? JSON.stringify({ ...args.approval, fixtureVolume: args.fixtureVolume })
+          : JSON.stringify([
+            args.all ?? null,
+            [...new Set(args.movieIds)].sort((a, b) => a - b),
+            [...new Set(args.showIds)].sort((a, b) => a - b),
+          ]);
         if (!args.dryRun) {
           const previous = await ctx.readResource("archive-request-" + id);
           if (previous) {
@@ -150,7 +154,11 @@ export const model = {
             return { dataHandles: [] };
           }
         }
+        const volume = args.ownerReview ? await ownerVolume(ctx.globalArgs.libraryRoot) : undefined;
         const { items, targets, files } = await previewArchive(ctx, args);
+        if (volume && await ownerVolume(ctx.globalArgs.libraryRoot) !== volume) {
+          throw Error("Library volume changed during preview");
+        }
         if (args.dryRun) {
           // The confirmation ID belongs to this snapshot even when a caller reuses --id.
           const previewId = args.verify && files.length && items.every((i) =>
@@ -161,7 +169,7 @@ export const model = {
           const handles = previewId
             ? [
               await ctx.writeResource("verifiedSelection", "archive-selection-" + previewId, {
-                ...(args.ownerReview ? { ownerReview: true } : {}),
+                ...(args.ownerReview ? { ownerReview: true, ownerVolume: volume } : {}),
                 files,
                 expiresAt: new Date(Date.now() + 86400000).toISOString(),
               }),
@@ -187,7 +195,9 @@ export const model = {
             acceptedAt: new Date().toISOString(),
             selection,
             items,
-            targets,
+            targets: args.fixtureVolume && args.approval
+              ? targets.map((t) => ({ ...t, fixtureVolume: args.fixtureVolume }))
+              : targets,
             status: targets.length
               ? "queued"
               : items.some((i) => i.outcome === "needs-review")
@@ -217,6 +227,11 @@ export const model = {
         if (ownerReview && !saved.ownerReview) {
           throw Error("Preview authority changed. Review the selection in the library");
         }
+        if (
+          saved.ownerReview && saved.ownerVolume !== await ownerVolume(ctx.globalArgs.libraryRoot)
+        ) {
+          throw Error("Library volume changed or unconfirmed. Preview the files again");
+        }
         const approval = Approval.parse({ exportConfirmed: true, files: saved.files });
         const { items, targets } = await previewArchive(
           ctx,
@@ -232,7 +247,12 @@ export const model = {
               acceptedAt: new Date().toISOString(),
               status: "queued",
               items,
-              targets,
+              targets: saved.ownerReview
+                ? targets.map((t) => ({
+                  ...t,
+                  ownerVolume: z.string().parse(saved.ownerVolume),
+                }))
+                : targets,
             }),
           true,
         );

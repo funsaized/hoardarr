@@ -1,3 +1,4 @@
+import { alternatives } from "./_lib/curator_fixture.ts";
 import { z } from "npm:zod@4.5.1";
 import {
   BriefObservation,
@@ -217,7 +218,12 @@ export const model = {
         );
         if (run.state !== "queued") return { dataHandles: [] };
         const settings = run.brief.settings, now = new Date().toISOString();
-        const sightings = ctx.globalArgs.fixture ? fixture(settings.region, now) : [];
+        if (run.brief.curator && !ctx.globalArgs.fixture) throw Error("Offline curator only");
+        const sightings = run.brief.curator
+          ? alternatives.slice()
+          : ctx.globalArgs.fixture
+          ? fixture(settings.region, now)
+          : [];
         let note: string | undefined;
         const local = new Set(
           (await ctx.readModelData("movie-catalog", "movie"))

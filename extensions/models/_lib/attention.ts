@@ -1,3 +1,4 @@
+import { digest } from "./briefs.ts";
 import { z } from "npm:zod@4.5.1";
 import { catalogEpisodeRevision, comparisonRevision, episodeRevision } from "./episode_revision.ts";
 export { episodeRevision };
@@ -13,9 +14,11 @@ import { invoke, type Runtime } from "./runtime.ts";
 import { canResumeTransfer, releaseHold, supersedesSearch } from "./policy.ts";
 
 export const Resolution = z.object({
-  action: z.enum(["exclude", "link", "retry", "resume", "reseed", "recheck"]),
+  action: z.enum(["exclude", "link", "retry", "pause", "resume", "reseed", "recheck"]),
   target: z.string().regex(/^(?:review-tracked-[a-f0-9]{32}-episodes|[me]-[1-9]\d{0,15})$/),
   revision: z.string().min(1).max(80),
+  session: z.uuid().optional(),
+  control: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   candidate: z.number().int().positive().optional(),
   match: z.number().int().positive().optional(),
 });
@@ -34,6 +37,9 @@ type Context = Runtime & {
 };
 export const OperatorDecision = z.object({
   action: Resolution.shape.action,
+  actor: z.literal("owner").optional(),
+  session: z.uuid().optional(),
+  control: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   target: z.string(),
   revision: z.string(),
   candidate: z.number().optional(),
@@ -112,7 +118,7 @@ export async function resolveAttention(
     throw Error("Resolution arguments do not match the requested action");
   }
   const owner = crypto.randomUUID();
-  await invoke(ctx, "coordinator", "acquire", { owner, operation: "Resolve dashboard attention" });
+  await invoke(ctx, "coordinator", "acquire", { owner, operation: "Resolve owner attention" });
   let external = false;
   try {
     const name = decisionName(target, candidate ?? 0);
@@ -241,25 +247,36 @@ export async function resolveAttention(
         const seed = action === "reseed";
         if (!canResumeTransfer(rec.status, seed)) throw Error("Transfer phase changed");
         const before = await sampleTransfer(ctx, revision, seed);
-        if (before.status !== "paused") throw Error("Transfer state changed");
+        if (
+          (command.control && command.control !== digest(["transfer-session", before.session])) ||
+          (command.session && command.session !== before.session) ||
+          (action === "pause"
+            ? (!command.session && !command.control) || before.status !== "downloading"
+            : before.status !== "paused")
+        ) throw Error("Transfer state changed");
         external = true;
         await invoke(ctx, "download-provider", "invoke", {
           owner,
           operation: "control",
-          inputs: { ids: [revision], action: action === "reseed" ? "start-seed" : "resume" },
+          inputs: { ids: [revision], action: action === "reseed" ? "start-seed" : action },
         });
-        external = false;
+        // Session-bound terminal actions retain the lease on an uncertain response.
+        external = !!command.session || !!command.control;
         const after = await sampleTransfer(ctx, revision, seed);
         if (
           after.at < before.at || after.session !== before.session ||
-          !["seeding", "queued", "downloading", "completed"].includes(String(after.status))
-        ) throw Error("Downloader did not resume");
+          (action === "pause"
+            ? after.status !== "paused"
+            : !["seeding", "queued", "downloading", "completed"].includes(String(after.status)))
+        ) throw Error("Downloader did not confirm control");
+        external = false;
       }
     }
     return {
       dataHandles: [
         await ctx.writeResource("operatorDecision", name, {
           ...command,
+          ...(action === "pause" ? { actor: "owner" } : {}),
           at: new Date().toISOString(),
         }),
       ],

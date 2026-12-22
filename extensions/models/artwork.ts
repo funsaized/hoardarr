@@ -5,6 +5,7 @@ import {
   ArtworkAsset,
   ArtworkChoice,
   ArtworkRecord,
+  ArtworkSelection,
   ArtworkUrl,
   jpegDimensions,
 } from "./_lib/artwork.ts";
@@ -139,9 +140,10 @@ export const model = {
             subjects.set(key, { key, id: e.tvmazeEpisodeId, type: "episode" });
           }
         }
-        const byChoice = new Map(choices.map(({ attributes }) => {
+        const byChoice = new Map(choices.flatMap(({ attributes }) => {
+          if (ArtworkSelection.parse(attributes).reset) return [];
           const choice = ArtworkChoice.parse(attributes);
-          return [choice.subject, choice] as const;
+          return [[choice.subject, choice] as const];
         }));
         const handles = [];
         let budget = 3;
@@ -151,7 +153,9 @@ export const model = {
           const override = byChoice.get(key);
           const old = existing.get(key);
           if (
-            old && (!override || old.override && old.source === override.source &&
+            old &&
+            (!override && !old.override ||
+              override && old.override && old.source === override.source &&
                 old.attribution === override.attribution)
           ) continue;
           const attemptKey = "attempt-" + key +

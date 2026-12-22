@@ -1,5 +1,10 @@
 import { z } from "npm:zod@4.5.1";
-import { episodeCatalogId, movieCatalogId, seriesCatalogId } from "./catalog_identity.ts";
+import {
+  CatalogSubject,
+  episodeCatalogId,
+  movieCatalogId,
+  seriesCatalogId,
+} from "./catalog_identity.ts";
 import {
   EpisodeTarget,
   fingerprint,
@@ -8,9 +13,7 @@ import {
   RequestSchema,
 } from "./requests.ts";
 
-export const Subject = z.string().regex(/^[mes]-[1-9]\d{0,15}$/).refine((v) =>
-  Number.isSafeInteger(Number(v.slice(2)))
-);
+export const Subject = CatalogSubject;
 export const CopySelection = z.strictObject({
   subject: Subject,
   season: z.number().int().nonnegative().optional(),

@@ -1,8 +1,21 @@
+import { CatalogSubject, MovieSubject } from "./catalog_identity.ts";
 import { Choice, Plan, Proposal, Slot } from "./owner_intent.ts";
 import { digest } from "./briefs.ts";
 import { z } from "npm:zod@4.5.1";
 import { createHash } from "node:crypto";
 
+// Terminal composition is deliberately outside the v1 executable message queue.
+export const Composition = z.strictObject({
+  version: z.literal(2),
+  text: z.string().min(1).max(4000),
+  subjects: z.array(MovieSubject).max(7).refine((a) => new Set(a).size === a.length),
+  seed: MovieSubject.optional(),
+  query: z.string().max(500),
+  filter: z.string().max(500),
+  revision: z.int().nonnegative(),
+  short: z.boolean(),
+  second: z.boolean(),
+});
 export const MessageId = z.string().regex(/^msg-[a-f0-9]{64}$/);
 export const StatsView = z.strictObject({
   range: z.enum(["1h", "24h", "7d"]),
@@ -14,7 +27,7 @@ const RemovalReceipt = z.strictObject({
   bytes: z.number().int().nonnegative(),
 });
 const RemovalPreview = z.union([
-  RemovalReceipt.extend({ subject: z.string().regex(/^[mes]-[1-9]\d{0,15}$/) }),
+  RemovalReceipt.extend({ subject: CatalogSubject }),
   RemovalReceipt.extend({ titles: z.array(z.string().min(1)).min(1) }),
 ]);
 export const Actor = z.string().regex(/^[a-zA-Z0-9._-]{1,80}$/);
@@ -125,7 +138,7 @@ export async function putMessage(
     actor,
     input,
     // This preference belongs to the saved instruction.
-    attention: ["board", "operator"].includes(actor) &&
+    attention: ["board", "terminal-owner", "operator"].includes(actor) &&
         /(?:^|,|\band\s+)\s*only bother me about choices you can[’']t make[.!]?$/i.test(input.text)
       ? "decisions"
       : undefined,
@@ -137,15 +150,18 @@ export async function putMessage(
     dispatch: null,
   };
   if (JSON.stringify(message.input) !== JSON.stringify(input)) throw Error("Message key conflict");
+  // Preserve the issuer of a pre-upgrade turn when the same owner continues in the terminal.
+  const sameOwner = (prior: string) =>
+    prior === actor || (actor === "terminal-owner" && prior === "board");
   if (
-    input.previous && (input.parent || (await readMessage(ctx, input.previous)).actor !== actor)
+    input.previous && (input.parent || !sameOwner((await readMessage(ctx, input.previous)).actor))
   ) {
     throw Error("Invalid conversation link");
   }
   const parent = input.parent ? await readMessage(ctx, input.parent) : null;
   if (
     parent &&
-    (parent.plan || parent.actor !== actor || parent.reply?.kind !== "question" ||
+    (parent.plan || !sameOwner(parent.actor) || parent.reply?.kind !== "question" ||
       (parent.answeredBy && parent.answeredBy !== id))
   ) throw Error("Question is unavailable or already answered");
   // The durable child is the reservation if execution stopped before linking its parent.

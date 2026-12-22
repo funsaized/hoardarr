@@ -2,13 +2,6 @@ import { Message, messageId } from "../extensions/models/_lib/inbox.ts";
 import { BriefRun, digest } from "../extensions/models/_lib/briefs.ts";
 import { validateRequestOptions } from "../src/requests.ts";
 import { deepStrictEqual, throws } from "node:assert";
-import { model as requests } from "../extensions/models/requests.ts";
-import { model as fixture } from "../extensions/models/fixture_provider.ts";
-import { model as movies } from "../extensions/models/movie_catalog.ts";
-import { model as episodes } from "../extensions/models/episode_catalog.ts";
-import { model as pipeline } from "../extensions/models/pipeline.ts";
-import { model as archives } from "../extensions/models/archives.ts";
-import { model as coordinator } from "../extensions/models/coordinator.ts";
 import {
   fingerprint,
   type MediaRequest,
@@ -31,146 +24,7 @@ import { inhibitAdmissions } from "../src/maintenance.ts";
 import { withOperatorGate } from "../extensions/models/_lib/runtime.ts";
 
 type Row = Record<string, unknown>;
-type Engine = {
-  type: string;
-  globalArguments: { parse(value: unknown): unknown };
-  resources: Record<string, { schema: { parse(value: unknown): unknown } }>;
-  methods: Record<
-    string,
-    {
-      arguments: { parse(value: unknown): unknown };
-      execute(args: unknown, ctx: unknown): Promise<{ dataHandles: { name: string }[] }>;
-    }
-  >;
-};
-function harness(root: string, libraryRoot?: string) {
-  const engines = {
-    requests,
-    archives,
-    "request-metadata": fixture,
-    "movie-catalog": movies,
-    "episode-catalog": episodes,
-    pipeline,
-    coordinator,
-  } as unknown as Record<string, Engine>;
-  const stores = new Map<string, Map<string, { spec: string; attributes: Row }>>();
-  const store = (name: string) => {
-    if (!stores.has(name)) stores.set(name, new Map());
-    return stores.get(name)!;
-  };
-  let interruptIngest = false, failAfter = "";
-  const run = async (name: string, method: string, args: unknown = {}) => {
-    const engine = engines[name], operation = engine.methods[method];
-    const context = {
-      repoDir: root,
-      modelId: name,
-      modelType: engine.type,
-      signal: new AbortController().signal,
-      globalArgs: engine.globalArguments.parse(
-        name === "pipeline"
-          ? { requestModel: "requests", movieEnabled: false, libraryRoot }
-          : name === "archives"
-          ? { libraryRoot }
-          : name === "request-metadata"
-          ? { stagingRoot: root }
-          : name === "episode-catalog"
-          ? { shows: [] }
-          : {},
-      ),
-      logger: { info() {}, warning() {} },
-      readResource: async (key: string) =>
-        structuredClone(store(name).get(key)?.attributes ?? null),
-      readModelData: async (definition: string, spec?: string) =>
-        [...store(definition)].filter(([, r]) => !spec || r.spec === spec).map(([name, r]) => ({
-          name,
-          attributes: structuredClone(r.attributes),
-        })),
-      writeResource: async (spec: string, key: string, value: Row) => {
-        const parsed = engine.resources[spec].schema.parse(value) as Row;
-        store(name).set(key, { spec, attributes: structuredClone(parsed) });
-        if (name === "requests" && failAfter === spec) {
-          failAfter = "";
-          throw Error("Simulated process exit after writing " + spec);
-        }
-        return { name: key };
-      },
-      dataRepository: {
-        findAllForModel: async () =>
-          [...store(name)].map(([name, r]) => ({ name, tags: { specName: r.spec } })),
-        getContent: async (_type: string, _id: string, key: string) =>
-          new TextEncoder().encode(JSON.stringify(store(name).get(key)?.attributes)),
-      },
-      runModel: async (
-        { definition, method, arguments: args }: {
-          definition: string;
-          method: string;
-          arguments?: unknown;
-        },
-      ) => {
-        try {
-          const result = await run(definition, method, args);
-          if (method === "ingest" && definition === "episode-catalog" && interruptIngest) {
-            interruptIngest = false;
-            throw new Error("Simulated process loss after catalog writes");
-          }
-          return {
-            ok: true,
-            resources: result.dataHandles.map(({ name }) => ({
-              name,
-              attributes: structuredClone(store(definition).get(name)!.attributes),
-            })),
-          };
-        } catch (error) {
-          return { ok: false, error: { message: String(error) } };
-        }
-      },
-    };
-    // The pinned Swamp runtime validates merged global and method arguments.
-    return await operation.execute(
-      operation.arguments.parse({ ...(context.globalArgs as Row), ...(args as Row) }),
-      context,
-    );
-  };
-  const owner = crypto.randomUUID();
-  const request = (key: string) =>
-    RequestSchema.parse(store("requests").get(`request-${requestId(key)}`)!.attributes);
-  async function submit(key: string, scope = "movie", extra: Row = {}) {
-    const resolutionId = crypto.randomUUID();
-    await run("requests", "resolve", {
-      resolutionId,
-      query: scope === "movie" ? "Hoardarr Requested" : "Hoardarr Fixture Series",
-      mediaKind: scope === "movie" ? "movie" : "tv",
-    });
-    const args = {
-      resolutionId,
-      tmdbId: scope === "movie" ? 3 : 1,
-      selection: { scope, ...extra },
-      idempotencyKey: key,
-      text: `Get ${key}`,
-    };
-    await run("requests", "submit", args);
-    return args;
-  }
-  async function expand(id?: string) {
-    await run("requests", "plan", { owner, requestId: id });
-    const pending = store("requests").get("pending-current")!.attributes.requests as unknown[];
-    if (pending.length) await run("request-metadata", "requestTargets", { requests: pending });
-    await run("requests", "ingest", { owner, requestId: id });
-  }
-  return {
-    run,
-    store,
-    submit,
-    request,
-    expand,
-    owner,
-    interruptAfter: (spec: string) => failAfter = spec,
-    interrupt: () => {
-      interruptIngest = true;
-    },
-  };
-}
-
+import { harness } from "./request_harness.ts";
 Deno.test("a saved movie resolves and becomes a request target without metadata calls", () =>
   temporary(async (root) => {
     const h = harness(root);
@@ -1644,3 +1498,91 @@ Deno.test("an expired automatic run links its interrupted acceptance after pause
     assert(bySpec("brief")[0].actor === "operator" && bySpec("brief")[0].paused);
     assert(bySpec("briefRun")[0].automaticDone);
   }));
+
+Deno.test("terminal journal survives every partial decision and a newer slot", async () => {
+  const dir = await Deno.makeTempDir({ dir: "/tmp", prefix: "terminal-qa-" });
+  try {
+    const repo = dir + "/control";
+    await Deno.mkdir(repo);
+    const installation = crypto.randomUUID(), generation = crypto.randomUUID();
+    await Deno.writeTextFile(dir + "/installation", installation);
+    await Deno.writeTextFile(dir + "/identity", generation);
+    for (
+      const [spec, n] of [["terminalCommand", 1], ["message", 1], ["request", 1], ["message", 2], [
+        "message",
+        3,
+      ], ["terminalCommand", 2]] as const
+    ) {
+      const h = harness(repo, repo + "/payload/library");
+      const method = (command: unknown) => h.run("requests", "terminalIntake", { command });
+      const key = crypto.randomUUID(), resolutionId = crypto.randomUUID();
+      const common = { v: 2, installation, generation };
+      await h.run("requests", "resolve", { resolutionId, query: "Fixture", mediaKind: "tv" });
+      const review = {
+        ...common,
+        op: "episode.review",
+        key: resolutionId,
+        input: { text: "Get Fixture S01E02" },
+      };
+      h.interruptAfter("message");
+      await rejects(() => method(review));
+      await method(review);
+      const rows = h.store("requests");
+      const r = rows.get("terminal-" + resolutionId)!.attributes.review as {
+        target: string;
+        ifMatch: string;
+        evidence: string;
+        candidates: Row[];
+        expires: string;
+      };
+      const c = {
+        ...common,
+        key,
+        op: "episode.get",
+        slot: 0,
+        target: r.target,
+        ifMatch: r.ifMatch,
+        input: {
+          resolutionId,
+          evidence: r.evidence,
+          candidate: r.candidates[1],
+          selection: { scope: "episode", season: 1, episode: 2 },
+        },
+      };
+      await rejects(() => method({ ...c, generation: crypto.randomUUID() }));
+      const reject = async (input: unknown, reason: string) => {
+        const key = crypto.randomUUID();
+        await method({ ...c, input, key });
+        const rejected = rows.get("terminal-" + key)!.attributes;
+        assert(rejected.state === "rejected" && rejected.reason === reason);
+        assert(!Message.parse(rows.get(r.target)!.attributes).plan![0].command);
+        assert(![...rows.values()].some((v) => v.spec === "request"));
+      };
+      await reject({ ...c.input, evidence: "a".repeat(64) }, "changed");
+      await reject({ ...c.input, candidate: { ...r.candidates[1], year: 2004 } }, "changed");
+      const expires = r.expires;
+      r.expires = new Date(0).toISOString();
+      await reject(c.input, "expired");
+      r.expires = expires;
+      h.interruptAfter(spec, n);
+      await rejects(() => method(c));
+      assert(rows.has("terminal-" + key));
+      await method(c);
+      const j = rows.get("terminal-" + key)!.attributes;
+      assert(j.state === "accepted");
+      const m = Message.parse(rows.get(r.target)!.attributes);
+      assert(m.plan![0].requestId === j.requestId);
+      m.plan![0].revision = "0".repeat(64);
+      rows.get(r.target)!.attributes = m;
+      await method(c);
+      await rejects(() => method({ ...c, input: { ...c.input, candidate: r.candidates[0] } }));
+      assert(rows.get("terminal-" + key)!.attributes.requestId === j.requestId);
+      const other = crypto.randomUUID();
+      await method({ ...c, key: other });
+      assert(rows.get("terminal-" + other)!.attributes.state === "rejected");
+      assert([...rows.values()].filter((x) => x.spec === "request").length === 1);
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
