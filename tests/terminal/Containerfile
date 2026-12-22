@@ -1,0 +1,19 @@
+# Offline terminal service harness, using the repository Dockerfile runtime
+# base. The guest has no providers, VPN, daemon, tokens or installation.
+FROM docker.io/library/node:22.21.1-bookworm-slim@sha256:650d460b4e6b02411caa0e563838f07fafc9792314d5091859d837d8b070712b AS tools
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates rsync openssh-client iproute2 curl git tar perl python3 libvterm-dev libssh-4 tmux && rm -rf /var/lib/apt/lists/*
+
+FROM tools AS peer
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev libssh-dev
+COPY ssh_peer.c /tmp/ssh_peer.c
+RUN cc -Wall -Wextra -Werror /tmp/ssh_peer.c -o /tmp/peer -lssh -lutil
+
+FROM tools AS terminal
+COPY --from=peer /tmp/peer /opt/terminal-test-peer
+COPY --chown=0:0 bin /usr/local/bin
+COPY --chown=0:0 deps /opt/terminal-deps
+COPY --chown=0:0 app /opt/hoardarr
+WORKDIR /opt/hoardarr
+USER node
+ENV HOME=/home/node DENO_DIR=/home/node/.cache/deno HOARDARR_DENO=/usr/local/bin/deno
+ENTRYPOINT ["/usr/bin/python3", "-u", "tests/terminal/in_container.py"]

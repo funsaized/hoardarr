@@ -1,0 +1,17 @@
+{
+  "cut": "committed",
+  "key": "6e0523af-174b-46b0-a4fb-80395d7e7ff6",
+  "request": "r-ef9dfc8306c4cf4312b4e6e71974bef1e8e2736581450fc1ea295308ee5a2d3f",
+  "target": "m-4002",
+  "attempts": 1,
+  "adds": 1,
+  "targets": 1,
+  "restartSSHms": 814.46,
+  "receipts": 1,
+  "bytes": 63,
+  "sha256": "46f564db392f11931b05df33b0a6700c4787ed4eb86b811fcabfaaa876d35bdc",
+  "manifest": "9644d9f7d3c5ca83b422d9532b8a29d933c8de28b3b44877dccbafb14c16ff8a",
+  "verifiedAt": "2026-12-21T09:36:41.307Z",
+  "reserved": 2576980378,
+  "automatic": 0
+}

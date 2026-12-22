@@ -1,0 +1,629 @@
+{
+  "stage": "milestone8",
+  "decision": "ACCEPT WITH EXCEPTIONS",
+  "signer": "Astra",
+  "authority": "Delegated product, engineering and local qualification review",
+  "date": "2026-12-22",
+  "recorded_utc": "2026-12-22T07:33:24+00:00",
+  "production": false,
+  "prior": "4be7f22fe335075d6f609ab5b0dbf539d7b7300dd907fdcf2cd001d80c401d45",
+  "scope": "Local Linux x86-64 release. Generated demo, isolated rootless Compose and disposable DevVM installations. The reference appliance has four vCPUs, 4 GiB, no guest swap and a durable 9p project. The host also ran other tests. This record authorizes the local candidate. Any separately authorized operational cutover requires its own enrolled identity, readiness, history and protection checks.",
+  "recovery": "Before writes, inhibit admission, drain leases and confirm the old image, identity, configuration, history, encrypted capsule and unchanged generation. Keep only one active set of writers. Restore only the verified compatible version on that generation. After writes, hold admission and recover forward on the newest verified state. Finish or recover the exact journal, restore a copy into a separate generation when needed, reconcile each file, key, pin, reservation, issuer, limit, pause, receipt and external effect, then resume only recorded active work. Never apply an older catalog over newer data.",
+  "artifacts": {
+    "compose": "8fa4806b0600c564c38c1f2363d0442903b11af8f8675723f3029fc27a252537",
+    "demo": "147e7478af4ed191f6ec30ae52edbabde3143e77abba75b9e6181b6d7b84aa9c",
+    "runtime": "155671ea793f4ad30893b732de26c10c520e03307396b8196416812c105729b7",
+    "source": "5a9ea8a2b44b34569921a73326bc5ed0ae72339a39a0d264d3ecfb655e44b9b9"
+  },
+  "evidence": "649bb5ff3056207010d7de80628eb513fbc1a2b7f78f9135e07ef7f361cc25da",
+  "kit": "e3ea102d9fecf28c5552d0870aecf56e1c6a38f999e803c5fec0f5df1852adef",
+  "measurements": {
+    "completed": 82,
+    "expected": 82,
+    "attempts": 83,
+    "paths": {
+      "FAIL": 48,
+      "PASS": 34
+    },
+    "gates": {
+      "current_evidence": "FAIL",
+      "input_ready": "FAIL",
+      "first_visible_echo": "FAIL",
+      "warm_list": "FAIL",
+      "historical": "FAIL",
+      "strict_restart": "FAIL",
+      "cold": "FAIL",
+      "corrupt": "FAIL",
+      "local_edit_movement_marks": "FAIL",
+      "search_and_detail": "FAIL",
+      "live_samples": "PASS",
+      "single_change": "FAIL",
+      "batch_change": "FAIL",
+      "lost_notice": "FAIL",
+      "reattach": "FAIL",
+      "long_returns": "FAIL",
+      "stale_badge": "FAIL",
+      "source_restored": "FAIL",
+      "no_lost_input_or_paint": "FAIL",
+      "opening": "FAIL",
+      "ssh_echo": "PASS",
+      "ssh_traffic": "PASS",
+      "idle_redraw_and_freshness": "FAIL",
+      "client_idle_cpu": "FAIL",
+      "service_idle_cpu": "FAIL",
+      "short_idle_probe": "FAIL",
+      "private_memory": "FAIL",
+      "idle_growth": "PASS"
+    }
+  },
+  "completion7": {
+    "evidence": "3ecca8741e87e1917d38123da176736795b093b4a1b5d29e8f56e004c32a19da",
+    "measurements": {
+      "completed": 82,
+      "expected": 82,
+      "attempts": 97,
+      "paths": {
+        "FAIL": 60,
+        "PASS": 22
+      },
+      "gates": {
+        "current_evidence": "FAIL",
+        "input_ready": "PASS",
+        "first_visible_echo": "FAIL",
+        "warm_list": "FAIL",
+        "historical": "FAIL",
+        "strict_restart": "FAIL",
+        "cold": "FAIL",
+        "corrupt": "FAIL",
+        "local_edit_movement_marks": "FAIL",
+        "search_and_detail": "PASS",
+        "live_samples": "PASS",
+        "single_change": "FAIL",
+        "batch_change": "FAIL",
+        "lost_notice": "FAIL",
+        "reattach": "FAIL",
+        "long_returns": "FAIL",
+        "stale_badge": "PASS",
+        "source_restored": "FAIL",
+        "no_lost_input_or_paint": "FAIL",
+        "opening": "FAIL",
+        "ssh_echo": "PASS",
+        "ssh_traffic": "PASS",
+        "idle_redraw_and_freshness": "PASS",
+        "client_idle_cpu": "PASS",
+        "service_idle_cpu": "FAIL",
+        "short_idle_probe": "FAIL",
+        "private_memory": "FAIL",
+        "idle_growth": "PASS"
+      }
+    },
+    "checks": {
+      "performance": {
+        "status": "FAIL"
+      }
+    }
+  },
+  "native_evidence": "caeb7e8747ea9313edf4e89db7b0dd2112055925fb96226b0ef08393f4ddb631",
+  "runtime_manifest": "0331320efdc6b4ff9bf90b63f930cee141862fe7e5a057b953526a88803d2242",
+  "rollback_media": "3b9d6568b32131bb3db667747d13d2a66d0825642b960d206f8ad28fc2e133a6",
+  "checks": {
+    "identity": {
+      "status": "PASS",
+      "finding": "The native, Compose and demo packages agree on the 321 application files and their modes. The native runtime contains 9,394 files. The reader, source archives, manifests, previous package and offline kit are identified separately.",
+      "evidence": [
+        "candidate8.json",
+        "verified8.json",
+        "logs/archived8",
+        "logs/exact8",
+        "logs/kit8",
+        "logs/verified-kit8",
+        "logs/retained8media"
+      ]
+    },
+    "controls": {
+      "status": "PASS",
+      "finding": "All 13 jobs cover success, denial or absence and return or replay. Tonight, Find, release choice, episodes, Stats, Reference, history, typed operations, health, settings, a paused job and file receipts remain reachable. The fast path yielded one request, one target, one add and a verified receipt with no model debit.",
+      "evidence": [
+        "logs/surface8.json",
+        "parity8/matrix/matrix.json",
+        "logs/replays8.json",
+        "logs/owner-cells8",
+        "logs/owner-still8",
+        "logs/journey-cells8",
+        "parity8/fast/run.log",
+        "paused8/paused-owner/run.log"
+      ]
+    },
+    "retirement": {
+      "status": "PASS",
+      "finding": "The 42 dashboard files, owner HTTP service, five legacy units and tunnel are absent from the candidate. The 34 retired test drivers have recorded replacements. Of 81 named assertions, 65 remain directly and 16 have documented successor coverage. Research stays separate. A legacy origin field is inert and historical operation identifiers still resolve.",
+      "evidence": [
+        "logs/exact8",
+        "logs/ports8.json",
+        "logs/retire8",
+        "logs/ported8",
+        "logs/porttests8",
+        "logs/surface8.json",
+        "logs/lifecycle8",
+        "logs/v1final8"
+      ]
+    },
+    "compatibility": {
+      "status": "PASS",
+      "finding": "Traced 44 v1 operations, 31 v2 reads, 30 authenticated effects and 56 operator forms. Six fixed operations use the typed dispatcher. All eight smoke paths completed. Privileged maintenance remains on the operator path.",
+      "evidence": [
+        "logs/surface8.json",
+        "logs/smokes8",
+        "logs/v1final8",
+        "logs/porttests8",
+        "logs/parity8"
+      ]
+    },
+    "authority": {
+      "status": "PASS",
+      "finding": "Legacy scopes, issuers, limits, pauses and obligation keys survived. A replayed explicit pause did not open a new grant. Paid inference and new acquisitions default off. The free-space check at a write boundary covers one generated demo file only. Keep live providers and 9p suggestions-only.",
+      "evidence": [
+        "parity8/authority/run.log",
+        "parity8/edit/run.log",
+        "logs/volume8",
+        "journeys8/reserve/run.log",
+        "logs/porttests8",
+        "logs/meter-guard8",
+        "r.ldH5hmNR/views/denotest.log"
+      ]
+    },
+    "ownership": {
+      "status": "PASS",
+      "finding": "Lost replies and a simultaneous retry converged on the recorded intent. One withdrawal, three accepted keys and an overlapping episode survived reattachment. Independent checks counted the request, reservation, add and receipt once. The first race harness sampled before convergence. Both stabilized and original-timing repeats agree.",
+      "evidence": [
+        "logs/replays8.json",
+        "logs/journeys8-initial",
+        "logs/race-pty8",
+        "journeys8-r3/race/run.log",
+        "journeys8-r4/reserve/run.log",
+        "journeys8-r5/race/run.log",
+        "parity8/reattach/run.log",
+        "logs/takes8",
+        "logs/recovery8.json",
+        "logs/io-check8-500",
+        "logs/io-check8-5000"
+      ]
+    },
+    "isolation": {
+      "status": "PASS",
+      "finding": "An observer could not write. The authenticated broker retained one command slot. Research agents, private sockets, read-only library access and message boundaries were exercised with no owner HTTP service. Loopback fixtures and the isolated Compose network do not qualify a physical VPN fault.",
+      "evidence": [
+        "witness8/isolation/run.log",
+        "logs/witness8",
+        "logs/torproof8",
+        "logs/porttests8",
+        "logs/retire8",
+        "logs/replays8.json",
+        "logs/native8-summary.json"
+      ]
+    },
+    "migration": {
+      "status": "PASS",
+      "finding": "The mapping review accounts for the demo, upgraded and clean Compose and 11 native imports. The demo retained 758 records, 119 objects and three deliveries. A pending typed draft kept its key and target through upgrade and yielded the expected 63-byte file. No inventory drift remains unexplained.",
+      "evidence": [
+        "logs/recovery8.json",
+        "logs/pinapply8b",
+        "logs/dif-applied8",
+        "logs/shadow-check8",
+        "logs/demo-archive8",
+        "logs/compare-restore8",
+        "logs/recovered8"
+      ]
+    },
+    "recovery": {
+      "status": "PASS",
+      "finding": "Rollback before new writes recovered the 57-record native history. Four archives restored after interruption without narrowing any of 180 modes. Forward recovery verified 63 native records and 85 on Compose. The paused partial, history and operation identities survived in the selected generation. The demo interruption also restored 48 entries.",
+      "evidence": [
+        "logs/recovery8.json",
+        "logs/fault8interrupt",
+        "logs/fault8recover",
+        "logs/dif-fault8",
+        "logs/forward8-restore",
+        "logs/dif-forward8",
+        "logs/ctroll8",
+        "logs/recovered8",
+        "logs/demo-rollback8"
+      ]
+    },
+    "native_rehearsals": {
+      "status": "PASS",
+      "finding": "The supplemental private index binds the byte-identical rebuild, installed file checks, eight workflow validations, authenticated manual and scheduled synthetic cycles, separate 1 MiB loopback transfer and interrupted migration rehearsal to this runtime. Original diagnostic attempts remain in that index. These are isolated G1, G4 and G5 results.",
+      "evidence": [
+        "logs/native8-summary.json",
+        "logs/recovery8.json",
+        "logs/exact8"
+      ]
+    },
+    "drafts": {
+      "status": "PASS",
+      "finding": "A linked answer survived exit and reconnect, then consumed the saved draft once without an acquisition. Eight SSH and tmux cases preserved 1,000 bytes apiece and the later extension. A separate thread replay kept the other conversation isolated and restored the answer.",
+      "evidence": [
+        "parity8/linked/run.log",
+        "parity8/linked/linked.cast",
+        "logs/drafts8.json",
+        "logs/thread-proof8",
+        "logs/replays8.json"
+      ]
+    },
+    "stats_focus": {
+      "status": "PASS",
+      "finding": "All eight read-only switches retained the check mark and keyboard focus, with a maximum of 10.273 ms to the selected row. The original receipt and catalog were unchanged.",
+      "evidence": [
+        "stats8/run.log",
+        "stats8/stats.cast",
+        "logs/stats8-after",
+        "logs/stats-switch8-fixed"
+      ]
+    },
+    "broker_exit": {
+      "status": "PASS",
+      "finding": "All 60 short-lived broker exits completed cleanly. A detached writer kept its checkout until the handoff finished.",
+      "evidence": [
+        "logs/dispatch8",
+        "logs/replays8.json",
+        "parity8/reattach/run.log"
+      ]
+    },
+    "walkthroughs": {
+      "status": "PASS",
+      "finding": "The 48 replay cases include the four owner journeys. With normal and reduced motion, the source and packaged task cards chose SOUTH, recovered the pause and located the verified file. The earlier concurrent-client observations are retained alongside the repeats. These were automated walkthroughs.",
+      "evidence": [
+        "logs/study8",
+        "logs/offline-tour8",
+        "logs/replays8.json",
+        "logs/paused8",
+        "logs/owner-cells8",
+        "logs/owner-still8",
+        "logs/port8"
+      ]
+    },
+    "regression": {
+      "status": "PASS",
+      "finding": "The final views run passed 506 Deno tests and 48 Node tests. The two Python suites passed 56 and 133 tests. All 198 saved frames matched the independent renderer. Other checks covered raw input, paste, mouse, suspend, recovery and reattach. One earlier test assumed a different timer API. The corrected test ran on unchanged product code. Opening deadlines are scored separately.",
+      "evidence": [
+        "logs/python8",
+        "logs/pyterm8-final",
+        "logs/ported8",
+        "logs/lifecycle8",
+        "logs/views8",
+        "logs/stats-timers8",
+        "r.ldH5hmNR/views/denotest.log",
+        "r.ldH5hmNR/views/demotest.log",
+        "r.ldH5hmNR/views/hunttest.log",
+        "r.ldH5hmNR/views/statstest.log",
+        "r.ldH5hmNR/views/linkedtest.log",
+        "r.ldH5hmNR/views/capabilities.log",
+        "r.ldH5hmNR/views/check_frames.log",
+        "r.ldH5hmNR/views/pty_checks.log",
+        "r.ldH5hmNR/views/faults.log",
+        "r.ldH5hmNR/views/recovery-500.log",
+        "r.ldH5hmNR/views/recovery-5000.log"
+      ]
+    },
+    "labels": {
+      "status": "PASS",
+      "finding": "Each catalog size retained the same subject through seven externally written label revisions. The independent writer oracle verified 100 host confirmations at each size.",
+      "evidence": [
+        "logs/label8-500",
+        "logs/label8-5000",
+        "logs/lease8-probe",
+        "logs/io-check8-500",
+        "logs/io-check8-5000"
+      ]
+    },
+    "human": {
+      "status": "UNTESTED",
+      "finding": "No eligible participants were available within scope. The scripted runs cannot measure unaided first use.",
+      "evidence": [
+        "logs/study8",
+        "logs/offline-tour8",
+        "logs/replays8.json"
+      ],
+      "impact": "Discovery, comprehension and task times for six first-time users remain unknown.",
+      "mitigation": "Keep the installation guide and Actions visible. Retain the uncoached protocol in STUDY.md. This gap is acceptable for a local build with independently exercised controls.",
+      "follow_up": "Run the six-person protocol on the exact build when participants are available, including the SSH, light-background and reduced-motion checks. Record mistakes and unintended effects."
+    },
+    "correlated_pages": {
+      "status": "PASS",
+      "finding": "The terminal already selects replies by query ID. The supplementary test driver now checks the ID and accepts a late renewal only for the immediately preceding slot with the same revision and unchanged rows. Forced renewals reproduced the old assertion. The corrected scans checked 19 and 169 strict replies and all 501 and 5,001 rows. Both inventories agreed after each scan. The revised test suite passed 137 tests. The two changed files are test code only.",
+      "evidence": [
+        "logs/census8-worktree.json",
+        "logs/census8-small",
+        "logs/census8-large",
+        "logs/census8-small-verified",
+        "logs/census8-large-verified",
+        "logs/census8-python",
+        "logs/census8-unit",
+        "logs/census8-unit-verified",
+        "census8-changes/navigation.py",
+        "census8-changes/navigation_test.py"
+      ]
+    },
+    "compatible_timings": {
+      "status": "FAIL",
+      "finding": "The compatible build finished all 82 paths in 97 recorded attempts. Its supplemental index preserves the earlier 32 complete paths and the interrupted prefixes. 176 of 392 cells failed. All 65,000 SSH input bytes arrived. The display skipped 1 intermediate frame. The earlier cutoff remains in the milestone 7 decision.",
+      "evidence": [
+        "logs/comparison8.json",
+        "logs/review7drivers",
+        "logs/retained8media"
+      ],
+      "impact": "Switching the presentation back would reintroduce the earlier latency and its two recorded focus and exit defects.",
+      "mitigation": "Keep the earlier release separate. Use the compatible image only before writes or with a verified compatible state. Refer to the linked 7-complete index for every original measurement.",
+      "follow_up": "Use the full compatibility measurements for the next paired comparison. Keep the earlier HOLD and partial sign-off unchanged."
+    },
+    "performance": {
+      "status": "FAIL",
+      "finding": "All 82 paths have completed measurements in 83 recorded attempts. 34 paths passed every limit and 48 missed at least one. Of 392 cells, 192 failed and 0 remain untested. 36 prior passes missed and 20 previous misses passed. Every aborted test and earlier timeout remains visible. The 5,000-title 9p companion reached a useful current list in 140.168 ms warm and 2,410.809 ms restarted at p95. Cold and corrupt results were 17,263.406 and 16,912.493 ms against 13,000 ms.",
+      "evidence": [
+        "logs/qualified8-results.json",
+        "logs/qualified8-manifest.json",
+        "logs/tables8.md",
+        "logs/qualified8.csv",
+        "logs/comparison8.json",
+        "logs/transport8.json",
+        "logs/late-qualified8.json",
+        "logs/interruptions.json",
+        "logs/t8g5000-suite",
+        "logs/t8s5000-suite"
+      ],
+      "impact": "Some launches, local actions, full-catalog refreshes, reads, resource peaks and reattachments miss their budgets. The shared host also ran concurrent workloads. Results do not predict a particular live library.",
+      "mitigation": "Keep one service warm. Reserve CPU and memory for the companion. Treat dated, reconnecting and stale views as provisional. Wait for Current before deciding. Use the operation key to resolve an uncertain response.",
+      "follow_up": "Reduce cold indexing and serialization work and profile the 9p writes separately. Repeat both catalogs with the same thresholds and sample counts on a quiet host. Compare each recorded pass-to-fail transition."
+    },
+    "changed_timings": {
+      "status": "FAIL",
+      "finding": "Compared with the compatible result, 18 new misses occurred in the demo, 12 in Compose and 6 in the guest. The six guest changes cover two input readiness checks, two historical frames, one preview and one memory peak. In the 500-title companion test the preview took 123.260 ms at p95 against 120 ms and warm input readiness took 67.982 ms against 50 ms. In the 5,000-title test the companion and session reached dated frames at 942.104 and 982.199 ms against 800 ms. At 500 titles, demo warm list p95 was 76.207 ms on the compatible build and 69.406 ms after retirement. Cold typing p95 was 1.536 and 1.409 ms respectively. At 5,000 titles, demo warm list p95 was 72.216 ms on the compatible build and 78.661 ms after retirement. Cold typing p95 was 1.578 and 1.867 ms respectively. All four additional read-only comparisons matched their starting inventory.",
+      "evidence": [
+        "logs/load-impact8.json",
+        "logs/comparison8.json",
+        "logs/contrast8-steps",
+        "logs/contrast8-7-500",
+        "logs/contrast8-7-500-after",
+        "logs/contrast8-8-500",
+        "logs/contrast8-8-500-after",
+        "logs/contrast8-8-5000",
+        "logs/contrast8-8-5000-after",
+        "logs/contrast8-7-5000",
+        "logs/contrast8-7-5000-after",
+        "logs/q80-suite",
+        "logs/t8g5000-suite",
+        "logs/u8500-suite",
+        "logs/t8s5000-suite"
+      ],
+      "impact": "Readiness, the dated frame, visible changes and idle use can miss their targets. The host comparisons vary with load and cannot explain away the original guest or container results.",
+      "mitigation": "Keep a warm persistent companion. Verify the title and Current label before acting. Allow for delayed responses on constrained machines.",
+      "follow_up": "Repeat the per-environment misses in load-matched pairs. Profile the delay before the first echo separately from work on newer inventory and dated frames. Recheck search, CPU and service memory at each size."
+    },
+    "service_memory": {
+      "status": "FAIL",
+      "finding": "The session reader peaked at 638,840 KiB on the 500-title guest against 524,288 KiB. Of 90,113 service samples, p99 was 346,020 KiB. The service ended the short idle check 17,524 KiB lower. The companion peaked at 473,612 KiB in its corresponding run. Process peaks for Deno, Swamp and Git occurred in separate series and cannot be summed to attribute the high sample.",
+      "evidence": [
+        "logs/load-impact8.json",
+        "logs/u8500-suite",
+        "logs/q80-suite",
+        "logs/idle8.json",
+        "logs/qualified8.csv"
+      ],
+      "impact": "A short allocation peak can compete with other work even if steady-state memory falls. No permanent bound follows from this run.",
+      "mitigation": "Keep the companion as the default. Retain memory headroom for its query children and the other appliance services.",
+      "follow_up": "Record a synchronized tree breakdown at the next 500-title peak and repeat the same half-hour viewer windows."
+    },
+    "writer_latency": {
+      "status": "FAIL",
+      "finding": "The independent trace review followed 2,800 updates. Half changed one resource and half changed 250 resources. 206 exceeded 60 seconds. In 190 the final resource was still outstanding and in 206 the acknowledgement was outstanding. The latest correct cells appeared after 204.685 seconds. Late observations still score as timeouts.",
+      "evidence": [
+        "logs/late-qualified8.json",
+        "logs/q80-suite",
+        "logs/u8500-suite",
+        "logs/t8g5000-suite",
+        "logs/t8s5000-suite",
+        "logs/qualified8.csv"
+      ],
+      "impact": "A large 9p batch can leave the displayed list behind the writer. A delayed acknowledgement can look like a lost command.",
+      "mitigation": "Never submit a second request to speed up an uncertain operation. Inspect the existing journal key, wait for reconciliation and confirm the receipt before treating work as delivered.",
+      "follow_up": "Profile resource publication, the durable acknowledgement and the next inventory independently. Repeat with 100 bursts on each storage profile."
+    },
+    "host_intake": {
+      "status": "FAIL",
+      "finding": "At 500 and 5,000 titles, host confirmation p95 was 2,516.942 and 2,521.166 ms against 1,500 and 2,000 ms. Each trace accounted for 100 distinct durable messages.",
+      "evidence": [
+        "tours8/intake500/run.log",
+        "tours8/intake5000/run.log",
+        "logs/io-check8-500",
+        "logs/io-check8-5000"
+      ],
+      "impact": "The confirmation can remain pending longer than expected.",
+      "mitigation": "Follow the existing message and keep its key through a reconnect.",
+      "follow_up": "Profile the host broker and Swamp receipt lookup with the service already running. Repeat both installed demo sizes."
+    },
+    "guest_intake": {
+      "status": "FAIL",
+      "finding": "For the installed 9p guest, confirmation p95 was 3,873.099 ms at 500 titles and 3,258.301 ms at 5,000 against 1,500 and 2,000 ms. Lookup p95 was 1,916.683 and 1,748.556 ms. The independent recording and writer checks agree on 200 reviews, exact keys, confirmations and durable effects.",
+      "evidence": [
+        "logs/inst8-500",
+        "logs/inst8-5000",
+        "logs/cells-inst8-500",
+        "logs/cells-inst8-5000",
+        "logs/qualified8.csv"
+      ],
+      "impact": "A fresh confirmation or lookup is slower than the interaction budget.",
+      "mitigation": "Keep the original key and review its status without creating another effect. The earlier compatible build was also slow on this path.",
+      "follow_up": "Separate process startup from transaction and lookup cost. Recheck both device sizes against the original limits."
+    },
+    "daemon": {
+      "status": "PASS",
+      "finding": "Torlink to cells p95 at 500 and 5,000 titles was 2,996.513 and 2,994.877 ms. From the recorded sample it was 3.359 and 3.502 ms. Independent PTY replay confirmed all 200 changes and the three-reader catalog comparison stayed unchanged.",
+      "evidence": [
+        "logs/live8-500",
+        "logs/live8-5000",
+        "logs/cells-live8-500",
+        "logs/cells-live8-5000",
+        "logs/live8-package"
+      ]
+    },
+    "idle": {
+      "status": "FAIL",
+      "finding": "Across 42 distinct viewer and catalog combinations, 20 of 50 measured half-hour windows met every limit. 30 exceeded the service CPU allowance. The 5,000-title native companion used 9.357%, 7.477% and 7.788% of one core at zero, one and four viewers. The 5,000-title paged reader also temporarily lost its current label on the demo and Compose. A targeted withdrawal produced the same 123 bytes of stale and return traffic.",
+      "evidence": [
+        "logs/idle8.json",
+        "logs/expiry-results8.json",
+        "logs/fallback8",
+        "logs/t8g5000-suite",
+        "logs/t8s5000-suite",
+        "logs/qualified8.csv"
+      ],
+      "impact": "Inventory renewals consume CPU and memory even without a viewer. The explicit paged fallback can show an outdated view while it waits for a new reading.",
+      "mitigation": "Use the persistent companion with headroom. Stop unused demo services. Respect the stale badge. Fallback is an explicit recovery choice only.",
+      "follow_up": "Reduce polling and private memory while preserving the original expiry rule. Repeat zero, one and four viewers for 30 minutes each."
+    },
+    "saturation": {
+      "status": "FAIL",
+      "finding": "Paired 9p cold starts used 30 trials per reader, size and load. Counts of 60-second timeouts without and with four CPU competitors respectively were companion 0/0, session 0/0 at 500 titles and companion 0/30, session 0/30 at 5,000. The 5,000-title no-competitor p95 was 12,864.869 ms on the companion and 13,067.470 ms on the session reader against 13,000 ms. Both readers recovered after competing tasks stopped in all 60 delayed trials. The longest observed recovery was 13,378.712 ms after release. These results keep every original timeout.",
+      "evidence": [
+        "logs/sat8-500",
+        "logs/sat8-5000",
+        "logs/qualified8-results.json",
+        "logs/qualified8.csv",
+        "logs/load-impact8.json"
+      ],
+      "impact": "On cold 5,000-title 9p fixtures both persistent readers have timed out at 60 seconds with all four vCPUs busy. Prior warnings remain in force.",
+      "mitigation": "Keep CPU headroom. Release competing work and verify a fresh reading before making a decision. Do not restart repeatedly under sustained pressure.",
+      "follow_up": "Repeat the paired no-load and saturation tests after profiling reader work and CPU contention. Keep failed trials in the distribution."
+    },
+    "transport": {
+      "status": "FAIL",
+      "finding": "All 60,000 constrained SSH input bytes matched at the PTY. 17 intermediate echoes were absent with zero unconfirmed prefixes across a clear. Of 3,000 90-second and ten-minute returns, 257 exceeded five seconds. The trace retains the later draft and selection checks.",
+      "evidence": [
+        "logs/transport8.json",
+        "logs/late-qualified8.json",
+        "logs/drafts8.json",
+        "logs/qualified8.csv"
+      ],
+      "impact": "A remote edit can appear together with a later edit. Reconnecting through the paged fallback can take longer than five seconds.",
+      "mitigation": "Read back the whole draft, selected title and key before confirmation. Resume the same session. Use the persistent reader for normal access.",
+      "follow_up": "Measure PTY arrival, frame coalescing, cold validation and restored selection separately on the next constrained SSH pass."
+    },
+    "interrupted_trials": {
+      "status": "FAIL",
+      "finding": "The score preserves interrupted sessions, exhausted scratch space, missing cgroup accounting, early warm-up failures and the old outage assertion. In v8s5000, a page assertion failed after 4,000 matched SSH inputs and zero client writes. The driver did not retain the offending frame. A delayed renewal for a cancelled slot reproduces that assertion on both catalog sizes. It cannot identify the missing original frame.",
+      "evidence": [
+        "logs/interruptions.json",
+        "logs/v8s5000-clients",
+        "logs/w8s5000-clients",
+        "logs/q85-suite",
+        "logs/u85000-suite",
+        "logs/expiry-results8.json",
+        "logs/census8-small",
+        "logs/census8-large",
+        "logs/census8-python",
+        "logs/qualified8-results.json"
+      ],
+      "impact": "Partial measurements cannot certify current state or a timing pass. Repeats are independent observations.",
+      "mitigation": "Keep all failures and timeouts. Use the completed fresh runs and independent inventories to assess correctness. No delivery or command is inferred from an incomplete reading.",
+      "follow_up": "Retain the query ID check, use private scratch and delegated cgroups, and record unexpected response metadata at the point of failure."
+    },
+    "read_only": {
+      "status": "PASS",
+      "finding": "All 15 completed inventory checks across 14 read-only configurations preserved the Swamp inventory digest. Earlier interrupted paths keep their evidence failures. Every completed read-only comparison on the compatible build also matched. No interrupted trace supplies a positive result.",
+      "evidence": [
+        "logs/qualified8-manifest.json",
+        "logs/qualified8-results.json",
+        "logs/comparison8.json",
+        "logs/live8-package",
+        "logs/replays8.json"
+      ]
+    },
+    "lost_notices": {
+      "status": "FAIL",
+      "finding": "All 600 changes made without a reliable change notice eventually appeared. At 500 titles the demo, Compose and 9p guest met one second. At 5,000 titles their p95 results were 2,408.823, 2,031.823 and 2,171.245 ms against 1,500 ms. In a separate native command fixture, 100 distinct requests per size reconciled with the writer, but confirmation p95 was 5,586.106 and 5,494.839 ms.",
+      "evidence": [
+        "logs/qualified8-results.json",
+        "logs/qualified8.csv",
+        "logs/v8g500-clients",
+        "logs/v8g5000-clients"
+      ],
+      "impact": "A missing notification can add an inventory wait. A confirmed request may take several seconds to become visible.",
+      "mitigation": "Keep the saved operation key. Wait for a fresh reading and inspect the journal before considering another action. Do not promote a transfer percentage to a receipt.",
+      "follow_up": "Reduce inventory and durable admission time. Repeat both the hidden-change and independent intake tests with 100 updates per size."
+    },
+    "expiry": {
+      "status": "FAIL",
+      "finding": "In 1,500 expiry checks the badge was later than the 16 ms paint allowance 2 times. The latest appeared 19.961 ms after expiry. The strict read remained unavailable during the hold. The longest paged recovery p95 was 7,484.459 ms. Separate controlled holds distinguish a still-valid in-flight inventory from an expired one.",
+      "evidence": [
+        "logs/expiry-results8.json",
+        "logs/late-qualified8.json",
+        "logs/lease8-probe",
+        "logs/t8cc500rt-0",
+        "logs/v8cc500rt-0",
+        "logs/expiry-unit8",
+        "logs/replays8.json"
+      ],
+      "impact": "A busy display can show the old label briefly past the paint deadline. A slow reader can take seconds to obtain a new observation.",
+      "mitigation": "The source timestamp and revision govern the write fence independently of the label. Wait for a new Current observation. A saved selection, stale label or old proposal never grants permission.",
+      "follow_up": "Repeat withdrawal under controlled scheduling pressure with display, strict-read and recovery clocks separated. Keep the original 16 ms budget."
+    },
+    "concurrent_viewers": {
+      "status": "FAIL",
+      "finding": "The four-terminal tests recorded 15,415 edits and 6,166 updates across the three active viewers with no missing edit or sample. 4 burst responses missed the first observation window. The stalled viewer rejoined with the selected row intact. Across 18,000 startup edits the first visible complete prefix skipped 449 intermediate states.",
+      "evidence": [
+        "logs/late-qualified8.json",
+        "logs/v8g500-clients",
+        "logs/v8s500-clients",
+        "logs/v8g5000-clients",
+        "logs/w8s5000-clients",
+        "logs/qualified8-results.json"
+      ],
+      "impact": "Contending views can combine successive edits or wait for a durable change. A missing intermediate frame still fails the display check.",
+      "mitigation": "Read the final draft and confirm the selected row after reattachment. Resolve pending work by the original operation key.",
+      "follow_up": "Retest burst, delayed viewer and edit-to-screen timing under one and four clients. Preserve the complete edited text and the separate paint deadline."
+    },
+    "presentation": {
+      "status": "FAIL",
+      "finding": "The first skip took 561.131 ms. With lower host load, cold misses dropped from 28 to 3 of 30 and warm misses stayed at zero. The separate skip still took 410.948 ms. With no service in the path, the original, compatible and current clients armed at p95 of 6.916, 6.952 and 6.591 ms. Local full openings exceeded 2.1 seconds 8 times in 450 trials. Of 60 SSH openings, 35 were late and 0 early. The largest SSH intro used 18,664 bytes. At a load average of 11.07, the last paired run missed 400 ms on 0 cold and 0 warm reads of 30 each. Normal opening p95 was 1,960.871 ms. The independent Skip check took 298.239 ms and interruption took 45.700 ms. With a private socket and no service, the installed owner launcher armed at 9.824 ms p95.",
+      "evidence": [
+        "logs/motion8",
+        "logs/skip8",
+        "logs/motion8-quiet",
+        "logs/motion8-quiet-err",
+        "logs/skip8-quiet",
+        "logs/entry8-load",
+        "logs/entry8-installed",
+        "logs/entry8-repeat",
+        "logs/entry8-compare-entries-repeat",
+        "logs/entry8-installed-entry-repeat",
+        "logs/late-qualified8.json",
+        "r.ldH5hmNR/views/animation.log",
+        "logs/motion8-settled",
+        "logs/motion8-settled-err",
+        "logs/skip8-settled",
+        "logs/entry8-compare-entries-settled",
+        "logs/entry8-installed-entry-settled",
+        "logs/entry8-settled"
+      ],
+      "impact": "Typing is available before the list is ready. A cold skip or a remote opening may still take longer than the visual budget.",
+      "mitigation": "Use the approved motion preference, keep the companion running and wait for the current title. A loading screen never counts as a usable list.",
+      "follow_up": "Profile the time between accepting input and publishing correct rows on an idle guest. Retain both the full opening and skip checks on the original clocks."
+    }
+  },
+  "risks": [
+    "Both persistent readers have timed out on cold 5,000-title 9p fixtures with all four guest CPUs occupied. Preserve CPU and memory headroom.",
+    "The shortfalls affect display or completion time and resource use. The captured outcomes, three-reader comparisons, writer oracles, receipt and recovery checks are independent of the timing scores. They do not certify a hardware limit or an unattended production recovery.",
+    "The free-space check at write boundaries covers a single generated demo file. Keep automatic acquisition off on 9p, unproven storage and live providers. Keep paid inference and new grants off by default.",
+    "The human study remains untested. No external recruitment, live acquisition, provider write, physical reboot, full media recovery or VPN fault test is implied.",
+    "Historical proposals in the package describe the review in progress when the build froze. The linked decisions and private indexes carry the final scope. Later test-only changes do not change runtime files."
+  ],
+  "progress": {
+    "accepted": 8,
+    "total": 8
+  },
+  "preserved": {
+    "previous": "tests/terminal/milestone6-integration.json",
+    "sha256": "1da073d8665066a863b1c6f616347ea1de0b733036024772dc5c9493d0744dc9",
+    "scope": "Preserve every prior FAIL, UNTESTED and approved limit. The compatible review, original cutoff and separate retirement review remain unchanged."
+  }
+}

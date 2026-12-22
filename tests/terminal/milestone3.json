@@ -1,0 +1,1700 @@
+{
+  "milestone": 3,
+  "dateUTC": "2026-12-20",
+  "scope": "Disposable synthetic Swamp only",
+  "baseline": {
+    "milestone2.json": "191e1ce52136652fd2de9cae1e9179f48a9741262657ae736e359aa3ae3f352c",
+    "milestone2.cast": "0f689dec15bb92daf9abb52180086ad6a3cc2a820f22818f42a0e0536da04c40",
+    "decision": "Accepted with documented exceptions. Separate saturation failure retained."
+  },
+  "episode": {
+    "request": "r-0f62297cece31f599d2813e57af296c968e4927143626c54be8fb185cc4f9377",
+    "targets": 1,
+    "subject": "e-102",
+    "attempts": 1,
+    "adds": 1,
+    "receipts": 1,
+    "sha256": "46f564db392f11931b05df33b0a6700c4787ed4eb86b811fcabfaaa876d35bdc",
+    "bytes": 63,
+    "manifest": "3f6d140d072b6c8d2926bd35f89e4a5c4272193a8d0842d142f80c81ea063015",
+    "verifiedAt": "2026-12-20T23:52:46.174Z",
+    "cli": "fulfilled",
+    "adapter": "fulfilled",
+    "key": "bc3214b8-35b5-4a14-8cb8-af914e09b01f",
+    "restartSSHms": 2208.24,
+    "disabled": true
+  },
+  "recording": {
+    "frames": {
+      "launch": 2,
+      "first": 7,
+      "opening": 14,
+      "ask": 20,
+      "years": 25,
+      "review": 29,
+      "affirmative": 30,
+      "unconfirmed": 31,
+      "lost": 33,
+      "second": 36,
+      "lookup": 41,
+      "accepted": 42,
+      "verified": 45,
+      "restored": 49
+    },
+    "seconds": 34.7416,
+    "sha256": "8ac7d3cfe0a914c5a0760e0ab4c52ba07d862e477d864200a804e6ae72b0126d"
+  },
+  "first": {
+    "episode": {
+      "request": "r-47e7c6b8a59f95e9ecd19a280b3af8b941eb5d0e3c81651f65ea78454272d69e",
+      "targets": 1,
+      "subject": "e-102",
+      "attempts": 1,
+      "adds": 1,
+      "receipts": 1,
+      "sha256": "46f564db392f11931b05df33b0a6700c4787ed4eb86b811fcabfaaa876d35bdc",
+      "bytes": 63,
+      "manifest": "3f6d140d072b6c8d2926bd35f89e4a5c4272193a8d0842d142f80c81ea063015",
+      "verifiedAt": "2026-12-20T23:47:23.896Z",
+      "cli": "fulfilled",
+      "adapter": "fulfilled",
+      "key": "c8be6232-19c9-483e-ba7c-00add4523dce",
+      "restartSSHms": 2265.36,
+      "disabled": true
+    },
+    "recording": {
+      "frames": {
+        "launch": 1,
+        "first": 6,
+        "opening": 12,
+        "ask": 19,
+        "years": 24,
+        "review": 27,
+        "affirmative": 28,
+        "unconfirmed": 29,
+        "lost": 31,
+        "second": 34,
+        "lookup": 41,
+        "accepted": 42,
+        "verified": 45,
+        "restored": 49
+      },
+      "seconds": 36.3492,
+      "sha256": "ec345888fc8efe50fcb4a5f1a42004206801a1362371e252a0fa5be13ab2af98"
+    },
+    "note": "Before header and reattach intro corrections"
+  },
+  "ssh": {
+    "rttMs": 80,
+    "downKiBs": 512,
+    "upKiBs": 128,
+    "transport": "OpenSSH and ephemeral libssh test peer over AF_UNIX. No host login.",
+    "restartSSHms": "After services ready. Includes second peer build, SSH handshake and visible key recovery."
+  },
+  "demo": {
+    "storage": "tmpfs",
+    "profile": "Linux, overlapping runs, no pressure workers. Load during trials not sampled.",
+    "terminal": "xterm-256color 80x24 C.UTF-8",
+    "writer": "20261105.030003.0-sha.363a1dad",
+    "reader": "20261105.030003.0-sha.363a1dad.hoardarr.4",
+    "sha256": {
+      "deno": "368bca08999e02c6911b8f248167b582276b1f547db5712b6e736d7eda1dbda7",
+      "node": "92181daccf61361e7c54d6404a3e2c2307a916d076492e3c0b388e6e5f86a854",
+      "swamp": "76dee1c4138de46aea5c530f0b84c45980b5e3b6da934a40b5e8fd32ff146ad3",
+      "reader": "ee74cb32483baa42a65c5053ff667af4adda27e0c38d9209d8301adcbdcf8bf5"
+    },
+    "timing": "Monotonic time in ms from final PTY Enter to libvterm Accepted cells. Nearest ranks. Unknowns and missing trials count as Infinity.",
+    "seed": 1473121,
+    "epochMs": 1797629400000,
+    "episodes": 120,
+    "transfers": 6,
+    "startingResources": [
+      1891,
+      13323
+    ],
+    "overlay": "New review, message, journal and request records. Reused each pilot seed. Fresh session per trial series. Both trials chose 2004. No dispatch.",
+    "intake": [
+      {
+        "size": 500,
+        "completed": 100,
+        "requested": 100,
+        "samples": [
+          865.665,
+          925.18,
+          987.237,
+          945.593,
+          955.813,
+          952.562,
+          1021.925,
+          971.841,
+          979.601,
+          1016.334,
+          960.985,
+          1003.153,
+          976.715,
+          991.805,
+          1023.398,
+          1035.622,
+          1025.132,
+          1040.233,
+          1022.849,
+          1023.527,
+          1046.356,
+          972.004,
+          916.94,
+          928.588,
+          932.361,
+          936.436,
+          911.952,
+          945.202,
+          978.423,
+          961.369,
+          945.747,
+          931.325,
+          915.904,
+          917.742,
+          919.421,
+          924.542,
+          913.538,
+          945.179,
+          939.924,
+          950.454,
+          1020.074,
+          901.427,
+          943.793,
+          909.839,
+          952.513,
+          950.857,
+          922.121,
+          952.606,
+          915.628,
+          952.918,
+          950.466,
+          927.746,
+          942.553,
+          904.35,
+          914.369,
+          922.041,
+          924.982,
+          924.115,
+          952.644,
+          1017.739,
+          949.912,
+          960.796,
+          963.228,
+          974.815,
+          942.76,
+          1019.349,
+          986.242,
+          986.269,
+          934.731,
+          957.855,
+          958.801,
+          992.003,
+          937.6,
+          965.438,
+          929.49,
+          942.235,
+          919.425,
+          924.628,
+          910.153,
+          897.501,
+          932.516,
+          872.34,
+          901.026,
+          895.013,
+          935.614,
+          894.151,
+          875.508,
+          872.148,
+          907.391,
+          984.057,
+          929.944,
+          954.824,
+          913.811,
+          931.957,
+          937.987,
+          949.821,
+          879.813,
+          941.364,
+          914.724,
+          885.703
+        ],
+        "percentiles": {
+          "50": 942.553,
+          "95": 1023.398,
+          "99": 1040.233,
+          "100": 1046.356
+        },
+        "gateMs": 1500,
+        "result": "PASS"
+      },
+      {
+        "size": 5000,
+        "completed": 100,
+        "requested": 100,
+        "samples": [
+          897.753,
+          907.688,
+          912.852,
+          926.535,
+          943.88,
+          981.426,
+          986.621,
+          961.877,
+          973.329,
+          952.708,
+          993.973,
+          963.879,
+          968.048,
+          1002.627,
+          971.489,
+          984.097,
+          1015.72,
+          1014.47,
+          1012.642,
+          1023.737,
+          991.176,
+          922.685,
+          936.015,
+          939.797,
+          921.253,
+          950.317,
+          947.627,
+          1010.858,
+          976.877,
+          939.151,
+          930.042,
+          934.529,
+          916.34,
+          935.926,
+          1000.956,
+          911.827,
+          941.318,
+          900.885,
+          936.125,
+          920.989,
+          920.89,
+          906.928,
+          914.984,
+          908.002,
+          895.603,
+          906.759,
+          922.541,
+          924.563,
+          949.791,
+          905.028,
+          922.541,
+          897.936,
+          896.147,
+          896.547,
+          901.342,
+          916.496,
+          923.324,
+          964.243,
+          930.337,
+          948.28,
+          968.185,
+          953.69,
+          924.681,
+          994.312,
+          980.784,
+          996.683,
+          935.556,
+          958.51,
+          945.411,
+          963.395,
+          958.361,
+          961.473,
+          918.837,
+          921.868,
+          929.961,
+          940.654,
+          929.837,
+          944.297,
+          935.394,
+          888.768,
+          865.844,
+          915.669,
+          895.95,
+          881.215,
+          902.009,
+          886.929,
+          908.814,
+          999.421,
+          962.831,
+          953.23,
+          919.053,
+          926.45,
+          923.031,
+          918.439,
+          928.256,
+          891.231,
+          897.848,
+          914.605,
+          860.302,
+          872.237
+        ],
+        "percentiles": {
+          "50": 930.042,
+          "95": 1002.627,
+          "99": 1015.72,
+          "100": 1023.737
+        },
+        "gateMs": 2000,
+        "result": "PASS"
+      }
+    ],
+    "pilots": [
+      {
+        "size": 500,
+        "completed": 0,
+        "requested": 100,
+        "samples": [],
+        "percentiles": {
+          "50": "Infinity",
+          "95": "Infinity",
+          "99": "Infinity",
+          "100": "Infinity"
+        },
+        "gateMs": 1500,
+        "result": "FAIL",
+        "failure": "Affirmative focus cleared before confirmation"
+      },
+      {
+        "size": 500,
+        "completed": 1,
+        "requested": 100,
+        "samples": [
+          923.197
+        ],
+        "percentiles": {
+          "50": "Infinity",
+          "95": "Infinity",
+          "99": "Infinity",
+          "100": "Infinity"
+        },
+        "gateMs": 1500,
+        "result": "FAIL",
+        "failure": "Tried to review during stale reading"
+      },
+      {
+        "size": 5000,
+        "completed": 0,
+        "requested": 100,
+        "samples": [],
+        "percentiles": {
+          "50": "Infinity",
+          "95": "Infinity",
+          "99": "Infinity",
+          "100": "Infinity"
+        },
+        "gateMs": 2000,
+        "result": "FAIL",
+        "failure": "Tried to review during stale reading"
+      }
+    ]
+  },
+  "race": {
+    "terminals": 2,
+    "requests": 1,
+    "key": "c7f5f689-4f74-45ab-92a4-a16a88c556e1",
+    "request": "r-be9a708bcfcbc0bb1a3ddfa8d0ad202c7aaf352e2329396174a2525895df9595"
+  },
+  "faults": {
+    "summary": [
+      "Subscriber denied get and status, oversized command closed",
+      "absent, session deletion and five denials",
+      "requests failed",
+      "after journal",
+      "requests failed",
+      "after slot",
+      "requests failed",
+      "after request",
+      "requests failed",
+      "replay, competing choice and conflict",
+      "succeeded",
+      "media succeeded",
+      "hoardarr-acquisition succeeded",
+      "download-provider succeeded",
+      "fixture persisted",
+      "Changed file held until restored",
+      "One durable fixture add and receipt"
+    ],
+    "changedFile": [
+      "complete",
+      "unknown",
+      "complete"
+    ],
+    "interruptedAdd": {
+      "wrapper": "succeeded",
+      "stepOk": false,
+      "fixturePersisted": true,
+      "uniqueInfoHashes": 1,
+      "receipts": 1
+    }
+  },
+  "compatibility": {
+    "deno": {
+      "passed": 153,
+      "failed": 0
+    },
+    "node": {
+      "passed": 37,
+      "failed": 0
+    },
+    "independentCells": 198,
+    "smoke": {
+      "requests": {
+        "passed": true,
+        "requests": 7,
+        "movies": 1,
+        "episodes": 5,
+        "checks": [
+          "invalid flags have zero effects",
+          "deferred submission",
+          "all scopes",
+          "exact episode isolation",
+          "automatic movies disabled",
+          "duplicate submission",
+          "shared progress",
+          "bounded series acquisition",
+          "verified delivery",
+          "busy owner",
+          "maintenance refusal",
+          "schedule preserved"
+        ]
+      },
+      "owner": "PASS",
+      "library": "PASS"
+    },
+    "terminal": [
+      "PASS node tests/terminal/demo.test.mjs",
+      "PASS node tests/terminal/compare.mjs --cells $OUT/frames",
+      "PASS python3 tests/terminal/check_frames.py $OUT/frames",
+      "PASS python3 tests/terminal/check_take.py",
+      "PASS python3 tests/terminal/capabilities.py",
+      "PASS python3 tests/terminal/pty_checks.py",
+      "PASS python3 tests/terminal/shared.py",
+      "PASS python3 tests/terminal/faults.py",
+      "PASS python3 tests/terminal/expiry.py",
+      "PASS python3 tests/terminal/ssh.py 500 40 1"
+    ],
+    "expiry": [
+      {
+        "size": 500,
+        "stale_after_expiry_ms": -37.65,
+        "timeout_s": 60.402,
+        "strict_recovery_ms": 874.313
+      },
+      {
+        "size": 5000,
+        "stale_after_expiry_ms": -36.708,
+        "timeout_s": 60.406,
+        "strict_recovery_ms": 1111.197
+      }
+    ],
+    "sshReadOnly": [
+      {
+        "size": 500,
+        "mode": "direct",
+        "rtt_ms": 80,
+        "down_KiB_s": 512,
+        "up_KiB_s": 128,
+        "echo_ms": {
+          "n": 40,
+          "p50": 91.34,
+          "p95": 100.068,
+          "p99": 100.786,
+          "max": 100.786
+        },
+        "echo_samples_ms": [
+          82.244,
+          91.34,
+          98.811,
+          88.676,
+          96.927,
+          86.021,
+          94.854,
+          84.739,
+          94.655,
+          81.947,
+          90.41,
+          100.127,
+          87.42,
+          95.782,
+          84.518,
+          91.891,
+          99.35,
+          88.446,
+          95.25,
+          83.747,
+          92.41,
+          100.786,
+          89.874,
+          95.962,
+          84.378,
+          90.753,
+          98.443,
+          85.438,
+          93.176,
+          83.04,
+          91.35,
+          100.068,
+          89.147,
+          98.214,
+          88.052,
+          95.649,
+          83.231,
+          91.358,
+          98.242,
+          86.713
+        ],
+        "send_interval_ms": {
+          "n": 39,
+          "p50": 50.0,
+          "p95": 50.024,
+          "p99": 50.087,
+          "max": 50.087
+        },
+        "skipped": [],
+        "dropped_frames": 0,
+        "missed_inputs": 0,
+        "timeouts": 0,
+        "active_wire_bytes_s": {
+          "up": 707.0,
+          "down": 1021.2
+        },
+        "active_pty_bytes_s": 232.7,
+        "elapsed_s": 2.037,
+        "opening_ms": 1996.16,
+        "opening_wire_bytes": {
+          "up": 0,
+          "down": 18644
+        },
+        "idle_s": 1.0,
+        "idle_wire_bytes": {
+          "up": 0,
+          "down": 236
+        },
+        "reader": "session"
+      },
+      {
+        "size": 500,
+        "mode": "tmux",
+        "rtt_ms": 80,
+        "down_KiB_s": 512,
+        "up_KiB_s": 128,
+        "echo_ms": {
+          "n": 40,
+          "p50": 91.625,
+          "p95": 100.177,
+          "p99": 102.084,
+          "max": 102.084
+        },
+        "echo_samples_ms": [
+          102.084,
+          94.137,
+          84.6,
+          96.439,
+          86.977,
+          97.718,
+          87.968,
+          99.098,
+          91.625,
+          82.797,
+          92.231,
+          83.414,
+          93.929,
+          85.705,
+          96.942,
+          88.022,
+          99.418,
+          91.668,
+          82.07,
+          92.494,
+          82.344,
+          95.168,
+          86.903,
+          97.825,
+          88.136,
+          100.177,
+          90.548,
+          81.828,
+          92.003,
+          83.799,
+          96.046,
+          86.119,
+          97.075,
+          87.931,
+          98.886,
+          89.206,
+          100.762,
+          90.839,
+          82.869,
+          93.414
+        ],
+        "send_interval_ms": {
+          "n": 39,
+          "p50": 50.002,
+          "p95": 50.018,
+          "p99": 50.073,
+          "max": 50.073
+        },
+        "skipped": [],
+        "dropped_frames": 0,
+        "missed_inputs": 0,
+        "timeouts": 0,
+        "active_wire_bytes_s": {
+          "up": 704.7,
+          "down": 2850.0
+        },
+        "active_pty_bytes_s": 2047.5,
+        "elapsed_s": 2.044,
+        "opening_ms": 2009.159,
+        "opening_wire_bytes": {
+          "up": 0,
+          "down": 16008
+        },
+        "idle_s": 1.001,
+        "idle_wire_bytes": {
+          "up": 0,
+          "down": 0
+        },
+        "reader": "session"
+      },
+      {
+        "size": 500,
+        "mode": "direct",
+        "rtt_ms": 160,
+        "down_KiB_s": 64,
+        "up_KiB_s": 64,
+        "echo_ms": {
+          "n": 40,
+          "p50": 171.408,
+          "p95": 180.052,
+          "p99": 180.908,
+          "max": 180.908
+        },
+        "echo_samples_ms": [
+          177.197,
+          167.197,
+          176.712,
+          167.756,
+          178.023,
+          169.579,
+          180.908,
+          171.408,
+          163.142,
+          172.656,
+          163.175,
+          175.013,
+          166.37,
+          176.914,
+          168.017,
+          180.898,
+          171.709,
+          162.568,
+          173.402,
+          163.684,
+          172.336,
+          163.702,
+          175.23,
+          164.858,
+          174.922,
+          167.036,
+          177.647,
+          168.519,
+          178.367,
+          169.246,
+          179.975,
+          168.631,
+          179.391,
+          169.192,
+          180.052,
+          169.731,
+          179.364,
+          169.033,
+          177.394,
+          166.772
+        ],
+        "send_interval_ms": {
+          "n": 39,
+          "p50": 50.0,
+          "p95": 50.072,
+          "p99": 50.2,
+          "max": 50.2
+        },
+        "skipped": [],
+        "dropped_frames": 0,
+        "missed_inputs": 0,
+        "timeouts": 0,
+        "active_wire_bytes_s": {
+          "up": 680.3,
+          "down": 982.6
+        },
+        "active_pty_bytes_s": 223.9,
+        "elapsed_s": 2.117,
+        "opening_ms": 2069.439,
+        "opening_wire_bytes": {
+          "up": 0,
+          "down": 18644
+        },
+        "idle_s": 1.001,
+        "idle_wire_bytes": {
+          "up": 0,
+          "down": 0
+        },
+        "reader": "session"
+      },
+      {
+        "size": 500,
+        "mode": "tmux",
+        "rtt_ms": 160,
+        "down_KiB_s": 64,
+        "up_KiB_s": 64,
+        "echo_ms": {
+          "n": 40,
+          "p50": 175.555,
+          "p95": 181.653,
+          "p99": 228.548,
+          "max": 228.548
+        },
+        "echo_samples_ms": [
+          175.639,
+          166.182,
+          178.489,
+          168.87,
+          181.653,
+          172.05,
+          182.318,
+          173.554,
+          164.284,
+          175.555,
+          166.966,
+          176.256,
+          165.797,
+          176.321,
+          167.661,
+          178.435,
+          168.215,
+          180.42,
+          170.324,
+          178.605,
+          228.548,
+          180.183,
+          170.198,
+          178.674,
+          168.565,
+          179.8,
+          169.048,
+          179.408,
+          169.672,
+          180.057,
+          169.387,
+          180.384,
+          169.46,
+          178.796,
+          167.675,
+          179.233,
+          169.999,
+          180.743,
+          170.113,
+          181.112
+        ],
+        "send_interval_ms": {
+          "n": 39,
+          "p50": 50.001,
+          "p95": 50.065,
+          "p99": 50.204,
+          "max": 50.204
+        },
+        "skipped": [],
+        "dropped_frames": 0,
+        "missed_inputs": 0,
+        "timeouts": 0,
+        "active_wire_bytes_s": {
+          "up": 675.7,
+          "down": 2729.0
+        },
+        "active_pty_bytes_s": 1961.8,
+        "elapsed_s": 2.131,
+        "opening_ms": 2071.349,
+        "opening_wire_bytes": {
+          "up": 0,
+          "down": 16072
+        },
+        "idle_s": 1.001,
+        "idle_wire_bytes": {
+          "up": 0,
+          "down": 0
+        },
+        "reader": "session"
+      }
+    ]
+  },
+  "otherAttempts": [
+    {
+      "result": "FAIL",
+      "test": "Restricted sandbox compatibility",
+      "passed": 144,
+      "failed": 9,
+      "cause": "Unix socket listen prohibited. Repeated in a disconnected network namespace."
+    },
+    {
+      "result": "FAIL",
+      "test": "Fault pilot",
+      "cause": "Expected a nested report that Swamp did not write. Inspected wrapper reports and saved step. Recovered the same fixture, then repeated from scratch."
+    },
+    {
+      "result": "FAIL",
+      "test": "Initial fixture setup",
+      "cause": "Wrong offline dependency cache and unsupported type describe directory option. Corrected before measuring."
+    },
+    {
+      "test": "First guest layer build",
+      "result": "FAIL",
+      "cause": "Ubuntu package mirror DNS. Retry used same public bundle."
+    },
+    {
+      "test": "First guest intake",
+      "result": "FAIL",
+      "cause": "Offline application cache excludes a test-only package. No confirmations. Unknown displayed.",
+      "run": [
+        {
+          "guest_offset_ms": 2.868736,
+          "uncertainty_ms": 4.632857,
+          "clock_samples": 10,
+          "host_load": [
+            5.44091796875,
+            3.90771484375,
+            3.48388671875
+          ],
+          "host_kernel": "7.3.8-4-omarchy",
+          "calibration_ms": [
+            [
+              5.9024715,
+              3.68512
+            ],
+            [
+              5.1893225,
+              3.494656
+            ],
+            [
+              4.9181895,
+              3.069184
+            ],
+            [
+              4.8337705,
+              3.0528
+            ],
+            [
+              4.6597015,
+              2.916608
+            ],
+            [
+              4.632857,
+              2.868736
+            ],
+            [
+              4.83689,
+              2.986752
+            ],
+            [
+              5.6621735,
+              3.491328
+            ],
+            [
+              5.103403,
+              3.281408
+            ],
+            [
+              4.651647,
+              3.08992
+            ]
+          ],
+          "clocks": "same guest for all timed operations"
+        },
+        {
+          "storage": "9p",
+          "cpus": 4,
+          "memory_KiB": 3997760,
+          "swap": false,
+          "kernel": "7.0.0-38-generic",
+          "programs": {
+            "20261105.030003.0-sha.363a1dad.hoardarr.2": "8fba6570d1543bff1d1e22b545f35306b0e6a0827e9f3c053762e79d409f30f1",
+            "20261105.030003.0-sha.363a1dad.hoardarr.4": "ee74cb32483baa42a65c5053ff667af4adda27e0c38d9209d8301adcbdcf8bf5",
+            "20261105.030003.0-sha.363a1dad": "76dee1c4138de46aea5c530f0b84c45980b5e3b6da934a40b5e8fd32ff146ad3",
+            "node": "v22.21.1",
+            "deno": "deno 2.9.8 (stable, release, x86_64-unknown-linux-gnu)"
+          },
+          "load": [
+            0.35107421875,
+            0.08056640625,
+            0.0263671875
+          ]
+        },
+        {
+          "reader": "companion",
+          "size": 500,
+          "sha256": "ee74cb32483baa42a65c5053ff667af4adda27e0c38d9209d8301adcbdcf8bf5",
+          "writer_sha256": "8fba6570d1543bff1d1e22b545f35306b0e6a0827e9f3c053762e79d409f30f1",
+          "storage": "DevVM durable 9p",
+          "official_sha256": "76dee1c4138de46aea5c530f0b84c45980b5e3b6da934a40b5e8fd32ff146ad3",
+          "pinned": "20261105.030003.0-sha.363a1dad.hoardarr.4",
+          "official": "swamp 20261105.030003.0-sha.363a1dad",
+          "load": [
+            0.35107421875,
+            0.08056640625,
+            0.0263671875
+          ],
+          "driver_cpus": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "kernel": "7.0.0-38-generic",
+          "seed": 1473121,
+          "starting_resources": 1891,
+          "time_utc": "2026-12-21T00:01:51Z",
+          "binaries": {
+            "deno": "368bca08999e02c6911b8f248167b582276b1f547db5712b6e736d7eda1dbda7",
+            "node": "92181daccf61361e7c54d6404a3e2c2307a916d076492e3c0b388e6e5f86a854"
+          },
+          "sources": {
+            "src/owner/catalog-binding.ts": "bdbae442160156da0531ae61dbd50d3e48d1bdd50bec8c9cbe71f2e2b9e062a0",
+            "src/owner/catalog-client.ts": "c259b5ba38340a0ed84f0ab192d6c9a2d62b42c18d18351bcedb6359a3bd9a5a",
+            "src/owner/catalog-engine.ts": "3bf2b0bbb48e4fdb14a41fe77bda56bb640be440dd3e2d92b645835b0adf52b9",
+            "src/owner/catalog-library.ts": "0f8f97fe458a9bd5437cd1435c5e1769173f787c94a8c85bf90a48fc911d7510",
+            "src/owner/catalog-model.ts": "906edf5026940077c08e8d3893c3698b23ff370f66a1a1679496745746af4dee",
+            "src/owner/catalog-notices.ts": "b40bb4a85f0058f3996ad3d80a4cb98820b888f8fb7a4bc253b706cf81e40b99",
+            "src/owner/catalog-state.ts": "42198a5f8dcdbef4965e517c6f81b1f616cc461748b7d9e16d969bf3526d101e",
+            "src/owner/catalog-worker.ts": "11d3b19835d8dac2db44277f3cbce8ed7c04a8d5962942268b9f973ca9cb7496",
+            "src/owner/commands.ts": "45d214b2d49ac8997495339bb967369abb1f8be2708a33f8eb318e4149a3f8cc",
+            "src/owner/paged-source.ts": "bdcb2bd3a443541433a1090e5628cc35069885717ce91e9c4f374aeb34d0ec7a",
+            "src/owner/projection.ts": "fd31e28beaac09fe655b451ba20390722af722d08a24783c0e975ffa6d3ac310",
+            "src/owner/protocol.ts": "27afe619146fb634e455ee346ffc967339d4bad01fb8cc4f920f47e5f92cfaf2",
+            "src/owner/reviews.ts": "88412f305f8f97357e550c3ec9203f22957b94ef266f2c1627718493b0035f2d",
+            "src/owner/service.ts": "ad425e6b1510c2c74f939bb209862da0110d0e381b46fd54e365b1e5c5411755",
+            "src/owner/stats.ts": "6828f03de321776aad7062d90d2c69f656c599df18963827296e845374382e0a",
+            "src/owner/view.ts": "5f949a94cd60d72246496c55976111f4e3f608f066e5ea89196b0658d39d0dd4",
+            "src/owner/window.ts": "bd1e6f6ddf5d6e2922e1a9381eb0bc64befd5713d575ebec1c8449f55fbcc6a3",
+            "src/owner_trace.ts": "96bba3540f8db51ec4ad9a990095679fce6a61a503e83d4a3ec62cc32e6a79fa",
+            "src/query_session.ts": "85d5369ae19741a7c166a60244854d2e398412d1719bfdd65f67a32db6548df0",
+            "src/swamp.ts": "2afa489f0560dc2adb333d56ddeb4eca3aea111fb4c636425d8a2e8c83005a53",
+            "terminal/art.mjs": "a753ec89cb77154c5db15690b93693bd6b2713e978d1ae792fce7843cb3cd76e",
+            "terminal/commands.mjs": "37d315691415cf23f5e8a18a30336cf46d74c514ed07e5d8c6f3ec135e9e8cbf",
+            "terminal/hoardarr": "8818607facf389e0547e942a84f4896ac307de2ec2c455c43a4acd362285b12b",
+            "terminal/input.mjs": "c42921076b3d53e10c19a79ed92e6331fc28dbaa3fed60c823f618a538c40498",
+            "terminal/layout.mjs": "ac5f4f844c92ed86fe092ea02034cd6696905af3aa1b20cfbbcce3e7628361b9",
+            "terminal/light.json": "4a7b954ef81796f99af9c8f355ea80dba35e50f9414f2ef4f91ce481205e7813",
+            "terminal/main.mjs": "945ecb496b66d08aa2cd8410c2ec8da0bf8697133ab938d2e7fa9cf678033f9e",
+            "terminal/model.mjs": "2a2a3a3f7ffb7e092aab3ceba997cdb653a828c6719e283b1bd4d8df5e2f5761",
+            "terminal/posters.mjs": "15043276ad1f7cb83c82f70315a45554a8670bebb07605bbc6ac2775f1e51a49",
+            "terminal/screen.mjs": "722f2d3e045b91eea60a6edb1c3bc386df9b48f5903a1ced50c4614eebd43dd9",
+            "terminal/session.mjs": "99dae1094da2ca9d22a34501b1591c8ee5d9634f46b8d4bdad2d48299ad23c0a",
+            "terminal/shared.mjs": "76ff5b1aef4cf039fb314b0ee0d8d1dae042afa73f693620145b9d33dfb42951",
+            "terminal/view.mjs": "eedfeb88fef71c4b0266eacdd4c4b55ebe414d1efaf98d07b3b4225c8c4c80ec",
+            "terminal/widgets.mjs": "a29de78e33c4dc50c22a41115922d550a589fa99c12209844fe009bfb4089b94",
+            "tests/owner_perf/seed.ts": "b7524342ba3c7bc91868c79c82cca19984215d7ec329e733ab4ebe58aaa5d3f7",
+            "tests/terminal/compare_readers.ts": "b3104c371ca18f2a0135f488b5edfea780ba4192160e2f9f22fb446bea5401a7",
+            "tests/terminal/serve_fixture.ts": "40e3a12718a989b6b92b72f1dd61ba48ceb1ffaae74bb80d81e9933a77b2103a",
+            "tests/terminal/storage_server.ts": "fd259a81985f8cd7bc5cca1fd55b5399950ba9e124f53a9df39b445f43d75d4e",
+            "tests/terminal/storage_writer.ts": "00caa5129e18bb65a5df544acfbe7df9a9bafa32e150c80d67174da27f784d9c"
+          },
+          "comparison": {
+            "size": 500,
+            "resources": 1890,
+            "sessionMs": 2219.02991,
+            "pagedMs": 21098.263729000002,
+            "directMs": 4720.543640999997,
+            "oracle": "9p direct export",
+            "descriptorsSha256": "aba902b3575cf3f693719a405aa375a8505e1b552acd466d2fc597f063590cde",
+            "projectionSha256": "ebae1125d78ebc016d52a59d5ad3fb82a06b813f4776c4ab4e2e30b73b5d1a56",
+            "entriesSha256": "b3ef22eba76405e1941d5948617a7a47cc1d2c10a4d8d00fd4ad4b344c127d0f"
+          }
+        },
+        {
+          "size": 500,
+          "completed": 0,
+          "requested": 100,
+          "samples": [],
+          "percentiles": {
+            "50": "Infinity",
+            "95": "Infinity",
+            "99": "Infinity",
+            "100": "Infinity"
+          }
+        }
+      ]
+    },
+    {
+      "test": "Guest dependency preflight",
+      "result": "FAIL",
+      "cause": "Unsupported deno cache flag. Replaced with offline module import check."
+    }
+  ],
+  "matrix": {
+    "namedEpisodeSshLossRestartStatusOnly": "PASS",
+    "duplicateTwoPTY": "PASS",
+    "beforeKeyAndSessionDeletion": "PASS",
+    "reserveSlotChildCrashReplay": "PASS",
+    "changedPayloadConflict": "PASS",
+    "staleChoiceAndExpiry": "PASS",
+    "payloadDamageHold": "PASS",
+    "interruptedFixtureAdd": "PASS",
+    "readOnlyAndRoleSeparation": "PASS",
+    "wrongInstallationGeneration": "PASS",
+    "slowSubscriberAndNoReplyNotice": "PASS",
+    "cliV1IndependentAgreement": "PASS",
+    "terminalCompatibility": "PASS",
+    "intakePilotDrivers": "FAIL",
+    "hostIntake500Proxy": "PASS",
+    "hostIntake5000Proxy": "PASS",
+    "multiUidEnrolment": "UNTESTED",
+    "composeCommands": "UNTESTED",
+    "referenceReattach100": "UNTESTED",
+    "milestone2SeparateSaturation": "FAIL",
+    "guestPilot": "FAIL",
+    "guestIntake500": "FAIL",
+    "guestIntake5000": "FAIL"
+  },
+  "guest": {
+    "image": {
+      "devvm": "0.1.1-rc.3",
+      "export": "7475a1e5a8f24ee41fe88fd2166bfdf0524304647fba9c51df7d94a2b16eea70",
+      "layer": "hoardarr-perf-2bb2bece",
+      "lima": "2.3.0",
+      "manifest": "95304f33b87aa80d08b0f2d0ad1afd662e0f89d95070dcb0ea47ebc165a575fc",
+      "qualification": true,
+      "runtime": "35e9b42d08b027916f653ac06775f550d36808c4a00d36ab1ee8832b1a63209d",
+      "ubuntu": {
+        "image": "ubuntu-26.04-server-cloudimg-amd64.img",
+        "release": "release-20261016",
+        "sha256": "5645d0318ad21f643ebb1ac4567514620e9893380b07b0201fda163baa5b7eb5"
+      }
+    },
+    "profile": "DevVM. Fresh synthetic store per size. Same clock for PTY write and observed cells. Fixed 2004 episode, no dispatch. Native .2 writer, .4 reader.",
+    "intake": [
+      {
+        "calibration": {
+          "guest_offset_ms": 2.460672,
+          "uncertainty_ms": 4.5798855,
+          "clock_samples": 10,
+          "host_load": [
+            2.46533203125,
+            3.6025390625,
+            3.50634765625
+          ],
+          "host_kernel": "7.3.8-4-omarchy",
+          "calibration_ms": [
+            [
+              5.478943,
+              3.14496
+            ],
+            [
+              4.714789,
+              2.60224
+            ],
+            [
+              4.5798855,
+              2.460672
+            ],
+            [
+              4.590675,
+              2.27968
+            ],
+            [
+              4.6679395,
+              2.431488
+            ],
+            [
+              4.9327475,
+              2.550784
+            ],
+            [
+              4.703039,
+              2.419968
+            ],
+            [
+              4.6652845,
+              2.52544
+            ],
+            [
+              4.599615,
+              2.532608
+            ],
+            [
+              5.0900915,
+              2.774784
+            ]
+          ],
+          "clocks": "same guest for all timed operations"
+        },
+        "host": {
+          "storage": "9p",
+          "cpus": 4,
+          "memory_KiB": 3997760,
+          "swap": false,
+          "kernel": "7.0.0-38-generic",
+          "programs": {
+            "20261105.030003.0-sha.363a1dad.hoardarr.2": "8fba6570d1543bff1d1e22b545f35306b0e6a0827e9f3c053762e79d409f30f1",
+            "20261105.030003.0-sha.363a1dad.hoardarr.4": "ee74cb32483baa42a65c5053ff667af4adda27e0c38d9209d8301adcbdcf8bf5",
+            "20261105.030003.0-sha.363a1dad": "76dee1c4138de46aea5c530f0b84c45980b5e3b6da934a40b5e8fd32ff146ad3",
+            "node": "v22.21.1",
+            "deno": "deno 2.9.8 (stable, release, x86_64-unknown-linux-gnu)"
+          },
+          "load": [
+            0.6826171875,
+            0.78955078125,
+            0.39697265625
+          ]
+        },
+        "profile": {
+          "reader": "companion",
+          "size": 500,
+          "sha256": "ee74cb32483baa42a65c5053ff667af4adda27e0c38d9209d8301adcbdcf8bf5",
+          "writer_sha256": "8fba6570d1543bff1d1e22b545f35306b0e6a0827e9f3c053762e79d409f30f1",
+          "storage": "DevVM durable 9p",
+          "official_sha256": "76dee1c4138de46aea5c530f0b84c45980b5e3b6da934a40b5e8fd32ff146ad3",
+          "pinned": "20261105.030003.0-sha.363a1dad.hoardarr.4",
+          "official": "swamp 20261105.030003.0-sha.363a1dad",
+          "load": [
+            0.6826171875,
+            0.78955078125,
+            0.39697265625
+          ],
+          "driver_cpus": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "kernel": "7.0.0-38-generic",
+          "seed": 1473121,
+          "starting_resources": 1891,
+          "time_utc": "2026-12-21T00:08:21Z",
+          "binaries": {
+            "deno": "368bca08999e02c6911b8f248167b582276b1f547db5712b6e736d7eda1dbda7",
+            "node": "92181daccf61361e7c54d6404a3e2c2307a916d076492e3c0b388e6e5f86a854"
+          },
+          "sources": {
+            "src/owner/catalog-binding.ts": "bdbae442160156da0531ae61dbd50d3e48d1bdd50bec8c9cbe71f2e2b9e062a0",
+            "src/owner/catalog-client.ts": "c259b5ba38340a0ed84f0ab192d6c9a2d62b42c18d18351bcedb6359a3bd9a5a",
+            "src/owner/catalog-engine.ts": "3bf2b0bbb48e4fdb14a41fe77bda56bb640be440dd3e2d92b645835b0adf52b9",
+            "src/owner/catalog-library.ts": "0f8f97fe458a9bd5437cd1435c5e1769173f787c94a8c85bf90a48fc911d7510",
+            "src/owner/catalog-model.ts": "906edf5026940077c08e8d3893c3698b23ff370f66a1a1679496745746af4dee",
+            "src/owner/catalog-notices.ts": "b40bb4a85f0058f3996ad3d80a4cb98820b888f8fb7a4bc253b706cf81e40b99",
+            "src/owner/catalog-state.ts": "42198a5f8dcdbef4965e517c6f81b1f616cc461748b7d9e16d969bf3526d101e",
+            "src/owner/catalog-worker.ts": "11d3b19835d8dac2db44277f3cbce8ed7c04a8d5962942268b9f973ca9cb7496",
+            "src/owner/commands.ts": "45d214b2d49ac8997495339bb967369abb1f8be2708a33f8eb318e4149a3f8cc",
+            "src/owner/paged-source.ts": "bdcb2bd3a443541433a1090e5628cc35069885717ce91e9c4f374aeb34d0ec7a",
+            "src/owner/projection.ts": "fd31e28beaac09fe655b451ba20390722af722d08a24783c0e975ffa6d3ac310",
+            "src/owner/protocol.ts": "27afe619146fb634e455ee346ffc967339d4bad01fb8cc4f920f47e5f92cfaf2",
+            "src/owner/reviews.ts": "88412f305f8f97357e550c3ec9203f22957b94ef266f2c1627718493b0035f2d",
+            "src/owner/service.ts": "ad425e6b1510c2c74f939bb209862da0110d0e381b46fd54e365b1e5c5411755",
+            "src/owner/stats.ts": "6828f03de321776aad7062d90d2c69f656c599df18963827296e845374382e0a",
+            "src/owner/view.ts": "5f949a94cd60d72246496c55976111f4e3f608f066e5ea89196b0658d39d0dd4",
+            "src/owner/window.ts": "bd1e6f6ddf5d6e2922e1a9381eb0bc64befd5713d575ebec1c8449f55fbcc6a3",
+            "src/owner_trace.ts": "96bba3540f8db51ec4ad9a990095679fce6a61a503e83d4a3ec62cc32e6a79fa",
+            "src/query_session.ts": "85d5369ae19741a7c166a60244854d2e398412d1719bfdd65f67a32db6548df0",
+            "src/swamp.ts": "2afa489f0560dc2adb333d56ddeb4eca3aea111fb4c636425d8a2e8c83005a53",
+            "terminal/art.mjs": "a753ec89cb77154c5db15690b93693bd6b2713e978d1ae792fce7843cb3cd76e",
+            "terminal/commands.mjs": "37d315691415cf23f5e8a18a30336cf46d74c514ed07e5d8c6f3ec135e9e8cbf",
+            "terminal/hoardarr": "8818607facf389e0547e942a84f4896ac307de2ec2c455c43a4acd362285b12b",
+            "terminal/input.mjs": "c42921076b3d53e10c19a79ed92e6331fc28dbaa3fed60c823f618a538c40498",
+            "terminal/layout.mjs": "ac5f4f844c92ed86fe092ea02034cd6696905af3aa1b20cfbbcce3e7628361b9",
+            "terminal/light.json": "4a7b954ef81796f99af9c8f355ea80dba35e50f9414f2ef4f91ce481205e7813",
+            "terminal/main.mjs": "945ecb496b66d08aa2cd8410c2ec8da0bf8697133ab938d2e7fa9cf678033f9e",
+            "terminal/model.mjs": "2a2a3a3f7ffb7e092aab3ceba997cdb653a828c6719e283b1bd4d8df5e2f5761",
+            "terminal/posters.mjs": "15043276ad1f7cb83c82f70315a45554a8670bebb07605bbc6ac2775f1e51a49",
+            "terminal/screen.mjs": "722f2d3e045b91eea60a6edb1c3bc386df9b48f5903a1ced50c4614eebd43dd9",
+            "terminal/session.mjs": "99dae1094da2ca9d22a34501b1591c8ee5d9634f46b8d4bdad2d48299ad23c0a",
+            "terminal/shared.mjs": "76ff5b1aef4cf039fb314b0ee0d8d1dae042afa73f693620145b9d33dfb42951",
+            "terminal/view.mjs": "eedfeb88fef71c4b0266eacdd4c4b55ebe414d1efaf98d07b3b4225c8c4c80ec",
+            "terminal/widgets.mjs": "a29de78e33c4dc50c22a41115922d550a589fa99c12209844fe009bfb4089b94",
+            "tests/owner_perf/seed.ts": "b7524342ba3c7bc91868c79c82cca19984215d7ec329e733ab4ebe58aaa5d3f7",
+            "tests/terminal/compare_readers.ts": "b3104c371ca18f2a0135f488b5edfea780ba4192160e2f9f22fb446bea5401a7",
+            "tests/terminal/serve_fixture.ts": "40e3a12718a989b6b92b72f1dd61ba48ceb1ffaae74bb80d81e9933a77b2103a",
+            "tests/terminal/storage_server.ts": "fd259a81985f8cd7bc5cca1fd55b5399950ba9e124f53a9df39b445f43d75d4e",
+            "tests/terminal/storage_writer.ts": "00caa5129e18bb65a5df544acfbe7df9a9bafa32e150c80d67174da27f784d9c"
+          },
+          "comparison": {
+            "size": 500,
+            "resources": 1890,
+            "sessionMs": 2183.4026769999996,
+            "pagedMs": 20984.177397,
+            "directMs": 4594.499513999999,
+            "oracle": "9p direct export",
+            "descriptorsSha256": "cbe9da85e2f5af753af3d6d58b7688c810767525c93a02d3cbecc25c8d11d598",
+            "projectionSha256": "ebae1125d78ebc016d52a59d5ad3fb82a06b813f4776c4ab4e2e30b73b5d1a56",
+            "entriesSha256": "d39c204214369c25f57432079b539e8d33077da39a2ea0375175bc55fbe179ce"
+          }
+        },
+        "intake": {
+          "size": 500,
+          "completed": 100,
+          "requested": 100,
+          "samples": [
+            1924.507,
+            1941.224,
+            1926.636,
+            1956.366,
+            1939.436,
+            1927.707,
+            1982.073,
+            2067.935,
+            1944.099,
+            1968.02,
+            1998.704,
+            2042.532,
+            1971.193,
+            2016.544,
+            2131.464,
+            2110.421,
+            2089.738,
+            2068.573,
+            2075.309,
+            2110.497,
+            2073.738,
+            2117.37,
+            1984.067,
+            2021.338,
+            2024.879,
+            1993.783,
+            1943.279,
+            1950.473,
+            1916.234,
+            1992.346,
+            2000.509,
+            1954.214,
+            2045.371,
+            1962.177,
+            1977.05,
+            1972.632,
+            1947.891,
+            1944.826,
+            1998.792,
+            1989.476,
+            1966.912,
+            2066.974,
+            1974.143,
+            1996.431,
+            1957.282,
+            1976.509,
+            1968.439,
+            1973.416,
+            2021.721,
+            2003.138,
+            2076.805,
+            1976.878,
+            2036.411,
+            1975.953,
+            2007.184,
+            1909.795,
+            1944.018,
+            1988.509,
+            1960.277,
+            2017.605,
+            2039.483,
+            2095.385,
+            2535.228,
+            2073.415,
+            2086.003,
+            2101.333,
+            2075.463,
+            1942.95,
+            2020.87,
+            1939.595,
+            2000.901,
+            2013.355,
+            1974.537,
+            1975.046,
+            1967.278,
+            1945.642,
+            1989.817,
+            2070.777,
+            1978.278,
+            1982.352,
+            1972.795,
+            1976.767,
+            2003.169,
+            1986.827,
+            1995.194,
+            2029.361,
+            2063.413,
+            1959.939,
+            1974.491,
+            2012.309,
+            2010.076,
+            1949.466,
+            2031.61,
+            1984.04,
+            1970.787,
+            2018.45,
+            1984.64,
+            2016.189,
+            1974.57,
+            1970.072
+          ],
+          "percentiles": {
+            "50": 1986.827,
+            "95": 2101.333,
+            "99": 2131.464,
+            "100": 2535.228
+          },
+          "gateMs": 1500,
+          "result": "FAIL"
+        },
+        "current": {
+          "confirmed": 649,
+          "current": 342,
+          "age_ms": {
+            "n": 342,
+            "p50": 69,
+            "p95": 99,
+            "p99": 109,
+            "max": 125
+          },
+          "matched": [
+            "observed",
+            "generation",
+            "rows"
+          ],
+          "inventories_per_read": 1
+        },
+        "seedLog": [
+          "movie-catalog 380 34668",
+          "episode-catalog 120 12642",
+          "requests 234 26702",
+          "pipeline 776 80894",
+          "artwork 381 39870"
+        ],
+        "requestsMatched": 100
+      },
+      {
+        "calibration": {
+          "guest_offset_ms": 0.658432,
+          "uncertainty_ms": 4.1748305,
+          "clock_samples": 10,
+          "host_load": [
+            2.94677734375,
+            2.98046875,
+            3.28271484375
+          ],
+          "host_kernel": "7.3.8-4-omarchy",
+          "calibration_ms": [
+            [
+              4.788096,
+              1.112576
+            ],
+            [
+              4.6208015,
+              0.962048
+            ],
+            [
+              4.2788545,
+              0.625664
+            ],
+            [
+              4.1748305,
+              0.658432
+            ],
+            [
+              4.329404,
+              0.625408
+            ],
+            [
+              4.3530435,
+              0.70656
+            ],
+            [
+              4.351189,
+              0.671744
+            ],
+            [
+              4.476443,
+              0.98048
+            ],
+            [
+              4.3045395,
+              0.717824
+            ],
+            [
+              4.316099,
+              0.721408
+            ]
+          ],
+          "clocks": "same guest for all timed operations"
+        },
+        "host": {
+          "storage": "9p",
+          "cpus": 4,
+          "memory_KiB": 3997760,
+          "swap": false,
+          "kernel": "7.0.0-38-generic",
+          "programs": {
+            "20261105.030003.0-sha.363a1dad.hoardarr.2": "8fba6570d1543bff1d1e22b545f35306b0e6a0827e9f3c053762e79d409f30f1",
+            "20261105.030003.0-sha.363a1dad.hoardarr.4": "ee74cb32483baa42a65c5053ff667af4adda27e0c38d9209d8301adcbdcf8bf5",
+            "20261105.030003.0-sha.363a1dad": "76dee1c4138de46aea5c530f0b84c45980b5e3b6da934a40b5e8fd32ff146ad3",
+            "node": "v22.21.1",
+            "deno": "deno 2.9.8 (stable, release, x86_64-unknown-linux-gnu)"
+          },
+          "load": [
+            1.18994140625,
+            1.01904296875,
+            0.810546875
+          ]
+        },
+        "profile": {
+          "reader": "companion",
+          "size": 5000,
+          "sha256": "ee74cb32483baa42a65c5053ff667af4adda27e0c38d9209d8301adcbdcf8bf5",
+          "writer_sha256": "8fba6570d1543bff1d1e22b545f35306b0e6a0827e9f3c053762e79d409f30f1",
+          "storage": "DevVM durable 9p",
+          "official_sha256": "76dee1c4138de46aea5c530f0b84c45980b5e3b6da934a40b5e8fd32ff146ad3",
+          "pinned": "20261105.030003.0-sha.363a1dad.hoardarr.4",
+          "official": "swamp 20261105.030003.0-sha.363a1dad",
+          "load": [
+            1.17431640625,
+            1.0185546875,
+            0.81201171875
+          ],
+          "driver_cpus": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "kernel": "7.0.0-38-generic",
+          "seed": 1473121,
+          "starting_resources": 13323,
+          "time_utc": "2026-12-21T00:24:45Z",
+          "binaries": {
+            "deno": "368bca08999e02c6911b8f248167b582276b1f547db5712b6e736d7eda1dbda7",
+            "node": "92181daccf61361e7c54d6404a3e2c2307a916d076492e3c0b388e6e5f86a854"
+          },
+          "sources": {
+            "src/owner/catalog-binding.ts": "bdbae442160156da0531ae61dbd50d3e48d1bdd50bec8c9cbe71f2e2b9e062a0",
+            "src/owner/catalog-client.ts": "c259b5ba38340a0ed84f0ab192d6c9a2d62b42c18d18351bcedb6359a3bd9a5a",
+            "src/owner/catalog-engine.ts": "3bf2b0bbb48e4fdb14a41fe77bda56bb640be440dd3e2d92b645835b0adf52b9",
+            "src/owner/catalog-library.ts": "0f8f97fe458a9bd5437cd1435c5e1769173f787c94a8c85bf90a48fc911d7510",
+            "src/owner/catalog-model.ts": "906edf5026940077c08e8d3893c3698b23ff370f66a1a1679496745746af4dee",
+            "src/owner/catalog-notices.ts": "b40bb4a85f0058f3996ad3d80a4cb98820b888f8fb7a4bc253b706cf81e40b99",
+            "src/owner/catalog-state.ts": "42198a5f8dcdbef4965e517c6f81b1f616cc461748b7d9e16d969bf3526d101e",
+            "src/owner/catalog-worker.ts": "11d3b19835d8dac2db44277f3cbce8ed7c04a8d5962942268b9f973ca9cb7496",
+            "src/owner/commands.ts": "45d214b2d49ac8997495339bb967369abb1f8be2708a33f8eb318e4149a3f8cc",
+            "src/owner/paged-source.ts": "bdcb2bd3a443541433a1090e5628cc35069885717ce91e9c4f374aeb34d0ec7a",
+            "src/owner/projection.ts": "fd31e28beaac09fe655b451ba20390722af722d08a24783c0e975ffa6d3ac310",
+            "src/owner/protocol.ts": "27afe619146fb634e455ee346ffc967339d4bad01fb8cc4f920f47e5f92cfaf2",
+            "src/owner/reviews.ts": "88412f305f8f97357e550c3ec9203f22957b94ef266f2c1627718493b0035f2d",
+            "src/owner/service.ts": "ad425e6b1510c2c74f939bb209862da0110d0e381b46fd54e365b1e5c5411755",
+            "src/owner/stats.ts": "6828f03de321776aad7062d90d2c69f656c599df18963827296e845374382e0a",
+            "src/owner/view.ts": "5f949a94cd60d72246496c55976111f4e3f608f066e5ea89196b0658d39d0dd4",
+            "src/owner/window.ts": "bd1e6f6ddf5d6e2922e1a9381eb0bc64befd5713d575ebec1c8449f55fbcc6a3",
+            "src/owner_trace.ts": "96bba3540f8db51ec4ad9a990095679fce6a61a503e83d4a3ec62cc32e6a79fa",
+            "src/query_session.ts": "85d5369ae19741a7c166a60244854d2e398412d1719bfdd65f67a32db6548df0",
+            "src/swamp.ts": "2afa489f0560dc2adb333d56ddeb4eca3aea111fb4c636425d8a2e8c83005a53",
+            "terminal/art.mjs": "a753ec89cb77154c5db15690b93693bd6b2713e978d1ae792fce7843cb3cd76e",
+            "terminal/commands.mjs": "37d315691415cf23f5e8a18a30336cf46d74c514ed07e5d8c6f3ec135e9e8cbf",
+            "terminal/hoardarr": "8818607facf389e0547e942a84f4896ac307de2ec2c455c43a4acd362285b12b",
+            "terminal/input.mjs": "c42921076b3d53e10c19a79ed92e6331fc28dbaa3fed60c823f618a538c40498",
+            "terminal/layout.mjs": "ac5f4f844c92ed86fe092ea02034cd6696905af3aa1b20cfbbcce3e7628361b9",
+            "terminal/light.json": "4a7b954ef81796f99af9c8f355ea80dba35e50f9414f2ef4f91ce481205e7813",
+            "terminal/main.mjs": "945ecb496b66d08aa2cd8410c2ec8da0bf8697133ab938d2e7fa9cf678033f9e",
+            "terminal/model.mjs": "2a2a3a3f7ffb7e092aab3ceba997cdb653a828c6719e283b1bd4d8df5e2f5761",
+            "terminal/posters.mjs": "15043276ad1f7cb83c82f70315a45554a8670bebb07605bbc6ac2775f1e51a49",
+            "terminal/screen.mjs": "722f2d3e045b91eea60a6edb1c3bc386df9b48f5903a1ced50c4614eebd43dd9",
+            "terminal/session.mjs": "99dae1094da2ca9d22a34501b1591c8ee5d9634f46b8d4bdad2d48299ad23c0a",
+            "terminal/shared.mjs": "76ff5b1aef4cf039fb314b0ee0d8d1dae042afa73f693620145b9d33dfb42951",
+            "terminal/view.mjs": "eedfeb88fef71c4b0266eacdd4c4b55ebe414d1efaf98d07b3b4225c8c4c80ec",
+            "terminal/widgets.mjs": "a29de78e33c4dc50c22a41115922d550a589fa99c12209844fe009bfb4089b94",
+            "tests/owner_perf/seed.ts": "b7524342ba3c7bc91868c79c82cca19984215d7ec329e733ab4ebe58aaa5d3f7",
+            "tests/terminal/compare_readers.ts": "b3104c371ca18f2a0135f488b5edfea780ba4192160e2f9f22fb446bea5401a7",
+            "tests/terminal/serve_fixture.ts": "40e3a12718a989b6b92b72f1dd61ba48ceb1ffaae74bb80d81e9933a77b2103a",
+            "tests/terminal/storage_server.ts": "fd259a81985f8cd7bc5cca1fd55b5399950ba9e124f53a9df39b445f43d75d4e",
+            "tests/terminal/storage_writer.ts": "00caa5129e18bb65a5df544acfbe7df9a9bafa32e150c80d67174da27f784d9c"
+          },
+          "comparison": {
+            "size": 5000,
+            "resources": 13322,
+            "sessionMs": 9012.070926,
+            "pagedMs": 135801.824944,
+            "directMs": 30418.107491000002,
+            "oracle": "9p direct export",
+            "descriptorsSha256": "72ec9babb9d7d5b15674edcd524de1a6708d8787923a4716898b8026029f4810",
+            "projectionSha256": "90332f3f44d91d46ffc83cf2d992c50f9cb638158cc1c52cdca9a03fa7dd11d1",
+            "entriesSha256": "ba7ef7fa7f262cb700c8100ebe626f36ddddf67043e96f6d52c1abeef452c7db"
+          }
+        },
+        "intake": {
+          "size": 5000,
+          "completed": 100,
+          "requested": 100,
+          "samples": [
+            1983.739,
+            2017.167,
+            2096.508,
+            2022.273,
+            2014.271,
+            1937.65,
+            1967.333,
+            2002.711,
+            2012.501,
+            1998.327,
+            2004.447,
+            2114.401,
+            1997.694,
+            1987.123,
+            2354.488,
+            2090.089,
+            2214.908,
+            2063.548,
+            2066.383,
+            2078.806,
+            2035.414,
+            2000.559,
+            1961.055,
+            1990.758,
+            1996.557,
+            1977.573,
+            2020.639,
+            1992.462,
+            2056.983,
+            2109.843,
+            2080.805,
+            2111.055,
+            2093.368,
+            2120.028,
+            2068.341,
+            2059.553,
+            1990.417,
+            2035.756,
+            2009.136,
+            2014.968,
+            1979.93,
+            1979.145,
+            2018.325,
+            1970.992,
+            1936.777,
+            2006.797,
+            2022.627,
+            1977.85,
+            1992.932,
+            2029.948,
+            2035.339,
+            2008.55,
+            2011.423,
+            1974.315,
+            1989.715,
+            2001.703,
+            1940.373,
+            1949.184,
+            1940.067,
+            1988.186,
+            1972.837,
+            1955.041,
+            1981.243,
+            2034.844,
+            1935.194,
+            1970.581,
+            1948.506,
+            1931.148,
+            1975.182,
+            1973.495,
+            2017.85,
+            2020.374,
+            2052.349,
+            2072.935,
+            2069.863,
+            2067.562,
+            2075.142,
+            2106.128,
+            2118.594,
+            2061.236,
+            1958.562,
+            1977.654,
+            1972.542,
+            2029.305,
+            1974.228,
+            2012.89,
+            1961.753,
+            2007.394,
+            1961.518,
+            2008.802,
+            1950.102,
+            1969.587,
+            1961.07,
+            1950.975,
+            1952.866,
+            1951.435,
+            1973.984,
+            1981.555,
+            2065.571,
+            1994.629
+          ],
+          "percentiles": {
+            "50": 2001.703,
+            "95": 2111.055,
+            "99": 2214.908,
+            "100": 2354.488
+          },
+          "gateMs": 2000,
+          "result": "FAIL"
+        },
+        "current": {
+          "confirmed": 614,
+          "current": 312,
+          "age_ms": {
+            "n": 312,
+            "p50": 206,
+            "p95": 369,
+            "p99": 384,
+            "max": 582
+          },
+          "matched": [
+            "observed",
+            "generation",
+            "rows"
+          ],
+          "inventories_per_read": 1
+        },
+        "seedLog": [
+          "movie-catalog 4880 441526",
+          "episode-catalog 120 11666",
+          "requests 234 26026",
+          "pipeline 7688 826455",
+          "artwork 401 43452"
+        ],
+        "requestsMatched": 100
+      }
+    ]
+  },
+  "initial_recommendation": "HOLD milestone 3. Keep milestone 2 and the CPU headroom requirement. No deployment.",
+  "decision": "ACCEPTED_WITH_EXCEPTIONS",
+  "acceptance": {
+    "scope": "Milestone 3, durable commands in disposable synthetic Swamp fixtures",
+    "recorded_utc": "2026-12-21",
+    "owner_date": "2026-12-20",
+    "original_criteria": "FAIL",
+    "exceptions": [
+      {
+        "gate": "guestIntake500",
+        "limit_ms": 1500,
+        "p95_ms": 2101.333,
+        "completed": 100
+      },
+      {
+        "gate": "guestIntake5000",
+        "limit_ms": 2000,
+        "p95_ms": 2111.055,
+        "completed": 100
+      }
+    ],
+    "cpu_headroom_required": true,
+    "deployment_authorized": false,
+    "next_milestone": 4,
+    "milestone_4_started": false
+  }
+}

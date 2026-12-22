@@ -1,0 +1,692 @@
+{
+  "stage": "milestone7",
+  "signer": "Astra",
+  "authority": "Delegated local qualification",
+  "date": "2026-12-21",
+  "recorded_utc": "2026-12-21T21:48:36+00:00",
+  "production": false,
+  "prior": "1da073d8665066a863b1c6f616347ea1de0b733036024772dc5c9493d0744dc9",
+  "artifacts": {
+    "compose": "9790d1ce52a4d2ef3bb5aac71a7a09bb351b19e1a809e4ddf3d482952a63184f",
+    "demo": "7288ae72a6c90f9bf53ddb4022309a1488f0819aa5b08015264fe05ae12e31b0",
+    "runtime": "a0e370d2266c8546c1fd4e9ec4c72dac09ecf8d3a96762a3a0f89b84e0de68d1",
+    "source": "997b2efade4b39a60feba2f284b240b4c37979f07406e95d809fbec3a7226c93"
+  },
+  "evidence": "62219942285ea54fd9348971b5ac53007adb31bb5ec174a151020a5080cd89fd",
+  "scope": "Isolated local compatible build. The disposable demo uses generated payloads. Rootless Compose uses private bind mounts and a network namespace stand-in. DevVM uses a separate inventory, four vCPUs, 4 GiB, no guest swap and 9p. Preserve milestones 1–6 with their original results and limits.",
+  "recovery": "Before accepting new writes, inhibit admission, drain leases, stop the selected writers and daemon, verify the checkpoint and previous image, then bring back exactly one compatible generation. After writes, keep new state fenced. Verify the export and objects, restore into a separate generation, reconcile every key, pin, reservation, partial, receipt and issuer against inventory and history, then resume once. Never apply the old catalog over new state. Retain the compatible image and original checkout privately.",
+  "measurements": {
+    "completed": 32,
+    "expected": 82,
+    "attempts": 32,
+    "paths": {
+      "UNTESTED": 48,
+      "FAIL": 21,
+      "PASS": 13
+    },
+    "gates": {
+      "current_evidence": "FAIL",
+      "input_ready": "UNTESTED",
+      "first_visible_echo": "FAIL",
+      "warm_list": "FAIL",
+      "historical": "FAIL",
+      "strict_restart": "FAIL",
+      "cold": "FAIL",
+      "corrupt": "FAIL",
+      "local_edit_movement_marks": "FAIL",
+      "search_and_detail": "UNTESTED",
+      "live_samples": "UNTESTED",
+      "single_change": "FAIL",
+      "batch_change": "FAIL",
+      "lost_notice": "FAIL",
+      "reattach": "FAIL",
+      "long_returns": "UNTESTED",
+      "stale_badge": "UNTESTED",
+      "source_restored": "UNTESTED",
+      "no_lost_input_or_paint": "FAIL",
+      "opening": "FAIL",
+      "ssh_echo": "UNTESTED",
+      "ssh_traffic": "UNTESTED",
+      "idle_redraw_and_freshness": "UNTESTED",
+      "client_idle_cpu": "UNTESTED",
+      "service_idle_cpu": "FAIL",
+      "short_idle_probe": "FAIL",
+      "private_memory": "UNTESTED",
+      "idle_growth": "UNTESTED"
+    }
+  },
+  "timebox": {
+    "as_of": "2026-12-21T21:47:15+00:00",
+    "pending": [
+      [
+        "devvm",
+        "session",
+        500,
+        "suite"
+      ],
+      [
+        "devvm",
+        "session",
+        500,
+        "clients"
+      ],
+      [
+        "devvm",
+        "session",
+        500,
+        "continuity"
+      ],
+      [
+        "devvm",
+        "session",
+        5000,
+        "suite"
+      ],
+      [
+        "devvm",
+        "session",
+        5000,
+        "clients"
+      ],
+      [
+        "devvm",
+        "session",
+        5000,
+        "continuity"
+      ],
+      [
+        "devvm",
+        "companion",
+        500,
+        "suite"
+      ],
+      [
+        "devvm",
+        "companion",
+        500,
+        "clients"
+      ],
+      [
+        "devvm",
+        "companion",
+        500,
+        "continuity"
+      ],
+      [
+        "devvm",
+        "companion",
+        5000,
+        "suite"
+      ],
+      [
+        "devvm",
+        "companion",
+        5000,
+        "continuity"
+      ],
+      [
+        "compose",
+        "paged",
+        500,
+        "clients"
+      ],
+      [
+        "compose",
+        "paged",
+        500,
+        "continuity"
+      ],
+      [
+        "compose",
+        "paged",
+        5000,
+        "suite"
+      ],
+      [
+        "compose",
+        "paged",
+        5000,
+        "clients"
+      ],
+      [
+        "compose",
+        "paged",
+        5000,
+        "continuity"
+      ],
+      [
+        "compose",
+        "companion",
+        500,
+        "continuity"
+      ],
+      [
+        "compose",
+        "companion",
+        5000,
+        "continuity"
+      ],
+      [
+        "demo",
+        "session",
+        500,
+        "outages"
+      ],
+      [
+        "demo",
+        "session",
+        500,
+        "recovery"
+      ],
+      [
+        "demo",
+        "session",
+        5000,
+        "outages"
+      ],
+      [
+        "demo",
+        "session",
+        5000,
+        "recovery"
+      ],
+      [
+        "demo",
+        "paged",
+        500,
+        "returns"
+      ],
+      [
+        "demo",
+        "paged",
+        500,
+        "outages"
+      ],
+      [
+        "demo",
+        "paged",
+        500,
+        "recovery"
+      ],
+      [
+        "demo",
+        "paged",
+        5000,
+        "suite"
+      ],
+      [
+        "demo",
+        "paged",
+        5000,
+        "clients"
+      ],
+      [
+        "demo",
+        "paged",
+        5000,
+        "returns"
+      ],
+      [
+        "demo",
+        "paged",
+        5000,
+        "outages"
+      ],
+      [
+        "demo",
+        "paged",
+        5000,
+        "recovery"
+      ],
+      [
+        "demo",
+        "companion",
+        500,
+        "outages"
+      ],
+      [
+        "demo",
+        "companion",
+        500,
+        "recovery"
+      ],
+      [
+        "demo",
+        "companion",
+        5000,
+        "returns"
+      ],
+      [
+        "demo",
+        "companion",
+        5000,
+        "outages"
+      ],
+      [
+        "demo",
+        "companion",
+        5000,
+        "recovery"
+      ],
+      [
+        "devvm",
+        "session",
+        500,
+        "read-only"
+      ],
+      [
+        "devvm",
+        "session",
+        5000,
+        "read-only"
+      ],
+      [
+        "devvm",
+        "companion",
+        500,
+        "read-only"
+      ],
+      [
+        "devvm",
+        "companion",
+        500,
+        "hint-loss"
+      ],
+      [
+        "devvm",
+        "companion",
+        500,
+        "pressure"
+      ],
+      [
+        "devvm",
+        "companion",
+        500,
+        "intake"
+      ],
+      [
+        "devvm",
+        "companion",
+        5000,
+        "hint-loss"
+      ],
+      [
+        "devvm",
+        "companion",
+        5000,
+        "pressure"
+      ],
+      [
+        "devvm",
+        "companion",
+        5000,
+        "intake"
+      ],
+      [
+        "devvm",
+        "companion",
+        5000,
+        "installed-v2"
+      ],
+      [
+        "devvm",
+        "companion",
+        5000,
+        "daemon-paint"
+      ],
+      [
+        "compose",
+        "paged",
+        500,
+        "read-only"
+      ],
+      [
+        "compose",
+        "paged",
+        5000,
+        "read-only"
+      ],
+      [
+        "demo",
+        "paged",
+        500,
+        "read-only"
+      ],
+      [
+        "demo",
+        "paged",
+        5000,
+        "read-only"
+      ]
+    ],
+    "required_before": "milestone8"
+  },
+  "checks": {
+    "identity": {
+      "status": "PASS",
+      "finding": "Rechecked demo, Compose and native against the same 364 application files and modes. The native package also matches the installed manifest. The compatible image retains the 42 dashboard files.",
+      "evidence": [
+        "candidate7.json",
+        "candidate7.tar.gz",
+        "verified7.json",
+        "verified7.tar.gz",
+        "logs/exact7",
+        "logs/reproduce7exact",
+        "logs/live7-package"
+      ]
+    },
+    "controls": {
+      "status": "PASS",
+      "finding": "All 13 owner jobs exercised success, denial or absence and return or replay. Paused work, service health, authority, history, receipts, Stats, Reference, settings, linked replies and rejection paths stayed reachable. The fast choice produced one request, target, add and receipt with zero debit.",
+      "evidence": [
+        "logs/surface7.json",
+        "parity7/matrix/matrix.json",
+        "logs/replays7.json",
+        "logs/owner-cells7",
+        "logs/owner-still7",
+        "logs/journey-cells7",
+        "paused7/paused-owner/run.log"
+      ]
+    },
+    "compatibility": {
+      "status": "PASS",
+      "finding": "Traced 44 v1 operations, 31 v2 reads, 30 authenticated effects and 56 operator forms. Six fixed operations have typed equivalents. The legacy dashboard remained available for these rehearsals.",
+      "evidence": [
+        "logs/surface7.json",
+        "logs/access7",
+        "logs/v1final7",
+        "logs/smokes7",
+        "logs/dashboard7",
+        "logs/ports7.json"
+      ]
+    },
+    "authority": {
+      "status": "PASS",
+      "finding": "Legacy rules retained their revisions and issuers. Replaying the explicit pause neither activated a rule nor issued a request. New acquisitions and paid inference remain off by default. Free-space checks at write boundaries only qualify the one-file temporary demo. 9p and unproven or live providers remain suggestions-only.",
+      "evidence": [
+        "parity7/authority/run.log",
+        "parity7/edit/run.log",
+        "logs/porttests7b",
+        "logs/meter-guard7b",
+        "logs/volume7",
+        "journeys7/reserve/run.log",
+        "logs/parity7",
+        "r.y5LyGAcm/views/denotest.log"
+      ]
+    },
+    "ownership": {
+      "status": "PASS",
+      "finding": "One command, one message, one live slot on replay. A lost reply reused its original key. Three accepted keys, one withdrawal, one overlapping episode and one verified receipt survived interruption. Compose and native histories reconcile with single ownership.",
+      "evidence": [
+        "logs/live7-package",
+        "parity7/reattach/run.log",
+        "parity7/fast/run.log",
+        "logs/takes7",
+        "logs/recovery7.json",
+        "logs/io-check7-500",
+        "logs/io-check7-5000"
+      ]
+    },
+    "isolation": {
+      "status": "PASS",
+      "finding": "Read and command sockets retained different rights. The installed probe found three private sockets, two protected research agents, no external page requests and no owner TCP listener while terminal-only operation was selected. The compatibility service remains separately switchable.",
+      "evidence": [
+        "logs/live7-package",
+        "logs/access7",
+        "logs/witness7",
+        "witness7/isolation/run.log",
+        "logs/dashboard7",
+        "logs/torproof7"
+      ]
+    },
+    "migration": {
+      "status": "PASS",
+      "finding": "Independent mapping-v1 checks cover the demo, both Compose rehearsals and 11 native imports. Demo verified three deliveries and a retained partial across 758 records and 119 objects. The pending pin preserved its key and target through the typed draft upgrade and yielded one verified 63-byte file. Every difference is accounted for.",
+      "evidence": [
+        "logs/recovery7.json",
+        "logs/pinapply7c",
+        "logs/dif-applied7",
+        "logs/shadow-check7",
+        "logs/demo-archive7",
+        "logs/compare-restore7",
+        "logs/old7-restore"
+      ]
+    },
+    "recovery": {
+      "status": "PASS",
+      "finding": "Pre-write rollback recovered the original 57-record native history and unchanged project and checkout modes. Four archives restored after interruption with zero narrowed modes in the 180-entry checkpoint. Forward recovery verified the new generation, 63 records at the final native check and 85 on Compose. Both preserved the installation and operation identities.",
+      "evidence": [
+        "logs/recovery7.json",
+        "logs/fault7interrupt",
+        "logs/fault7recover",
+        "logs/dif-fault7",
+        "logs/forward7-restore",
+        "logs/dif-forward7",
+        "logs/ctroll7",
+        "logs/recovered7",
+        "logs/demo-rollback7"
+      ]
+    },
+    "drafts": {
+      "status": "PASS",
+      "finding": "The earlier HOLD remains in the chain. The repaired linked reply survived exit and returned to its original subject. Confirmation consumed the draft exactly once without acquisition. Eight real SSH and tmux trials recovered all 1,000 bytes apiece and the delayed extension. The thread replay isolated the other conversation and reloaded the durable answer.",
+      "evidence": [
+        "logs/linked-unit",
+        "parity7/linked/run.log",
+        "parity7/linked/linked.cast",
+        "logs/drafts7.json",
+        "logs/thread-proof7",
+        "logs/replays7.json"
+      ]
+    },
+    "walkthroughs": {
+      "status": "PASS",
+      "finding": "The scripted task card completed with ordinary and reduced motion from source and from the offline demo. Both chose SOUTH, resumed the pause, found the verified file and reattached. The paused-owner action also ran against a test double. These are automated checks only.",
+      "evidence": [
+        "logs/study7",
+        "logs/offline-tour7",
+        "logs/replays7.json",
+        "logs/paused7"
+      ]
+    },
+    "regression": {
+      "status": "PASS",
+      "finding": "533 Deno tests and 47 Node tests passed in the views run. Separate Python suites passed 56 and 99 tests. The independent comparison matched 198 saved screens. PTY capability checks included mouse, suspend, resume and crash recovery. At 5,000 titles the host session reader completed 100 restarts at 1,672.051 ms p95 and 100 reconnects at 1,792.414 ms p95. This check excludes the separately reported deadline failures.",
+      "evidence": [
+        "logs/python7",
+        "logs/pyterm7",
+        "logs/decisions7m",
+        "logs/ported7",
+        "logs/lifecycle7",
+        "r.y5LyGAcm/views/denotest.log",
+        "r.y5LyGAcm/views/demotest.log",
+        "r.y5LyGAcm/views/hunttest.log",
+        "r.y5LyGAcm/views/statstest.log",
+        "r.y5LyGAcm/views/linkedtest.log",
+        "r.y5LyGAcm/views/capabilities.log",
+        "r.y5LyGAcm/views/check_frames.log",
+        "r.y5LyGAcm/views/recovery-500.log",
+        "r.y5LyGAcm/views/recovery-5000.log"
+      ]
+    },
+    "freshness": {
+      "status": "PASS",
+      "finding": "Seven label revisions per size kept the same subject through external changes. Five silent-renewal probes checked the old display deadline separately from the later inventory expiry. Each of the two 100-message host recordings matched the independent writer oracle.",
+      "evidence": [
+        "logs/label7-500",
+        "logs/label7-5000",
+        "logs/lease7-probe",
+        "logs/io-check7-500",
+        "logs/io-check7-5000"
+      ]
+    },
+    "stats_focus": {
+      "status": "FAIL",
+      "finding": "Five of eight read-only range switches moved the cursor back to the first row. All eight retained the selected check mark, totals, receipt and catalog. A separate prototype held focus on eight repeats.",
+      "evidence": [
+        "stats7d/stats.cast",
+        "stats7d/run.log",
+        "focus-proof7/run.log",
+        "logs/cursor-trial7c"
+      ],
+      "impact": "The next range can take extra navigation. No action or subject changes silently.",
+      "mitigation": "Read the selected range check mark before moving. The cursor still reaches every range.",
+      "follow_up": "Carry the focus fix and regression tests into the terminal-only build and repeat all eight switches."
+    },
+    "broker_exit": {
+      "status": "FAIL",
+      "finding": "Python 3.14 occasionally printed an asyncio deallocation diagnostic when a short-lived broker exited after a detached dispatch. The child completed once. A staged change to release the reader before loop shutdown passed repeated checks.",
+      "evidence": [
+        "logs/dispatch7c",
+        "logs/dispatch7d",
+        "logs/dispatch7e",
+        "logs/dispatch7f",
+        "logs/live7-package"
+      ],
+      "impact": "The exit warning can obscure an otherwise successful dispatch in a service log.",
+      "mitigation": "Use the journal and original key to check the result. Never resubmit under a different key.",
+      "follow_up": "Include the staged cleanup and repeat authenticated hand-off and shutdown checks on the final package."
+    },
+    "presentation": {
+      "status": "FAIL",
+      "finding": "One cold skip took 553 ms. Eight of 30 paired cold attempts exceeded 400 ms. A first reading also remained reconnecting beyond the four-second test window. The fault replay recovered with the original draft. Two Deno cache warnings appeared with a non-writable home.",
+      "evidence": [
+        "logs/views7",
+        "r.y5LyGAcm/views/animation.log",
+        "r.y5LyGAcm/views/faults.log",
+        "logs/skip7",
+        "logs/motion7",
+        "logs/faults7repeat",
+        "logs/entry7-cache"
+      ],
+      "impact": "A cold or contended launch may show the opening longer or delay the first useful view. Startup diagnostics can disturb the prompt.",
+      "mitigation": "Use reduced motion, wait for the current marker and check the saved draft before confirming. Restore CPU headroom.",
+      "follow_up": "Carry the verified quiet launcher into the next build and repeat the full opening and outage trials."
+    },
+    "host_intake": {
+      "status": "FAIL",
+      "finding": "Host demo confirmation p95 was 1,624.827 ms at 500 titles against 1,500 ms and 1,475.589 ms at 5,000 against 2,000 ms. Both completed 100 of 100 with matching keys.",
+      "evidence": [
+        "tours7/intake500/run.log",
+        "tours7/intake5000/run.log",
+        "logs/io-check7-500",
+        "logs/io-check7-5000"
+      ],
+      "impact": "The smaller host workload can exceed the latency budget while other fixtures run.",
+      "mitigation": "Wait for the recorded key or reconcile from history before acting.",
+      "follow_up": "Repeat both sizes with the final build. Keep installed 9p and host results separate."
+    },
+    "idle": {
+      "status": "FAIL",
+      "finding": "All 42 half-hour windows completed across zero, one and four viewers. Eighteen met all idle targets. The other 24 exceeded the service CPU allowance. The raw measurements include periodic inventory work, queries, child CPU, memory and transport.",
+      "evidence": [
+        "logs/idle7.json",
+        "reproduce7/idle-summary",
+        "logs/qualified7.csv"
+      ],
+      "impact": "A busy installation can take CPU from other work even with no client attached.",
+      "mitigation": "Leave CPU headroom for both readers. Prefer the companion over the paged fallback. Preserve complete inventories and expiry fences.",
+      "follow_up": "Compare all 42 windows on the successor and inspect each environment separately. Retain paged and deliberate pressure results as distinct measurements."
+    },
+    "daemon": {
+      "status": "PASS",
+      "finding": "The installed 500-title guest showed all 100 actual paused Torlink changes in order. P95 was 3,000.394 ms from changing the daemon and 4.858 ms from sampling, within the 4,500 and 150 ms targets. Independent checks matched the 1,890 resource descriptors, bodies and projected catalog.",
+      "evidence": [
+        "logs/live7-500",
+        "logs/cells-live7-500",
+        "logs/qualified7.csv"
+      ]
+    },
+    "guest_intake": {
+      "status": "FAIL",
+      "finding": "On the 500-title installed 9p guest, 100 confirmations took 5,848.182 ms at p95 against 1,500 ms. Looking up the result took 2,369.657 ms at p95. Independent replay confirmed all 100 reviews, outcomes and durable keys.",
+      "evidence": [
+        "logs/inst7-500",
+        "logs/cells-inst7-500",
+        "logs/qualified7.csv"
+      ],
+      "impact": "A normal message can take seconds after confirmation. The guest was contending with concurrent fixtures.",
+      "mitigation": "Allow the pending operation to settle or look up its original key after reconnect. Stay on suggestions-only storage.",
+      "follow_up": "Complete the 5,000-title check and repeat on the terminal-only package. Review writer latency separately from the service lookup."
+    },
+    "performance": {
+      "status": "FAIL",
+      "finding": "32 of 82 paths completed at the cutoff. 77 of 392 timing and resource cells failed, including 65 earlier passes. All 32,000 recorded SSH input bytes matched at the PTY. Missed intermediate paints totaled 1. Edits without a confirmed prefix before a clear totaled 0. Display misses remain failures. Cold entry, repeat validation, CPU contention and catalog size affected different paths. A silent inventory renewal invalidated the original test deadline and a separate 5,000-title guest reader failed before its first diagnostic result. Keep both failures.",
+      "evidence": [
+        "logs/qualified7-results.json",
+        "logs/qualified7-manifest.json",
+        "logs/tables7.md",
+        "logs/qualified7.csv",
+        "logs/comparison7.json",
+        "logs/transport7.json",
+        "logs/drafts7.json",
+        "logs/entry7-load",
+        "logs/entry7-installed",
+        "logs/entry7-compare-entries-repeat",
+        "logs/entry7-installed-entry-repeat",
+        "logs/lease7-probe",
+        "logs/v7g5000-clients",
+        "logs/v7s5000-clients"
+      ],
+      "impact": "Under contention, opening, local or remote paint and background refresh can lag. Stale or unconfirmed state cannot justify a new effect. The available profiles fail the original budgets.",
+      "mitigation": "Limit acceptance to disposable local use with CPU headroom. Use the pinned companion. Keep paged reads explicit. Check current state and the original operation key before retrying. Preserve the 60-second saturated 9p warning for both readers.",
+      "follow_up": "Finish the same runs with corrected independent expiry clocks. Keep all original attempts, separate deliberate saturation, compare matching profiles on the successor and investigate new misses before final sign-off."
+    },
+    "unfinished_timings": {
+      "status": "UNTESTED",
+      "finding": "50 paths have no completed run at 2026-12-21T21:47:15+00:00. Each is listed in the attached cutoff. Completed and interrupted attempts keep their measured verdicts.",
+      "evidence": [
+        "cut7/status.json",
+        "logs/score-qualified7",
+        "logs/qualified7-results.json"
+      ],
+      "impact": "No full performance verdict for the compatible build. Any later safety issue stops acceptance of the successor.",
+      "mitigation": "Only proceed with reversible retirement in the isolated checkout. Keep running the unchanged candidate with separate pinned drivers. No timing waiver applies to correctness, authority, isolation or recovery.",
+      "follow_up": "Require the full compatible continuation and successor to cover all 82 paths each. Verify every earlier trial and partial prefix before milestone 8."
+    },
+    "human": {
+      "status": "UNTESTED",
+      "finding": "Zero eligible participants were available within the authorized scope. No recruitment or external messages. The six-person study remains unrun. Source and packaged walkthroughs only establish the scripted route.",
+      "evidence": [
+        "logs/offline-tour7",
+        "logs/study7",
+        "logs/replays7.json",
+        "verified7.tar.gz"
+      ],
+      "impact": "First-use comprehension and discovery rates are unknown. No claim of human success or general release readiness.",
+      "mitigation": "Limit this decision to local evaluation and keep the protocol and task card with the distribution.",
+      "follow_up": "When independent participants are available, run tests/terminal/release/study.md with six new users and report actual outcomes."
+    }
+  },
+  "decision": "ACCEPT WITH EXCEPTIONS",
+  "progress": {
+    "accepted": 7,
+    "total": 8
+  },
+  "prior_hold": {
+    "evidence": "b1179eeb30d7159c255ea1785cee88c9dd4d3f9d6fec752613e99d1b65a323cc",
+    "decision_file": "2ebe1cb2575d7fe291000c8a2570269408cf673afa78a9a39fa174c453eaacab"
+  },
+  "risks": [
+    "No production qualification, live acquisitions, paid model calls or VPN commissioning.",
+    "Cold 5,000-title 9p starts previously timed out at 60 seconds with all four guest CPUs saturated for both persistent readers. Reserve CPU headroom.",
+    "Prior milestone 2, 3, 5 and 6 failures, untested cases and exceptions remain in force only for their recorded scope.",
+    "Read the individual exception entries, raw trials and cutoff list before using performance results. New safety evidence reopens the decision."
+  ],
+  "investigation": [
+    "The measured checkout and original source both exceed 50 ms on the isolated first key without a service. Paired p95 was 64.298 versus 61.790 ms, then 71.073 versus 67.461 ms over 60 starts per source. The installed owner launch varied from 152.676 to 94.075 ms. Raw input was armed before the first echo. Initialization and scheduling contribute independently of the store.",
+    "At 5,000 titles the default demo reader spent 9.125% of one core with no viewers. The alternative persistent reader spent 14.079%. The default in Compose used 10.783%. The default demo measured 1,793 complete inventories over 1,800 seconds at zero viewers. Navigation is not responsible for that periodic work. Keep expiry and current-state checks intact.",
+    "On the same 5,000-title demo, single-write p95 from commit reached inventory in 662 ms, target lookup in 1,425 ms, reconciliation in 1,921 ms, publication in 2,169 ms and visible cells in 2,200.021 ms. These separate percentiles locate the cost before rendering. The burst p95 was 2,808.954 ms. The 9p and paged runs remain separate.",
+    "In the default Compose runs, one 500-title corrupt checkpoint and two 5,000-title cold or corrupt checkpoints missed the two-second write deadline. The original observations at 2,281.200, 2,296.234 and 2,227.802 ms remain timeouts. Each completed before reuse. The full logs retain both the original dates and host load.",
+    "The interrupted 5,000-title guest run recorded one early opening at 965.384 ms after a page arrived at 887.784 ms. The renderer can fall back to still mode after blocked output. The trace does not establish the exact trigger. Keep this and late handoffs as misses. The screen and input replays are separate checks.",
+    "Without change notifications both 5,000-title default readers caught up on 100 of 100 changes. P95 was 1,849.755 ms on demo and 1,864.115 ms on Compose against 1,500 ms. This delays refresh and does not confer write authority.",
+    "The 500-title 9p burst runs already show 60-second writer timeouts. A late acknowledgment cannot turn a timeout into a pass. Await the original result, never repeat an unconfirmed effect. Counts and outcomes remain open in the timing continuation.",
+    "Compare each route and title count in logs/comparison7.json. Unbounded times there include interrupted paths. Delayed refresh kept old readings dated or unavailable. Independent label, strict expiry and draft replays checked correctness separately from speed. Live telemetry and message timings require the additional installed captures.",
+    "A first Compose attempt raced its service becoming ready. The rerun waited for the isolated listener before the first client. Other initial diagnostic failures, including the dry pin path on unsupported storage and the permission test, are retained. The independent recovery review repeats the mapping and object checks from exports."
+  ],
+  "preserved": {
+    "previous": "tests/terminal/milestone6-integration.json",
+    "sha256": "1da073d8665066a863b1c6f616347ea1de0b733036024772dc5c9493d0744dc9",
+    "scope": "All earlier FAIL and UNTESTED results and approved limits remain unchanged."
+  }
+}

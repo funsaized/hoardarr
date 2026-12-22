@@ -1,0 +1,169 @@
+// Run only in a disposable, patched Torlink checkout under --unshare-net.
+import { expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { DownloadQueue } from "./queue";
+import { nativeRecovery } from "../daemon/recovery";
+import { queueFile } from "../config/paths";
+
+const { vpn } = vi.hoisted(() => ({ vpn: { value: null as any } }));
+vi.mock("node:net", async (original) => {
+  const net = await original<typeof import("node:net")>();
+  const { EventEmitter } = await import("node:events");
+  return {
+    ...net,
+    createConnection(path: string) {
+      expect(path).toBe("/run/hoardarr/vpn-status.sock");
+      const s = Object.assign(new EventEmitter(), { setEncoding() {} });
+      queueMicrotask(() => {
+        s.emit("data", JSON.stringify(vpn.value));
+        s.emit("end");
+        s.emit("close");
+      });
+      return s;
+    },
+  };
+});
+it("native deferred queue checks protection, identity and admission before every probe", async () => {
+  const counters = () =>
+    readFileSync("/proc/net/dev", "utf8").trim().split("\n").slice(2).map((line) =>
+      line.trim().split(/\s+/)
+    );
+  expect(counters().map((r) => r[0])).toEqual(["lo:"]);
+  const before = counters();
+  vi.useFakeTimers();
+  try {
+    const root = mkdtempSync(tmpdir() + "/guard-"),
+      dir = root + "/download",
+      policy = root + "/state/maintenance/ownership";
+    mkdirSync(dir);
+    mkdirSync(root + "/state/torlink", { recursive: true });
+    mkdirSync(policy, { recursive: true });
+    const inhibit = (inhibited: boolean) =>
+      writeFileSync(policy + "/admission.json", JSON.stringify({ inhibited }));
+    Object.assign(process.env, {
+      HOARDARR_NATIVE_PROJECT: root,
+      TORLINK_INTERFACE: "test0",
+      HOARDARR_NATIVE_VPN_PROTOCOL: "NORDLYNX",
+    });
+    const q: any = new DownloadQueue({ maxDownloads: 3 });
+    q.ensurePoll = () => {};
+    let online = true;
+    q.networkStatus = () => ({ online });
+    const calls: string[] = [];
+    const names = [
+      "North Quay E05",
+      "Last Ferry",
+      "The Clock",
+      "Glass Antenna",
+      "Paper Machines",
+      "Amber",
+    ];
+    q.engine.add = (id: string) => {
+      expect(JSON.parse(readFileSync(queueFile, "utf8")).find((r: any) => r.id === id).recovery)
+        .toBe("starting");
+      calls.push(id);
+    };
+    q.restore(
+      names.map((name, i) => ({
+        name,
+        id: name,
+        dir,
+        addedAt: i + 1,
+        magnet: "magnet:?xt=urn:btih:" + (i + 1).toString().repeat(40),
+        status: i === 4 ? "paused" : i === 3 ? "queued" : "downloading",
+        recovery: i === 5 ? "starting" : undefined,
+      })),
+      { deferDownloads: true },
+    );
+    const control = nativeRecovery()!({ queue: q, downloadDir: dir } as any, () => {});
+    const snapshot = () => ({
+      schemaVersion: 1,
+      authenticated: true,
+      connected: true,
+      firewall: true,
+      killswitch: true,
+      autoconnect: true,
+      interfaceUp: true,
+      interface: "test0",
+      guardReady: true,
+      protocol: "NordLynx",
+      observedAt: new Date().toISOString(),
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(control.block()).toBe("vpn");
+    let delay = 1000, blocked = 1;
+    async function probe(overrides: any = {}, block?: string) {
+      vpn.value = {
+        ...snapshot(),
+        observedAt: new Date(Date.now() + delay).toISOString(),
+        ...overrides,
+      };
+      await vi.advanceTimersByTimeAsync(delay);
+      expect(control.block()).toBe(block);
+      if (block) {
+        blocked++;
+        expect(calls).toEqual([]);
+      }
+      delay = block ? Math.min(delay * 2, 15000) : 4000;
+    }
+    for (
+      const k of [
+        "authenticated",
+        "connected",
+        "firewall",
+        "killswitch",
+        "autoconnect",
+        "interfaceUp",
+        "guardReady",
+      ]
+    ) {
+      await probe({ [k]: false }, "vpn");
+    }
+    for (const k of ["protocol", "interface", "observedAt"]) await probe({ [k]: "unknown" }, "vpn");
+    for (const age of [10001, -1001]) {
+      await probe({ observedAt: new Date(Date.now() + delay - age).toISOString() }, "vpn");
+    }
+    online = false;
+    await probe({}, "vpn");
+    online = true;
+    renameSync(dir, dir + ".saved");
+    await probe({}, "storage");
+    mkdirSync(dir);
+    await probe({}, "storage");
+    renameSync(dir, dir + ".other");
+    renameSync(dir + ".saved", dir);
+    inhibit(true);
+    await probe({}, "admissions");
+    inhibit(false);
+    for (let i = 1; i <= 3; i++) {
+      await probe();
+      expect(calls).toEqual(names.slice(0, i));
+    }
+    await probe();
+    expect(calls).toEqual(names.slice(0, 3));
+    const states = names.map((id) => q.getItems().find((r: any) => r.id === id));
+    expect(states.map((r) => r.recovery)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      "pending",
+      undefined,
+      "isolated",
+    ]);
+    expect(states.map((r) => r.status)).toEqual([
+      "downloading",
+      "downloading",
+      "downloading",
+      "paused",
+      "paused",
+      "paused",
+    ]);
+    control.stop();
+    expect(blocked).toBe(17);
+    expect(counters()).toEqual(before);
+    console.log(JSON.stringify({ calls, interfaces: counters(), protectedFailures: blocked }));
+  } finally {
+    vi.useRealTimers();
+  }
+});

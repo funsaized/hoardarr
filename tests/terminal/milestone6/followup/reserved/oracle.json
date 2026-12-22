@@ -1,0 +1,18 @@
+{
+  "cut": "reserved",
+  "key": "b6b8e88a-27fd-451f-b985-1b2ed77ebebd",
+  "request": "r-1e3c7d93b1361d48b4cbd9037185c0924e7e8d7938eaef22636d73598cbd779b",
+  "target": "m-4002",
+  "attempts": 1,
+  "adds": 1,
+  "targets": 1,
+  "restartSSHms": 831.05,
+  "receipts": 1,
+  "bytes": 63,
+  "sha256": "46f564db392f11931b05df33b0a6700c4787ed4eb86b811fcabfaaa876d35bdc",
+  "manifest": "9644d9f7d3c5ca83b422d9532b8a29d933c8de28b3b44877dccbafb14c16ff8a",
+  "verifiedAt": "2026-12-21T09:37:43.951Z",
+  "reserved": 2576980378,
+  "automatic": 0,
+  "inlineChanges": true
+}
